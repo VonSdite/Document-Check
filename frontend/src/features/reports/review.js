@@ -1,6 +1,7 @@
 import { showToast } from '@/components/ui/toast'
 import { openModal } from '@/components/ui/modal'
 import { request as fetch } from '@/api/client'
+import { applyReportFilters } from './filters'
 
 document.addEventListener('click', (event) => {
   const trigger = event.target.closest('[data-report-import-trigger]')
@@ -347,6 +348,7 @@ async function submitReportReview(item, url, payload, stage) {
     setReportItemControlsDisabled(item, false)
     syncReportAcceptanceFields(item)
     item.classList.remove('is-saving')
+    applyReportFilters()
   }
 }
 

@@ -380,6 +380,30 @@
   gap: 8px;
 }
 
+.report-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.report-filters label {
+  margin: 0;
+  font-weight: 600;
+}
+
+.report-filters select {
+  width: auto;
+  min-width: 140px;
+}
+
+.report-filters[hidden],
+[data-report-filter-table][hidden],
+[data-report-filter-empty][hidden],
+[data-task-detail] [data-report-item][hidden] {
+  display: none;
+}
+
 .report-counts span {
   display: grid;
   align-content: center;

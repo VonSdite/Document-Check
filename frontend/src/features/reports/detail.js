@@ -1,6 +1,7 @@
 import { showToast } from '@/components/ui/toast'
 import { showConfirmPopover } from '@/components/ui/confirmation'
 import { request as fetch } from '@/api/client'
+import { applyReportFilters } from './filters'
 
 ;(() => {
   const root = document.querySelector('[data-task-detail]')
@@ -112,6 +113,7 @@ import { request as fetch } from '@/api/client'
     currentByCode.forEach((node, code) => {
       if (!nextCodes.has(code)) node.remove()
     })
+    applyReportFilters()
     if (anchor?.isConnected) {
       const targetY = window.scrollY + anchor.getBoundingClientRect().top - anchorTop
       const missingHeight = targetY + window.innerHeight - document.documentElement.scrollHeight
@@ -131,6 +133,7 @@ import { request as fetch } from '@/api/client'
     node.dataset.outputExecution = outputExecution
     node.dataset.checkAttempt = attempt
     markup.delete(node)
+    applyReportFilters()
     actionVersion += 1
     root.dispatchEvent(
       new CustomEvent('check-output-reset', { detail: { code: node.dataset.detailResult } }),

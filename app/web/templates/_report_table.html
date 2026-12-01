@@ -4,7 +4,7 @@
   {% if result.report_limit.limit_applied %}已按问题判定、证据可信度和严重程度排序，报告硬限制保留前 {{ result.report_limit.limit }} 条，省略 {{ result.report_limit.omitted_count }} 条。{% if result.uses_model %}模型输出内容可在上方展开查看。{% endif %}{% endif %}
 </div>
 {% endif %}
-<div class="report-table-wrap">
+<div class="report-table-wrap" data-report-filter-table>
   <table class="report-table{% if media_report %} report-table-media{% endif %}">
     <thead>
       <tr>
@@ -30,3 +30,4 @@
     </tbody>
   </table>
 </div>
+<p class="muted" data-report-filter-empty hidden>当前检查项没有符合筛选条件的条目。</p>
