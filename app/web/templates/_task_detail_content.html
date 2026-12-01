@@ -169,14 +169,16 @@
   {% endif %}
   {% include "_report_cross_check_groups.html" %}
   <div class="report-filters" data-report-filters hidden>
-    <label for="report-acceptance-filter">确认状态</label>
-    <select id="report-acceptance-filter" data-report-acceptance-filter>
-      <option value="all">全部条目</option>
-      {% for status, label in REPORT_ACCEPTANCE_STATUSES.items() %}
-      <option value="{{ status }}">{{ label }}</option>
-      {% endfor %}
-    </select>
-    <span class="muted" data-report-filter-count role="status" aria-live="polite"></span>
+    <div class="report-filter-field">
+      <label for="report-acceptance-filter">确认状态</label>
+      <select id="report-acceptance-filter" data-report-acceptance-filter>
+        <option value="all">全部条目</option>
+        {% for status, label in REPORT_ACCEPTANCE_STATUSES.items() %}
+        <option value="{{ status }}">{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <span class="report-filter-count" data-report-filter-count role="status" aria-live="polite"></span>
   </div>
 </section>
 
