@@ -2,9 +2,9 @@
   <div class="settings-section-head">
     <div>
       <h2 class="title-with-help">误报忽略规则
-        <button class="help-tip" type="button" aria-label="误报忽略规则说明" data-tip="初审不认可且终审确认初审后，条目进入误报库，保留原因、说明和两级审核依据。所有不认可原因均可入库。启用后，{% if rules_only %}同方案、{% endif %}同任务类型、同检查项下问题描述相似的条目会折叠到已忽略误报中，不参与主统计。">?</button>
+        <button class="help-tip" type="button" aria-label="误报忽略规则说明" data-tip="初审不认可且终审确认初审后，条目进入误报库，保留原因、说明和两级审核依据。所有不认可原因均可入库。启用后，同检查功能、同检查项下问题描述相似的条目会折叠到已忽略误报中，不参与主统计；单文档规则按方案生效。">?</button>
       </h2>
-      <p>{% if rules_only %}管理当前单文档方案的误报规则。{% else %}管理多文档对照、跨语种、图片和视频的误报规则。{% endif %}候选规则经有效终审确认后可启用，在相同检查方式和检查项内过滤描述相似度达到 56% 的条目。</p>
+      <p>{% if rules_only and report_suppression_task_types|length > 1 %}管理五类检查功能的误报规则，单文档仅展示当前方案的规则。{% elif rules_only %}管理当前单文档方案的误报规则。{% else %}管理多文档对照、跨语种、图片和视频的误报规则。{% endif %}候选规则经有效终审确认后可启用，在相同检查方式和检查项内过滤描述相似度达到 56% 的条目。</p>
     </div>
   </div>
   <form class="report-suppression-toolbar" method="get" action="{{ url_for(request.endpoint, _anchor='report-suppression-rules') }}">
@@ -23,6 +23,14 @@
         data-report-suppression-search
       >
     </label>
+    <label class="form-field">检查功能
+      <select name="rule_task_type" aria-controls="report-suppression-rule-rows" data-report-suppression-task-type>
+        <option value=""{{ ' selected' if not report_suppression_task_type else '' }}>全部功能</option>
+        {% for task_type, label in report_suppression_task_types.items() %}
+        <option value="{{ task_type }}"{{ ' selected' if report_suppression_task_type == task_type else '' }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
     <label class="form-field">状态
       <select name="rule_status" aria-controls="report-suppression-rule-rows" data-report-suppression-status>
         <option value=""{{ ' selected' if not report_suppression_status else '' }}>全部状态</option>
@@ -33,13 +41,13 @@
     </label>
     <div class="task-actions">
       <button class="secondary-button report-suppression-clear" type="submit">筛选</button>
-      {% if report_suppression_keyword or report_suppression_status %}
+      {% if report_suppression_keyword or report_suppression_status or report_suppression_task_type %}
       <a class="secondary-button report-suppression-clear" href="{{ url_for(request.endpoint, profile_id=selected_profile.id if rules_only else none, per_page=report_suppression_pagination.per_page, _anchor='report-suppression-rules') }}">清空筛选</a>
       {% endif %}
     </div>
-    <div class="report-suppression-summary" aria-live="polite" data-report-suppression-summary>共 {{ report_suppression_pagination.total }} 条{{ '匹配' if report_suppression_keyword or report_suppression_status else '' }}规则</div>
+    <div class="report-supppression-summary" aria-live="polite" data-report-suppression-summary>共 {{ report_suppression_pagination.total }} 条{{ '匹配' if report_suppression_keyword or report_suppression_status or report_suppression_task_type else '' }}规则</div>
   </form>
-  {% if report_suppression_rules or report_suppression_keyword or report_suppression_status %}
+  {% if report_suppression_rules or report_suppression_keyword or report_suppression_status or report_suppression_task_type %}
   <div class="table-wrap">
     <table class="settings-ip-table report-suppression-table">
       <thead>
@@ -56,7 +64,7 @@
       </thead>
       <tbody id="report-suppression-rule-rows">
         {% for rule in report_suppression_rules %}
-        <tr data-report-suppression-row data-rule-status="{{ 'enabled' if rule.enabled else ('candidate' if rule.review_confirmed else 'awaiting_final') }}">
+        <tr data-report-suppression-row data-rule-task-type="{{ rule.task_type }}" data-rule-status="{{ 'enabled' if rule.enabled else ('candidate' if rule.review_confirmed else 'awaiting_final') }}">
           <td><span class="status-pill {{ 'status-completed' if rule.enabled else 'status-queued' }}">{{ "已启用" if rule.enabled else ("候选" if rule.review_confirmed else "待终审") }}</span>{% if rule.review_confirmed %}<div class="subline">已终审</div>{% endif %}</td>
           <td data-report-suppression-search-part>
             {{ rule.check_name }}
@@ -83,6 +91,7 @@
                 <input type="hidden" name="per_page" value="{{ report_suppression_pagination.per_page }}">
                 <input type="hidden" name="rule_keyword" value="{{ report_suppression_keyword }}" data-report-suppression-keyword-field>
                 <input type="hidden" name="rule_status" value="{{ report_suppression_status }}" data-report-suppression-status-field>
+                <input type="hidden" name="rule_task_type" value="{{ report_suppression_task_type }}">
                 {% if rule.enabled %}
                 <button class="small-button" type="submit" name="operation" value="disable">停用</button>
                 {% else %}
@@ -97,6 +106,7 @@
                 <input type="hidden" name="per_page" value="{{ report_suppression_pagination.per_page }}">
                 <input type="hidden" name="rule_keyword" value="{{ report_suppression_keyword }}" data-report-suppression-keyword-field>
                 <input type="hidden" name="rule_status" value="{{ report_suppression_status }}" data-report-suppression-status-field>
+                <input type="hidden" name="rule_task_type" value="{{ report_suppression_task_type }}">
                 <button class="small-button danger" type="submit" name="operation" value="delete">删除</button>
               </form>
             </div>
@@ -106,13 +116,13 @@
         <tr class="report-suppression-empty-row" data-report-suppression-empty{% if report_suppression_rules %} hidden{% endif %}>
           <td colspan="8">
             <strong>未找到匹配的误报规则</strong>
-            <span>请尝试更换关键词或状态。</span>
+            <span>请尝试更换检查功能、关键词或状态。</span>
           </td>
         </tr>
       </tbody>
     </table>
   </div>
-  {{ table_pagination.render(request.endpoint, report_suppression_pagination, filters={'profile_id': selected_profile.id if rules_only else none, 'rule_keyword': report_suppression_keyword, 'rule_status': report_suppression_status}, aria_label='误报忽略规则分页', anchor='report-suppression-rules') }}
+  {{ table_pagination.render(request.endpoint, report_suppression_pagination, filters={'profile_id': selected_profile.id if rules_only else none, 'rule_keyword': report_suppression_keyword, 'rule_status': report_suppression_status, 'rule_task_type': report_suppression_task_type}, aria_label='误报忽略规则分页', anchor='report-suppression-rules') }}
   {% else %}
   <div class="empty-state compact">
     <h3>暂无误报忽略规则</h3>

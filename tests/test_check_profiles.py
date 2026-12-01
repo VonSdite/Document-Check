@@ -289,7 +289,7 @@ class CheckProfilesTest(unittest.TestCase):
             [node.get_text(strip=True) for node in soup.select(".report-meta-list dt")],
         )
 
-    def test_suppression_management_is_split_between_documents_and_other_tasks(self):
+    def test_admin_rules_include_other_tasks_and_settings_keep_their_scope(self):
         task_ids = [self._insert_report_task(), self._insert_report_task()]
         with self.app.app_context():
             db = get_db()
@@ -317,23 +317,38 @@ class CheckProfilesTest(unittest.TestCase):
                     )
                 )
             db.commit()
-        for path, own, other in (
-            ("/admin/rules", rule_ids[0], rule_ids[1]),
-            ("/admin/settings", rule_ids[1], rule_ids[0]),
-        ):
-            soup = BeautifulSoup(self.client.get(path).data, "html.parser")
-            self.assertIsNotNone(soup.select_one(f'[name="rule_id"][value="{own}"]'))
-            self.assertIsNone(soup.select_one(f'[name="rule_id"][value="{other}"]'))
+        rules = BeautifulSoup(self.client.get("/admin/rules").data, "html.parser")
+        settings = BeautifulSoup(self.client.get("/admin/settings").data, "html.parser")
+        for rule_id in rule_ids:
+            self.assertIsNotNone(
+                rules.select_one(f'[name="rule_id"][value="{rule_id}"]')
+            )
+        self.assertIsNotNone(
+            settings.select_one(f'[name="rule_id"][value="{rule_ids[1]}"]')
+        )
+        self.assertIsNone(
+            settings.select_one(f'[name="rule_id"][value="{rule_ids[0]}"]')
+        )
+        self.assertEqual(
+            self.client.post(
+                "/admin/settings",
+                data={
+                    "action": "report_suppression_rule",
+                    "rule_id": rule_ids[0],
+                    "operation": "delete",
+                },
+            ).status_code,
+            400,
+        )
+        for rule_id in rule_ids:
             data = {
                 "action": "report_suppression_rule",
-                "rule_id": other,
+                "rule_id": rule_id,
                 "operation": "delete",
             }
-            self.assertEqual(self.client.post(path, data=data).status_code, 400)
-            data["rule_id"] = own
-            response = self.client.post(path, data=data)
+            response = self.client.post("/admin/rules", data=data)
             self.assertEqual(response.status_code, 302)
-            self.assertTrue(response.location.startswith(path))
+            self.assertTrue(response.location.startswith("/admin/rules"))
 
     def test_profile_picker_only_exposes_available_check_metadata(self):
         self._configure_provider()

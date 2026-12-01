@@ -2414,19 +2414,31 @@ class AdminSettingsRouteTest(unittest.TestCase):
             )
             self.assertEqual(rule["enabled"], 1)
 
-    def _insert_suppression_rules(self, count):
+    def _insert_suppression_rules(
+        self, count, *, task_type=DOCUMENT_TASK_TYPE, profile_id="default"
+    ):
         with self.app.app_context():
             db = get_db()
+            check_code = (
+                "consistency"
+                if task_type == DOCUMENT_TASK_TYPE
+                else db.execute(
+                    "SELECT code FROM check_items WHERE task_type = ? ORDER BY id LIMIT 1",
+                    (task_type,),
+                ).fetchone()[0]
+            )
             ids = []
             for number in range(1, count + 1):
                 cursor = db.execute(
                     """INSERT INTO report_suppression_rules(
-                        task_type, check_code, fingerprint, item_json, reason,
+                        task_type, profile_id, check_code, fingerprint, item_json, reason,
                         enabled, created_at, updated_at
-                    ) VALUES (?, 'consistency', ?, ?, '模型误报', 0, ?, ?)""",
+                    ) VALUES (?, ?, ?, ?, ?, '模型误报', 0, ?, ?)""",
                     (
-                        DOCUMENT_TASK_TYPE,
-                        f"paged-rule-{number}",
+                        task_type,
+                        profile_id,
+                        check_code,
+                        f"paged-rule-{profile_id}-{number}",
                         json.dumps({"description": f"问题 {number:03d}"}),
                         "2026-11-05 10:00:00",
                         "2026-11-05 10:00:00",

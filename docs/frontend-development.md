@@ -74,7 +74,7 @@ uv run python -m unittest tests.test_routes tests.test_user_domains tests.test_p
 
 ## 检查方案页面
 
-`admin_rules.html` 提供“检查方案”和“检查项池”两个页签。方案页通过下拉框切换方案，在可搜索的检查项列表中勾选组合，保存名称、说明和启停状态，并管理当前方案的误报规则。池页集中编辑检查项及提示词。`admin_settings.html` 展示其他四类检查项、误报规则及运行参数；两页复用 `_settings_check_items.html` 和 `_settings_report_suppression.html`，各自只传入本页管理范围的数据。
+`admin_rules.html` 提供“检查方案”和“检查项池”两个页签。方案页通过下拉框切换方案，在可搜索的检查项列表中勾选组合，保存名称、说明和启停状态。下方误报规则区域向超级管理员展示五类功能，向公共规则管理用户展示当前单文档方案的规则；单文档按所选方案隔离，其他功能使用默认范围。池页集中编辑检查项及提示词。`admin_settings.html` 展示其他四类检查项、误报规则及运行参数；两页复用 `_settings_check_items.html` 和 `_settings_report_suppression.html`，各自只传入本页管理范围的数据。误报规则通过原生 GET 表单组合筛选检查功能、关键词和状态，分页与管理操作保留条件。`frontend/tests/e2e/suppression-rules.spec.ts` 验证五类功能筛选、分页、启停回跳及移动端深色布局。
 
 单文档原生表单通过 `_task_profile_picker.html` 提供方案选择及 JSON 目录，目录包含配置的可用检查项名称和说明。`TaskComposer` 切换方案后全选配置项，`UiCheckPicker` 以只读复选框展示并通过隐藏字段完整提交。原生表单挂载时仅从复选框读取检查项，检查项隐藏字段由组件维护，避免重复值。切换方案保留文件和模型，浏览器记住最近选择。其他检查页面使用可编辑的系统检查项选择器。后端校验方案启用状态、检查方式和提交集合与方案配置一致。
 

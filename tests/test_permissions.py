@@ -9,6 +9,7 @@ from bs4 import BeautifulSoup
 from flask import Flask
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+from app.contracts.task_types import DOCUMENT_TASK_TYPE, TASK_TYPE_LABELS
 from app.identity.permissions import ASSIGNABLE_PERMISSIONS, normalize_permissions
 from app.infrastructure.config import _normalize_auth
 from app.persistence.connection import close_db, get_db
@@ -1253,6 +1254,53 @@ class UserPermissionTest(unittest.TestCase):
                 .fetchone()
             )
             self.assertEqual(get_setting("global_concurrency"), 3)
+
+    def test_rules_permission_keeps_other_function_suppression_admin_only(self):
+        self.grant("rules.manage")
+        document_id = self.fixture._insert_suppression_rules(1)[0]
+        other_ids = {
+            task_type: self.fixture._insert_suppression_rules(1, task_type=task_type)[0]
+            for task_type in TASK_TYPE_LABELS
+            if task_type != DOCUMENT_TASK_TYPE
+        }
+        for client in (self.client, self.root):
+            for task_type, rule_id in other_ids.items():
+                with self.subTest(
+                    task_type=task_type, admin_session=client is self.root
+                ):
+                    response = client.get(
+                        "/rules", query_string={"rule_task_type": task_type}
+                    )
+                    self.assertEqual(response.status_code, 200)
+                    section = BeautifulSoup(response.data, "html.parser").select_one(
+                        "[data-report-suppression-rules]"
+                    )
+                    self.assertEqual(
+                        [
+                            option["value"]
+                            for option in section.select(
+                                '[name="rule_task_type"] option'
+                            )
+                        ],
+                        ["", DOCUMENT_TASK_TYPE],
+                    )
+                    rows = section.select("[data-report-suppression-row]")
+                    self.assertEqual(len(rows), 1)
+                    self.assertEqual(
+                        rows[0].select_one('[name="rule_id"]')["value"],
+                        str(document_id),
+                    )
+                    for operation in ("enable", "disable", "delete"):
+                        denied = client.post(
+                            "/rules",
+                            data={
+                                "action": "report_suppression_rule",
+                                "rule_id": rule_id,
+                                "operation": operation,
+                                "rule_task_type": DOCUMENT_TASK_TYPE,
+                            },
+                        )
+                        self.assertEqual(denied.status_code, 400)
 
     def test_even_all_grants_cannot_access_or_modify_superadmin_functions(self):
         self.grant(*ASSIGNABLE_PERMISSIONS)

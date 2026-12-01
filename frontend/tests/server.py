@@ -54,6 +54,28 @@ def main():
             set_ip_username(ip, name)
     fixture._insert_suppression_rules(24)
     review_task_id = None
+    suppression_rule_ids = []
+
+    @fixture.app.post("/__frontend__/suppression-fixture")
+    def create_suppression_fixture():
+        if suppression_rule_ids:
+            return {"error": "Suppression fixture already exists"}, 409
+        for task_type in TASK_TYPE_LABELS:
+            if task_type != DOCUMENT_TASK_TYPE:
+                suppression_rule_ids.extend(
+                    fixture._insert_suppression_rules(23, task_type=task_type)
+                )
+        return {"ok": True}
+
+    @fixture.app.delete("/__frontend__/suppression-fixture")
+    def remove_suppression_fixture():
+        with get_db() as db:
+            db.executemany(
+                "DELETE FROM report_suppression_rules WHERE id=?",
+                [(rule_id,) for rule_id in suppression_rule_ids],
+            )
+        suppression_rule_ids.clear()
+        return {"ok": True}
 
     @fixture.app.get("/__frontend__/skill-package")
     def skill_package_fixture():

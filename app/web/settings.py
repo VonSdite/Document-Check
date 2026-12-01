@@ -32,6 +32,7 @@ from app.contracts.task_types import (
     DOCUMENT_TASK_TYPE,
     IMAGE_TASK_TYPE,
     LANGUAGE_CONSISTENCY_TASK_TYPE,
+    TASK_TYPE_LABELS,
     VIDEO_TASK_TYPE,
     task_type_label,
 )
@@ -83,6 +84,7 @@ from app.tasks.submission import _consistency_task_title
 from app.web.auth import (
     _ip_username_management_enabled,
     admin_required,
+    is_superadmin,
     permission_required,
 )
 from app.web.common import _max_task_processes, _wants_json_response
@@ -188,6 +190,7 @@ def register_settings_routes(app):
                 VIDEO_TASK_TYPE,
             }
         )
+        suppression_task_types = _report_suppression_task_types()
         profile = db.execute(
             "SELECT * FROM check_profiles WHERE id = ?", (profile_id,)
         ).fetchone()
@@ -245,10 +248,19 @@ def register_settings_routes(app):
                 rule_id = request.form.get("rule_id")
                 if rule_id:
                     rule = db.execute(
-                        "SELECT task_type FROM report_suppression_rules WHERE id = ? AND profile_id = ?",
-                        (rule_id, profile_id),
+                        "SELECT task_type, profile_id FROM report_suppression_rules WHERE id = ?",
+                        (rule_id,),
                     ).fetchone()
-                    if rule is None or rule["task_type"] not in allowed_task_types:
+                    if (
+                        rule is None
+                        or rule["task_type"] not in suppression_task_types
+                        or rule["profile_id"]
+                        != (
+                            profile_id
+                            if rule["task_type"] == DOCUMENT_TASK_TYPE
+                            else "default"
+                        )
+                    ):
                         abort(400, description="误报规则不属于当前页面或方案。")
             if action in {"save_profile", "copy_profile"}:
                 try:
@@ -685,15 +697,18 @@ def register_settings_routes(app):
             if group["task_type"] in allowed_task_types
         ]
         settings_tab = "general" if rules_only else _settings_tab()
-        report_suppression_keyword, report_suppression_status = (
-            _report_suppression_filter_values(request.args)
-        )
+        (
+            report_suppression_keyword,
+            report_suppression_status,
+            report_suppression_task_type,
+        ) = _report_suppression_filter_values(request.args)
         report_suppression_rules, report_suppression_pagination = (
             _report_suppression_rule_rows(
                 report_suppression_keyword,
                 report_suppression_status,
+                report_suppression_task_type,
                 profile_id=profile_id,
-                document_only=rules_only,
+                allowed_task_types=suppression_task_types,
             )
         )
         return render_template(
@@ -741,19 +756,36 @@ def register_settings_routes(app):
             report_suppression_pagination=report_suppression_pagination,
             report_suppression_keyword=report_suppression_keyword,
             report_suppression_status=report_suppression_status,
+            report_suppression_task_type=report_suppression_task_type,
+            report_suppression_task_types=suppression_task_types,
         )
 
 
-def _report_suppression_filter_values(values) -> tuple[str, str]:
+def _report_suppression_task_types() -> dict[str, str]:
+    if not is_superadmin():
+        return {DOCUMENT_TASK_TYPE: TASK_TYPE_LABELS[DOCUMENT_TASK_TYPE]}
+    if request.endpoint == "admin_settings":
+        return {
+            task_type: label
+            for task_type, label in TASK_TYPE_LABELS.items()
+            if task_type != DOCUMENT_TASK_TYPE
+        }
+    return TASK_TYPE_LABELS
+
+
+def _report_suppression_filter_values(values) -> tuple[str, str, str]:
     keyword = str(values.get("rule_keyword") or "").strip()[:200]
     status = str(values.get("rule_status") or "").strip()
     if status not in {"candidate", "enabled", "awaiting_final"}:
         status = ""
-    return keyword, status
+    task_type = str(values.get("rule_task_type") or "").strip()
+    if task_type not in _report_suppression_task_types():
+        task_type = ""
+    return keyword, status, task_type
 
 
 def _report_suppression_rules_redirect():
-    keyword, status = _report_suppression_filter_values(request.form)
+    keyword, status, task_type = _report_suppression_filter_values(request.form)
     url_values = {
         "_anchor": "report-suppression-rules",
     }
@@ -763,6 +795,8 @@ def _report_suppression_rules_redirect():
         url_values["rule_keyword"] = keyword
     if status:
         url_values["rule_status"] = status
+    if task_type:
+        url_values["rule_task_type"] = task_type
     for field in ("page", "per_page"):
         value = request.form.get(field, type=int)
         if value and value > 0:
@@ -771,15 +805,21 @@ def _report_suppression_rules_redirect():
 
 
 def _report_suppression_rule_rows(
-    keyword: str, status: str, *, profile_id: str, document_only: bool
+    keyword: str,
+    status: str,
+    task_type: str,
+    *,
+    profile_id: str,
+    allowed_task_types: dict[str, str],
 ) -> tuple[list[dict], dict]:
     refresh_suppression_reviews()
     db = get_db()
+    task_types = [task_type] if task_type else list(allowed_task_types)
     clauses = [
-        "r.profile_id = ?",
-        "r.task_type = ?" if document_only else "r.task_type != ?",
+        f"r.task_type IN ({','.join('?' for _ in task_types)})",
+        "r.profile_id = CASE WHEN r.task_type = ? THEN ? ELSE 'default' END",
     ]
-    params = [profile_id, DOCUMENT_TASK_TYPE]
+    params = [*task_types, DOCUMENT_TASK_TYPE, profile_id]
     if status == "awaiting_final":
         clauses.append(f"NOT {VERIFIED_RULE_SQL}")
     elif status:

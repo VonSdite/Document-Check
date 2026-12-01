@@ -741,6 +741,11 @@ tbody tr:nth-child(even) {
     grid-template-columns: 1fr;
   }
 }
+@media (max-width: 1200px) {
+  .report-suppression-toolbar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 @media (max-width: 900px) {
   :root {
     --app-sidebar-width: 0px;

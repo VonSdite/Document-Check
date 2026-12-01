@@ -159,10 +159,14 @@
 
 .report-suppression-toolbar {
   display: grid;
-  grid-template-columns: minmax(360px, 1fr) 160px auto auto;
+  grid-template-columns: minmax(0, 1fr) 220px 120px auto;
   gap: 12px;
   align-items: end;
   margin-bottom: 12px;
+}
+
+.report-suppression-toolbar > label {
+  min-width: 0;
 }
 
 .report-suppression-clear {
@@ -175,7 +179,8 @@
 }
 
 .report-suppression-summary {
-  min-height: 43px;
+  grid-column: 1 / -1;
+  min-height: 24px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
