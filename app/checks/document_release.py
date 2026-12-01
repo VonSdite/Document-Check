@@ -9,6 +9,7 @@ from app.checks.revision_history import readable_release_text, revision_history_
 from app.checks.term_locations import DocumentLocationIndex
 
 DOCUMENT_RELEASE_CHECK_CODE = "document-release-consistency"
+DOCUMENT_RELEASE_NO_HISTORY_SUMMARY = "文档未提供可核对的修订记录，本项无需核对。"
 _VERSION_LABEL = (
     r"(?:文档版本|版本号?|修订版本|(?:Document\s+)?(?:Version|Issue|Revision)|Rev\.?)"
 )
@@ -126,11 +127,15 @@ def _field(lines: list[str], label: str) -> str:
     return values.pop() if len(values) == 1 else ""
 
 
-def _cover(text: str, history_start: int) -> Release:
+def _cover(text: str, history_start: int) -> Release | None:
     pages = list(re.finditer(r"\[第\d+页\]", text))
     start = pages[0].end() if pages else 0
     end = min(history_start, pages[1].start() if len(pages) > 1 else history_start)
     lines = _lines(text[start:end])
+    if not any(
+        re.match(rf"^(?:{_VERSION_LABEL}|{_DATE_LABEL})", line, re.I) for line in lines
+    ):
+        return None
     version_field = _field(lines, _VERSION_LABEL)
     version_match = _BARE_VERSION.fullmatch(version_field)
     version = version_match[1] if version_match else ""
@@ -237,14 +242,18 @@ def _history_records(text: str) -> tuple[list[Release], list[str]]:
 
 def build_document_release_report(text: str) -> dict:
     sections = revision_history_sections(text)
-    cover = _cover(text, sections[0].start if sections else len(text))
+    if not sections:
+        return _skipped_report("missing_history", DOCUMENT_RELEASE_NO_HISTORY_SUMMARY)
+    cover = _cover(text, sections[0].start)
+    if cover is None:
+        return _skipped_report(
+            "missing_cover", "文档未提供可核对的封面发布信息，本项无需核对。"
+        )
     records, warnings = _history_records(text)
     latest = None
     if len(sections) > 1:
         warnings.append("文档包含多个独立修订记录章节，需要确认与封面的对应关系")
-    if not sections:
-        warnings.append("未识别到具有日期记录的修订记录章节")
-    elif not records:
+    if not records:
         warnings.append("未可靠提取修订记录中的版本和日期")
     elif any(_version_key(record.version) is None for record in records):
         warnings.append("修订记录的版本号不能按数字版本排序")
@@ -331,4 +340,19 @@ def build_document_release_report(text: str) -> dict:
         )
         + "。"
     )
-    return {"summary": summary, "items": items, "comparisons": comparisons}
+    return {
+        "summary": summary,
+        "items": items,
+        "comparisons": comparisons,
+        "applicable": True,
+    }
+
+
+def _skipped_report(reason: str, summary: str) -> dict:
+    return {
+        "summary": summary,
+        "items": [],
+        "comparisons": {},
+        "applicable": False,
+        "skip_reason": reason,
+    }

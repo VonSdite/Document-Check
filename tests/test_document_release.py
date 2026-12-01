@@ -2,8 +2,11 @@ import json
 import unittest
 from unittest.mock import patch
 
+from openpyxl import load_workbook
+
 from app.checks.document_release import (
     DOCUMENT_RELEASE_CHECK_CODE,
+    DOCUMENT_RELEASE_NO_HISTORY_SUMMARY,
     build_document_release_report,
 )
 from app.checks.revision_history import (
@@ -13,7 +16,15 @@ from app.checks.revision_history import (
 from app.persistence.check_item_pool import profile_check_ids, save_profile_check_items
 from app.persistence.connection import get_db
 from app.persistence.defaults import seed_defaults
-from app.reporting.service import _prepare_task_results
+from app.reporting.constants import REPORT_STATS_PREPARATION_VERSION
+from app.reporting.excel import build_report_workbook
+from app.reporting.reviews import (
+    final_review_progress,
+    record_initial_review,
+    review_report,
+)
+from app.reporting.service import _prepare_task_results, _result_report_items
+from app.reporting.statistics import _task_report_stat_rows_for_where
 from app.tasks.runner import TaskRunner
 from tests import test_document_rounds as rounds
 
@@ -33,7 +44,67 @@ def document(history=None, *, version="05", release_date="2026-01-30"):
     )
 
 
+def saved_missing_history_report():
+    return {
+        "summary": "版本号待确认；发布日期待确认。",
+        "items": [
+            {
+                "status": "suggestion",
+                "category": "文档发布信息待确认",
+                "description": "未识别到具有日期记录的修订记录章节；"
+                "封面或最新修订条目的版本号缺失、格式不明确或无法唯一确定；"
+                "封面或最新修订条目的发布日期缺失、格式不明确或无法唯一确定。",
+                "impact": "当前文本证据不足以完成全部发布信息核对。",
+                "suggestion": "核对原文封面和修订记录的版本、日期及行列对应关系。",
+            }
+        ],
+    }
+
+
 class ReleaseRuleTest(unittest.TestCase):
+    def test_absent_history_skips_check_without_findings(self):
+        cover = "[第1页]\nVersion 05\nDate 2026-01-30\n"
+        for text in (
+            "",
+            cover,
+            cover + "[第2页]\n1 Overview\nBody",
+            cover + "[第2页]\n修订记录\n",
+            cover
+            + "[第2页]\nRevision History\nVersion | Description\n05 | Initial release",
+            cover + "[第2页]\nContents\nChange History .... 3\n1 Overview\nBody",
+            cover + "[第2页]\nSee Change History for updates.\nVersion 05 (2026-01-30)",
+        ):
+            with self.subTest(text=text):
+                report = build_document_release_report(text)
+                self.assertEqual(report["items"], [])
+                self.assertEqual(report["comparisons"], {})
+                self.assertFalse(report["applicable"])
+                self.assertEqual(report["skip_reason"], "missing_history")
+                self.assertEqual(report["summary"], DOCUMENT_RELEASE_NO_HISTORY_SUMMARY)
+
+    def test_absent_cover_release_fields_skip_check_without_findings(self):
+        history = "修订记录\n文档版本 05（2026-01-30）\n更新说明。"
+        for text in (
+            history,
+            "[第1页]\n" + history,
+            "[第1页]\n产品安装指南\n[第2页]\n" + history,
+        ):
+            with self.subTest(text=text):
+                report = build_document_release_report(text)
+                self.assertEqual(report["items"], [])
+                self.assertFalse(report["applicable"])
+                self.assertEqual(report["skip_reason"], "missing_cover")
+                self.assertNotIn("待确认", report["summary"])
+
+    def test_ambiguous_cover_fields_still_require_confirmation(self):
+        text = document().replace(
+            "文档版本\n05\n发布日期\n2026-01-30",
+            "文档版本 04\n文档版本 05\n发布日期 2026-01-30\n发布日期 2026-02-01",
+        )
+        report = build_document_release_report(text)
+        self.assertTrue(report["applicable"])
+        self.assertEqual({item["status"] for item in report["items"]}, {"suggestion"})
+
     def test_cover_matches_latest_history_and_retains_evidence(self):
         report = build_document_release_report(document())
         self.assertEqual(report["items"], [])
@@ -133,7 +204,6 @@ class ReleaseRuleTest(unittest.TestCase):
         for text in (
             document().replace("发布日期\n2026-01-30", "版权所有 2026"),
             document().replace("文档版本\n05", "产品型号 05"),
-            "[第1页]\nVersion 05\nDate 2026-01-30\n[第2页]\n1 Overview\nBody",
             document(
                 '<table data-confidence="low"><tr><td>Version</td><td>Date</td></tr><tr><td>05</td><td>2026-01-30</td></tr></table>'
             ),
@@ -149,6 +219,40 @@ class ReleaseRuleTest(unittest.TestCase):
                 self.assertEqual(
                     {item["status"] for item in report["items"]}, {"suggestion"}
                 )
+
+    def test_saved_absent_history_advice_is_scoped_to_local_executor(self):
+        for metadata, expected_count in (
+            ({"code": DOCUMENT_RELEASE_CHECK_CODE}, 0),
+            ({"code": "pool-release", "executor_code": DOCUMENT_RELEASE_CHECK_CODE}, 0),
+            ({"code": "pool-release", "template_code": DOCUMENT_RELEASE_CHECK_CODE}, 0),
+            ({"code": "completeness"}, 1),
+        ):
+            with self.subTest(metadata=metadata):
+                result = {
+                    **metadata,
+                    "structured_report": saved_missing_history_report(),
+                }
+                original = json.dumps(result, ensure_ascii=False)
+                prepared = _prepare_task_results([result], suppression_rules={})[0]
+                self.assertEqual(len(prepared["report_items"]), expected_count)
+                self.assertEqual(json.dumps(result, ensure_ascii=False), original)
+                if not expected_count:
+                    self.assertEqual(
+                        prepared["result_summary"], DOCUMENT_RELEASE_NO_HISTORY_SUMMARY
+                    )
+
+    def test_saved_release_mismatches_and_ambiguous_evidence_remain_visible(self):
+        report = build_document_release_report(document(version="04"))
+        ambiguous = build_document_release_report(document("文档版本 05（01/02/2026）"))
+        report["items"].extend(ambiguous["items"])
+        report["items"].extend(saved_missing_history_report()["items"])
+        result = {"code": DOCUMENT_RELEASE_CHECK_CODE, "structured_report": report}
+        original_ids = [item["id"] for item in _result_report_items(result)]
+        prepared = _prepare_task_results([result], suppression_rules={})[0]
+        self.assertEqual(
+            {item["id"] for item in prepared["report_items"]}, set(original_ids[:2])
+        )
+        self.assertEqual(len(prepared["filtered_report_items"]), 1)
 
     def test_unreadable_latest_entry_does_not_fall_back_to_older_release(self):
         for newest in (
@@ -263,6 +367,88 @@ class ReleaseExecutionTest(unittest.TestCase):
     tearDown = rounds.DocumentRoundExecutionTest.tearDown
     create_task = rounds.DocumentRoundExecutionTest.create_task
     task = rounds.DocumentRoundExecutionTest.task
+
+    def test_inapplicable_local_check_completes_without_model_or_findings(self):
+        task_id = self.create_task((DOCUMENT_RELEASE_CHECK_CODE,), rounds=3)
+        get_db().execute(
+            "UPDATE tasks SET document_text=? WHERE id=?",
+            (
+                "[第1页]\n文档版本 01\n发布日期 2026-01-30\n[第2页]\n1 安装\n正文。",
+                task_id,
+            ),
+        )
+        get_db().commit()
+        with patch("app.tasks.runner.run_check") as model:
+            TaskRunner(self.app).run(task_id)
+        model.assert_not_called()
+        task = self.task(task_id)
+        self.assertEqual(task["status"], "completed", task["error"])
+        result = json.loads(task["result_json"])[0]
+        self.assertFalse(result["structured_report"]["applicable"])
+        self.assertEqual(result["structured_report"]["items"], [])
+        prepared = _prepare_task_results([result], suppression_rules={})[0]
+        self.assertEqual(prepared["report_counts"]["total"], 0)
+        self.assertEqual(
+            prepared["result_summary"], DOCUMENT_RELEASE_NO_HISTORY_SUMMARY
+        )
+
+    def test_saved_missing_history_advice_exits_review_statistics_and_export(self):
+        task_id = self.create_task((DOCUMENT_RELEASE_CHECK_CODE,), rounds=1)
+        result = {
+            "code": DOCUMENT_RELEASE_CHECK_CODE,
+            "name": "文档版本与发布日期检查",
+            "structured_report": saved_missing_history_report(),
+        }
+        item_id = _result_report_items(result)[0]["id"]
+        result["item_acceptances"] = {
+            item_id: {"status": "rejected", "rejection_reason": "not_applicable"}
+        }
+        source_json = json.dumps([result], ensure_ascii=False)
+        db = get_db()
+        db.execute(
+            "UPDATE tasks SET status='completed', result_json=? WHERE id=?",
+            (source_json, task_id),
+        )
+        record_initial_review(
+            self.task(task_id),
+            result,
+            item_id,
+            {"subject": "ip:127.0.0.1", "name": "审核员", "source": "ip"},
+        )
+        db.execute(
+            "INSERT INTO task_report_stats "
+            "(task_id, source_updated_at, suppression_version, suggestion_count, updated_at) "
+            "VALUES (?, ?, '11-script-notation-scope|0:0:', 1, 'now')",
+            (task_id, self.task(task_id)["updated_at"]),
+        )
+        db.execute(
+            "INSERT INTO task_final_review_stats "
+            "(task_id, total, initial_count, confirmed, returned, deferred, pending, status, preparation_version) "
+            "VALUES (?, 1, 0, 0, 0, 0, 0, 'not_required', '11-script-notation-scope')",
+            (task_id,),
+        )
+        db.commit()
+        task = self.task(task_id)
+        review = review_report(task)
+        self.assertEqual(review["results"][0]["report_items"], [])
+        self.assertEqual(len(review["archived_history"]), 1)
+        self.assertEqual(review["archived_history"][0]["item_id"], item_id)
+        self.assertEqual(final_review_progress([task_id])[task_id]["total"], 0)
+        stats = _task_report_stat_rows_for_where("t.id = ?", (task_id,))[0]
+        self.assertEqual(stats["suggestion"], 0)
+        self.assertEqual(stats["pending_review"], 0)
+        self.assertTrue(
+            stats["suppression_version"].startswith(
+                REPORT_STATS_PREPARATION_VERSION + "|"
+            )
+        )
+        workbook = load_workbook(build_report_workbook(task))
+        self.addCleanup(workbook.close)
+        exported = str(list(workbook["报告条目"].values))
+        self.assertNotIn("文档发布信息待确认", exported)
+        self.assertNotIn("未识别到具有日期记录", exported)
+        self.assertEqual(workbook["审核记录"].max_row, 2)
+        self.assertEqual(self.task(task_id)["result_json"], source_json)
 
     def test_local_rule_runs_once_without_model_and_ignores_ai_input_limit(self):
         task_id = self.create_task((DOCUMENT_RELEASE_CHECK_CODE,), rounds=3)

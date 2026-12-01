@@ -172,6 +172,9 @@ def review_context(task):
                     CONSISTENCY_TASK_TYPE,
                     LANGUAGE_CONSISTENCY_TASK_TYPE,
                 },
+                executor_code=result.get("executor_code")
+                or result.get("template_code")
+                or code,
             ):
                 continue
             current_keys.add((code, item["id"]))

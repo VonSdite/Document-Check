@@ -3,6 +3,8 @@
 import re
 import unicodedata
 
+from app.checks.document_release import DOCUMENT_RELEASE_CHECK_CODE
+
 REVIEW_SCOPES = frozenset({"compliance", "consistency"})
 REPORT_FILTER_VERSION = "4-script-notation-scope"
 SCRIPT_REVIEW_BOUNDARY = (
@@ -378,10 +380,22 @@ def report_filter_audit(items: list, *, review_scope: str = "") -> dict:
 
 
 def report_filter_reason(
-    item: dict, *, review_scope: str = "", filter_script_notation: bool = True
+    item: dict,
+    *,
+    review_scope: str = "",
+    filter_script_notation: bool = True,
+    executor_code: str = "",
 ) -> str:
     if not isinstance(item, dict):
         return ""
+    if (
+        executor_code == DOCUMENT_RELEASE_CHECK_CODE
+        and item.get("category") == "文档发布信息待确认"
+        and str(item.get("description") or "").startswith(
+            "未识别到具有日期记录的修订记录章节"
+        )
+    ):
+        return "release_history_absent"
     if filter_script_notation and is_script_notation_finding(item):
         return "script_notation"
     if is_no_action_finding(item):

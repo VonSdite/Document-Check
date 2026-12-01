@@ -3,6 +3,7 @@ import json
 import re
 from difflib import SequenceMatcher
 
+from app.checks.document_release import DOCUMENT_RELEASE_NO_HISTORY_SUMMARY
 from app.checks.guardrails import (
     guarded_report_summary,
     is_unsupported_visual_missing_item,
@@ -285,6 +286,9 @@ def _prepare_task_results(
                 report_item,
                 review_scope=review_scope,
                 filter_script_notation=filter_visual_missing or task_type is None,
+                executor_code=item.get("executor_code")
+                or item.get("template_code")
+                or result_code,
             )
             if filter_visual_missing and is_unsupported_visual_missing_item(
                 report_item,
@@ -350,6 +354,16 @@ def _prepare_task_results(
                 item, structured_report, dictionary_status_items
             )
         )
+        if (
+            filtered_report_items
+            and not report_items
+            and not suppressed_items
+            and all(
+                entry["filter_reason"] == "release_history_absent"
+                for entry in filtered_report_items
+            )
+        ):
+            item["result_summary"] = DOCUMENT_RELEASE_NO_HISTORY_SUMMARY
         item["report_items"] = report_items
         item["filtered_report_items"] = filtered_report_items
         item["report_limit"] = report_limit
