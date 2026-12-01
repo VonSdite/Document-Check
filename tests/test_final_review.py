@@ -4,6 +4,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from itertools import product
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 
 from bs4 import BeautifulSoup
 from flask import g, request
@@ -30,6 +31,7 @@ class FinalReviewTest(unittest.TestCase):
     setUpFixture = route_fixtures.AdminSettingsRouteTest.setUp
     tearDown = route_fixtures.AdminSettingsRouteTest.tearDown
     _insert_report_task = route_fixtures.AdminSettingsRouteTest._insert_report_task
+    _insert_task = route_fixtures.AdminSettingsRouteTest._insert_task
 
     def setUp(self):
         self.setUpFixture()
@@ -1001,10 +1003,128 @@ class FinalReviewTest(unittest.TestCase):
             1,
         )
 
+    def queue_page(self, route="/final-reviews", **filters):
+        response = self.client.get(
+            route, query_string=filters, headers={"X-Test-Subject": "reviewer"}
+        )
+        self.assertEqual(response.status_code, 200)
+        return BeautifulSoup(response.data, "html.parser")
+
+    def queue_task_ids(self, page):
+        return [
+            int(link["href"].split("/")[-2])
+            for link in page.select(".final-review-queue-table tbody a")
+        ]
+
+    def test_queue_filters_each_task_type_on_user_and_admin_routes(self):
+        ids = {"document_check": self.task_id}
+        for task_type in TASK_TYPE_LABELS:
+            if task_type not in ids:
+                ids[task_type] = self._insert_task(task_type=task_type)
+        for status in ("queued", "running", "canceling"):
+            self._insert_task(task_type="image_check", status=status)
+        for route, selected in product(
+            ("/final-reviews", "/admin/final-reviews"),
+            ("", *TASK_TYPE_LABELS, "unknown", "' OR 1=1 --"),
+        ):
+            with self.subTest(route=route, selected=selected):
+                page = self.queue_page(route, task_type=selected)
+                self.assertCountEqual(
+                    self.queue_task_ids(page),
+                    [ids[selected]] if selected in ids else list(ids.values()),
+                )
+                options = page.select(
+                    '.final-review-queue-filter [name="task_type"] option'
+                )
+                self.assertEqual(
+                    [option["value"] for option in options], ["", *TASK_TYPE_LABELS]
+                )
+                self.assertEqual(
+                    [option.get_text(strip=True) for option in options],
+                    ["全部类型", *TASK_TYPE_LABELS.values()],
+                )
+                self.assertEqual(
+                    next(
+                        option["value"]
+                        for option in options
+                        if "selected" in option.attrs
+                    ),
+                    selected if selected in ids else "",
+                )
+                self.assertEqual(
+                    page.select_one(".final-review-queue-filter")["action"], route
+                )
+
+    def test_queue_combines_type_status_keyword_and_preserves_pagination(self):
+        ids = [
+            self._insert_task(
+                task_type="image_check", original_filename=f"核查 50%_ {number}.png"
+            )
+            for number in range(23)
+        ]
+        self._insert_task(task_type="image_check", original_filename="核查 5001.png")
+        self._insert_task(task_type="video_check", original_filename="核查 50%_.mp4")
+        with self.app.app_context():
+            get_db().execute(
+                "UPDATE tasks SET task_type='image_check', original_filename='核查 50%_.pdf' WHERE id=?",
+                (self.task_id,),
+            )
+            get_db().commit()
+        filters = {
+            "task_type": "image_check",
+            "final_status": "empty",
+            "keyword": "50%_",
+        }
+        for route in ("/final-reviews", "/admin/final-reviews"):
+            with self.subTest(route=route):
+                page = self.queue_page(route, page=2, per_page=20, **filters)
+                self.assertEqual(self.queue_task_ids(page), list(reversed(ids))[20:])
+                pagination = page.select_one("nav.pagination")
+                self.assertIn("共 23 条", pagination.get_text())
+                self.assertEqual(pagination.select_one("strong").get_text(), "2 / 2")
+                for link in pagination.select("a[href]"):
+                    location = urlparse(link["href"])
+                    self.assertEqual(location.path, route)
+                    query = parse_qs(location.query)
+                    for key, value in filters.items():
+                        self.assertEqual(query[key], [value])
+                for form in pagination.select("form"):
+                    for key, value in filters.items():
+                        self.assertEqual(
+                            form.select_one(f'[name="{key}"]')["value"], value
+                        )
+                form = page.select_one(".final-review-queue-filter")
+                self.assertEqual(form.select_one('[name="page"]')["value"], "1")
+                self.assertEqual(form.select_one('[name="per_page"]')["value"], "20")
+                page = self.queue_page(route, page=99, per_page=50, **filters)
+                self.assertEqual(self.queue_task_ids(page), list(reversed(ids)))
+                self.assertEqual(
+                    page.select_one('[aria-label="跳转页码"]')["value"], "1"
+                )
+                empty = self.queue_page(route, **{**filters, "keyword": "没有这个文件"})
+                self.assertEqual(self.queue_task_ids(empty), [])
+                self.assertIn("暂无符合条件的报告", empty.get_text())
+                self.assertEqual(
+                    empty.select_one('select[name="task_type"] option[selected]')[
+                        "value"
+                    ],
+                    "image_check",
+                )
+
+    def test_queue_prepares_selected_type_before_filtering_review_status(self):
+        older = self._insert_task(
+            task_type="video_check", created_at="2025-01-01 00:00:00"
+        )
+        for _ in range(101):
+            self._insert_task()
+        page = self.queue_page(task_type="video_check", final_status="empty")
+        self.assertEqual(self.queue_task_ids(page), [older])
+
     def test_permissions_origin_queue_and_schema_are_consistent(self):
         self.assertEqual(
             self.client.get(
-                "/final-reviews", headers={"X-Test-Subject": "reader"}
+                "/final-reviews?task_type=video_check",
+                headers={"X-Test-Subject": "reader"},
             ).status_code,
             403,
         )

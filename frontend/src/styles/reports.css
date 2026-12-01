@@ -39,11 +39,20 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 600px) {
-  .final-review-queue-filter {
+.filter-bar.final-review-queue-filter {
+  grid-template-columns: 180px 180px minmax(0, 1fr) auto;
+}
+
+.final-review-queue-filter > label {
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .filter-bar.final-review-queue-filter {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .final-review-queue-filter > label:last-of-type,
   .final-review-queue-filter > button {
     grid-column: 1 / -1;
   }

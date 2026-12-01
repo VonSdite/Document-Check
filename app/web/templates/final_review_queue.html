@@ -5,7 +5,17 @@
 <section class="panel">
   <div class="panel-head"><h1>报告终审</h1></div>
   <p class="subline">仅初审“不认可”的条目需要终审。</p>
-  <form method="get" class="filter-bar final-review-queue-filter">
+  <form method="get" action="{{ url_for(request.endpoint) }}" class="filter-bar final-review-queue-filter">
+    <input type="hidden" name="page" value="1">
+    <input type="hidden" name="per_page" value="{{ pagination.per_page }}">
+    <label>任务类型
+      <select name="task_type">
+        <option value=""{{ ' selected' if not task_type else '' }}>全部类型</option>
+        {% for key, label in task_types.items() %}
+        <option value="{{ key }}"{{ ' selected' if task_type == key else '' }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
     <label>终审状态<select name="final_status"><option value="">全部</option>{% for key, label in final_statuses.items() %}{% if key != 'unavailable' %}<option value="{{ key }}"{{ ' selected' if final_status == key else '' }}>{{ label }}</option>{% endif %}{% endfor %}</select></label>
     <label>文件名称<input name="keyword" value="{{ keyword }}"></label>
     <button class="secondary-button" type="submit">筛选</button>
@@ -18,6 +28,6 @@
       <td><a class="small-button" href="{{ url_for(task_endpoint('report_reviews'), task_id=task.id) }}">审核报告</a></td>
     </tr>{% else %}<tr><td colspan="6">暂无符合条件的报告</td></tr>{% endfor %}</tbody>
   </table></div>
-  {{ pages.render(request.endpoint, pagination, filters={'final_status': final_status, 'keyword': keyword}) }}
+  {{ pages.render(request.endpoint, pagination, filters={'task_type': task_type, 'final_status': final_status, 'keyword': keyword}) }}
 </section>
 {% endblock %}

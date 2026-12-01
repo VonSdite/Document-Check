@@ -55,6 +55,31 @@ def main():
     fixture._insert_suppression_rules(24)
     review_task_id = None
     suppression_rule_ids = []
+    review_queue_task_ids = []
+
+    @fixture.app.post("/__frontend__/review-queue-fixture")
+    def create_review_queue_fixture():
+        if review_queue_task_ids:
+            return {"error": "Review queue fixture already exists"}, 409
+        for task_type, label in TASK_TYPE_LABELS.items():
+            for index in range(23 if task_type == "image_check" else 1):
+                review_queue_task_ids.append(
+                    fixture._insert_task(
+                        task_type=task_type,
+                        original_filename=f"终审筛选示例-{label}-{index + 1}.pdf",
+                    )
+                )
+        return {"ok": True}
+
+    @fixture.app.delete("/__frontend__/review-queue-fixture")
+    def remove_review_queue_fixture():
+        with get_db() as db:
+            db.executemany(
+                "DELETE FROM tasks WHERE id=?",
+                [(task_id,) for task_id in review_queue_task_ids],
+            )
+        review_queue_task_ids.clear()
+        return {"ok": True}
 
     @fixture.app.post("/__frontend__/suppression-fixture")
     def create_suppression_fixture():

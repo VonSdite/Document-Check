@@ -2,7 +2,7 @@
 
 from flask import abort, flash, redirect, render_template, request, url_for
 
-from app.contracts.task_types import VIDEO_TASK_TYPE
+from app.contracts.task_types import TASK_TYPE_LABELS, VIDEO_TASK_TYPE
 from app.persistence.connection import get_db
 from app.reporting.reviews import (
     ACTIVE_STATUSES,
@@ -34,27 +34,36 @@ def register_final_review_routes(app):
         status = str(request.args.get("final_status") or "")
         if status not in FINAL_STATUSES:
             status = ""
+        task_type = str(request.args.get("task_type") or "").strip()
+        if task_type not in TASK_TYPE_LABELS:
+            task_type = ""
         keyword = str(request.args.get("keyword") or "").strip()[:200]
         db = get_db()
-        # 按有界批次准备缓存，后台扫描持续覆盖历史任务。
-        recent = [
-            r[0]
-            for r in db.execute(
-                "SELECT id FROM tasks ORDER BY created_at DESC, id DESC LIMIT 100"
-            )
-        ]
-        final_review_progress(recent)
         clauses = ["t.status NOT IN ('queued', 'running', 'canceling')"]
         params = []
-        if status:
-            clauses.append("s.status = ?")
-            params.append(status)
+        if task_type:
+            clauses.append("t.task_type = ?")
+            params.append(task_type)
         if keyword:
             clauses.append("t.original_filename LIKE ? ESCAPE '\\'")
             value = (
                 keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             )
             params.append(f"%{value}%")
+        # 按当前筛选范围有界准备缓存，后台扫描持续覆盖历史任务。
+        recent = [
+            row[0]
+            for row in db.execute(
+                "SELECT t.id FROM tasks t WHERE "
+                + " AND ".join(clauses)
+                + " ORDER BY t.created_at DESC, t.id DESC LIMIT 100",
+                params,
+            )
+        ]
+        final_review_progress(recent)
+        if status:
+            clauses.append("s.status = ?")
+            params.append(status)
         source = (
             "FROM tasks t LEFT JOIN task_final_review_stats s ON s.task_id = t.id WHERE "
             + " AND ".join(clauses)
@@ -76,6 +85,8 @@ def register_final_review_routes(app):
             pagination=_pagination(page, total, per_page),
             final_status=status,
             final_statuses=FINAL_STATUSES,
+            task_type=task_type,
+            task_types=TASK_TYPE_LABELS,
             keyword=keyword,
             active_nav="final_reviews",
         )
