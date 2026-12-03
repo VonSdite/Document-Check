@@ -13,6 +13,4 @@
   </section>
   {% endfor %}
 </details>
-{% elif rule.sources and rule.sources[0].can_view %}
-<div><a class="small-button" href="{{ url_for(task_endpoint('report_reviews'), task_id=rule.sources[0].task_id) }}">前往终审</a></div>
 {% endif %}
