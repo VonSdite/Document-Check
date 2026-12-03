@@ -284,14 +284,64 @@ class CommonTermsTest(unittest.TestCase):
             sheet.append(["常用词", "常见错误/不推荐用法", "适用语种"])
             sheet.append(["App", "APP；app", "中文"])
             sheet.append(["App", "APP EN", "全部"])
+            sheet.append(["App", "Application", "英文"])
+            sheet.append(["App", "Appl", "en"])
             workbook.save(path)
             workbook.close()
 
             rules = load_common_terms(path)
 
-        self.assertEqual(len(rules), 2)
+        self.assertEqual(len(rules), 3)
         self.assertEqual(rules[0].language_scope, "zh")
         self.assertEqual(rules[1].language_scope, "all")
+        self.assertEqual(rules[2].language_scope, "en")
+        self.assertEqual(rules[2].discouraged, ("Application", "Appl"))
+
+    def test_english_language_aliases_load_from_excel_and_csv(self):
+        aliases = (
+            "英文",
+            "英语",
+            " en ",
+            "EN",
+            " English ",
+            "en-US",
+            "en_GB",
+            "英文为主",
+            "英文文档",
+            "仅英文",
+            "英文/en",
+            "en/英文",
+        )
+        rows = [
+            ["常用词", "常见错误/不推荐用法", "适用语种"],
+            *[["OpenAI", "Open AI", alias] for alias in aliases],
+        ]
+        for suffix in (".xlsx", ".xlsm", ".csv"):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as temp_dir:
+                path = Path(temp_dir) / f"common_terms{suffix}"
+                if suffix == ".csv":
+                    with path.open("w", encoding="utf-8", newline="") as file:
+                        csv.writer(file, lineterminator="\n").writerows(rows)
+                else:
+                    workbook = Workbook()
+                    sheet = workbook.active
+                    assert sheet is not None
+                    for row in rows:
+                        sheet.append(row)
+                    workbook.save(path)
+                    workbook.close()
+                rules = load_common_terms(path)
+                report = build_common_terms_report(
+                    "This customer guide explains how to configure the Open AI service "
+                    "and verify the operating status of the application.",
+                    rules,
+                    source_path=path,
+                    issue_limit=20,
+                )
+                self.assertEqual(len(rules), 1)
+                self.assertEqual(rules[0].language_scope, "en")
+                self.assertEqual(len(report["items"]), 1)
+                self.assertIn("不推荐用法“Open AI”", report["items"][0]["description"])
 
     def test_rejects_unsupported_language_scope(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -300,11 +350,13 @@ class CommonTermsTest(unittest.TestCase):
             sheet = workbook.active
             assert sheet is not None
             sheet.append(["常用词", "常见错误/不推荐用法", "适用语种"])
-            sheet.append(["App", "APP；app", "英文"])
+            sheet.append(["App", "APP；app", "德文"])
             workbook.save(path)
             workbook.close()
 
-            with self.assertRaisesRegex(ValueError, "目前支持留空/全部/all，或中文/zh"):
+            with self.assertRaisesRegex(
+                ValueError, "第 2 行的“适用语种”值“德文”无效.*中文/zh.*英文/en"
+            ):
                 load_common_terms(path)
 
     def test_reports_discouraged_terms_and_incorrect_case(self):
@@ -484,6 +536,58 @@ class CommonTermsTest(unittest.TestCase):
         self.assertIn("文档语种估计：中英混合", mixed_report["summary"])
         self.assertEqual(short_report["items"], [])
         self.assertIn("语种特征较少", short_report["summary"])
+
+    def test_english_scope_filters_both_term_and_case_issues(self):
+        chinese = "这是中文产品资料，用于说明设备安装、配置、操作、验证和维护方法。" * 3
+        english = (
+            "This customer guide describes installation, configuration, operation, "
+            "verification, maintenance, restrictions, and troubleshooting procedures."
+        )
+        samples = (
+            (english, True),
+            (chinese, False),
+            (chinese + english, False),
+            ("", False),
+            (
+                "この文書では、製品のインストール、設定、操作、確認、および保守手順について説明します。"
+                * 3,
+                False,
+            ),
+        )
+        for case_sensitive in (True, False):
+            rules = [
+                CommonTermRule(
+                    "OpenAI",
+                    ("Open AI",),
+                    language_scope="en",
+                    case_sensitive=case_sensitive,
+                ),
+                CommonTermRule("Wi-Fi", ("WiFi",), case_sensitive=False),
+            ]
+            for text, english_applies in samples:
+                with self.subTest(text=text, case_sensitive=case_sensitive):
+                    report = build_common_terms_report(
+                        text + " Open AI openai WiFi",
+                        rules,
+                        source_path=Path("common_terms.xlsx"),
+                        issue_limit=20,
+                    )
+                    descriptions = "\n".join(
+                        item["description"] for item in report["items"]
+                    )
+                    self.assertIn("不推荐用法“WiFi”", descriptions)
+                    if english_applies:
+                        self.assertEqual(len(report["items"]), 2 + int(case_sensitive))
+                        self.assertIn("不推荐用法“Open AI”", descriptions)
+                        self.assertEqual(
+                            "文档中的“openai”" in descriptions, case_sensitive
+                        )
+                        self.assertNotIn("已跳过", report["summary"])
+                    else:
+                        self.assertEqual(len(report["items"]), 1)
+                        self.assertIn(
+                            "已跳过 1 条不适用于当前文档语种", report["summary"]
+                        )
 
     def test_chinese_only_rule_is_skipped_for_japanese_document(self):
         rules = [CommonTermRule("App", ("APP", "app"), language_scope="zh")]
