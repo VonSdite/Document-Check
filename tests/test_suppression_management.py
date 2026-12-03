@@ -17,6 +17,7 @@ class SuppressionManagementTest(unittest.TestCase):
     setUp = fixtures.AdminSettingsRouteTest.setUp
     tearDown = fixtures.AdminSettingsRouteTest.tearDown
     insert_rules = fixtures.AdminSettingsRouteTest._insert_suppression_rules
+    insert_task = fixtures.AdminSettingsRouteTest._insert_task
 
     def section(self, path="/admin/rules", **filters):
         response = self.client.get(path, query_string=filters)
@@ -30,6 +31,62 @@ class SuppressionManagementTest(unittest.TestCase):
             int(row.select_one('[name="rule_id"]')["value"])
             for row in section.select("[data-report-suppression-row]")
         ]
+
+    def test_rules_without_review_snapshots_link_to_each_function_report(self):
+        for task_type, label in TASK_TYPE_LABELS.items():
+            with self.subTest(task_type=task_type):
+                filename = f'{label} <参数> & "条件".pdf'
+                task_id = self.insert_task(
+                    task_type=task_type, original_filename=filename
+                )
+                rule_id = self.insert_rules(1, task_type=task_type)[0]
+                with self.app.app_context(), get_db() as db:
+                    db.execute(
+                        "DELETE FROM report_suppression_reviews WHERE rule_id=?",
+                        (rule_id,),
+                    )
+                    db.execute(
+                        "UPDATE report_suppression_rules SET source_task_id=? WHERE id=?",
+                        (task_id, rule_id),
+                    )
+                paths = ["/admin/rules"]
+                if task_type != DOCUMENT_TASK_TYPE:
+                    paths.append("/admin/settings")
+                for path in paths:
+                    section = self.section(path, rule_task_type=task_type)
+                    source = section.select_one(
+                        "td:nth-of-type(2) > [data-report-suppression-source]"
+                    )
+                    self.assertIn(f"任务 #{task_id}", source.get_text())
+                    self.assertEqual(
+                        source.select_one(".report-suppression-source-name")["title"],
+                        filename,
+                    )
+                    link = source.select_one("a")
+                    self.assertEqual(link.get_text(), "查看来源报告")
+                    self.assertEqual(link["href"], f"/admin/tasks/{task_id}")
+                    self.assertEqual(link["target"], "_blank")
+                    self.assertIn("noopener", link["rel"])
+                    self.assertEqual(self.client.get(link["href"]).status_code, 200)
+
+    def test_missing_source_and_deleted_source_do_not_link_to_a_report(self):
+        missing, deleted = self.insert_rules(2)
+        task_id = self.insert_task()
+        with self.app.app_context(), get_db() as db:
+            db.execute("DELETE FROM report_suppression_reviews")
+            db.execute(
+                "UPDATE report_suppression_rules SET source_task_id=? WHERE id=?",
+                (task_id, deleted),
+            )
+            db.execute("DELETE FROM tasks WHERE id=?", (task_id,))
+        rows = self.section().select("[data-report-suppression-row]")
+        for row in rows:
+            rule_id = int(row.select_one('[name="rule_id"]')["value"])
+            self.assertIn(
+                "未记录来源报告" if rule_id == missing else "来源任务已删除",
+                row.get_text(),
+            )
+            self.assertFalse(row.select("[data-report-suppression-source] a"))
 
     def test_admin_can_list_and_filter_each_function(self):
         ids = {

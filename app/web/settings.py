@@ -82,8 +82,10 @@ from app.tasks.runtime.artifacts import (
 )
 from app.tasks.submission import _consistency_task_title
 from app.web.auth import (
+    _current_user_identity,
     _ip_username_management_enabled,
     admin_required,
+    has_permission,
     is_superadmin,
     permission_required,
 )
@@ -858,8 +860,7 @@ def _report_suppression_rule_rows(
     page = _bounded_page(_page_arg(), total, per_page)
     rows = db.execute(
         f"""
-        SELECT r.*, c.name AS check_name, {VERIFIED_RULE_SQL} AS review_confirmed,
-            EXISTS (SELECT 1 FROM tasks WHERE tasks.id = r.source_task_id) AS source_task_exists
+        SELECT r.*, c.name AS check_name, {VERIFIED_RULE_SQL} AS review_confirmed
         {source} {where}
         ORDER BY r.enabled ASC, r.updated_at DESC, r.id DESC
         LIMIT ? OFFSET ?
@@ -867,15 +868,24 @@ def _report_suppression_rule_rows(
         [*params, per_page, (page - 1) * per_page],
     ).fetchall()
     evidence = suppression_evidence([row["id"] for row in rows])
+    sources = _report_suppression_sources(rows, evidence)
     result = []
     for row in rows:
         snapshot = _parse_report_suppression_item_json(row["item_json"])
+        rule_sources = sources.get(row["id"], [])
+        viewable_task_ids = {
+            source["task_id"] for source in rule_sources if source["can_view"]
+        }
         result.append(
             {
                 "id": row["id"],
                 "enabled": bool(row["enabled"] and row["review_confirmed"]),
                 "review_confirmed": bool(row["review_confirmed"]),
-                "evidence": evidence.get(row["id"], []),
+                "evidence": [
+                    {**item, "can_view": item["task_id"] in viewable_task_ids}
+                    for item in evidence.get(row["id"], [])
+                ],
+                "sources": rule_sources,
                 "task_type": row["task_type"],
                 "task_type_label": task_type_label(row["task_type"]),
                 "check_code": row["check_code"],
@@ -883,14 +893,59 @@ def _report_suppression_rule_rows(
                 "reason": row["reason"] or "",
                 "hit_count": row["hit_count"],
                 "last_hit_at": row["last_hit_at"] or "",
-                "source_task_id": row["source_task_id"],
-                "source_task_exists": bool(row["source_task_exists"]),
                 "created_at": row["created_at"],
                 "updated_at": row["updated_at"],
                 "item": snapshot,
             }
         )
     return result, _pagination(page, total, per_page)
+
+
+def _report_suppression_sources(rows, evidence) -> dict[int, list[dict]]:
+    """批量解析规则来源，优先展示有权限查看的报告并保留来源快照。"""
+    snapshots = {}
+    for row in rows:
+        filenames = {}
+        for item in evidence.get(row["id"], []):
+            if item["source_task_id"] is not None:
+                filenames.setdefault(item["source_task_id"], item.get("filename") or "")
+        if row["source_task_id"] is not None:
+            filenames.setdefault(row["source_task_id"], "")
+        snapshots[row["id"]] = filenames
+    task_ids = {task_id for filenames in snapshots.values() for task_id in filenames}
+    if not task_ids:
+        return {}
+    tasks = {
+        task["id"]: task
+        for task in get_db().execute(
+            "SELECT id, original_filename, owner_subject FROM tasks "
+            f"WHERE id IN ({','.join('?' for _ in task_ids)})",
+            tuple(task_ids),
+        )
+    }
+    view_all = has_permission("tasks.view_all")
+    subject = None if view_all else _current_user_identity().subject
+    result = {}
+    for rule_id, filenames in snapshots.items():
+        sources = []
+        for task_id, filename in filenames.items():
+            task = tasks.get(task_id)
+            can_view = task is not None and (
+                view_all or task["owner_subject"] == subject
+            )
+            sources.append(
+                {
+                    "task_id": task_id,
+                    "filename": (task["original_filename"] if can_view else filename)
+                    or filename,
+                    "exists": task is not None,
+                    "can_view": can_view,
+                }
+            )
+        result[rule_id] = sorted(
+            sources, key=lambda source: (not source["can_view"], not source["exists"])
+        )
+    return result
 
 
 def _parse_report_suppression_item_json(raw: str | None) -> dict:

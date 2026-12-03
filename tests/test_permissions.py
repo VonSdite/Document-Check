@@ -1255,6 +1255,58 @@ class UserPermissionTest(unittest.TestCase):
             )
             self.assertEqual(get_setting("global_concurrency"), 3)
 
+    def test_rule_source_links_follow_task_view_permissions(self):
+        own_rule, other_rule = self.fixture._insert_suppression_rules(2)
+        own = self.fixture._insert_task(original_filename="本人的文档.pdf")
+        other = self.fixture._insert_task(
+            ip="10.0.0.9", original_filename="其他用户的文档.pdf"
+        )
+        with self.app.app_context(), get_db() as db:
+            for rule_id, task_id in ((own_rule, own), (other_rule, other)):
+                db.execute(
+                    "UPDATE report_suppression_rules SET source_task_id=? WHERE id=?",
+                    (task_id, rule_id),
+                )
+                db.execute(
+                    "UPDATE report_suppression_reviews SET source_task_id=? WHERE rule_id=?",
+                    (task_id, rule_id),
+                )
+        for cookie_mode in (False, True):
+            if cookie_mode:
+                self.cookie_mode()
+                with self.app.app_context(), get_db() as db:
+                    db.execute(
+                        "UPDATE tasks SET owner_subject=? WHERE id=?",
+                        (self.subject, own),
+                    )
+            for view_all in (False, True):
+                with self.subTest(cookie_mode=cookie_mode, view_all=view_all):
+                    self.grant(
+                        "rules.manage", *(["tasks.view_all"] if view_all else [])
+                    )
+                    page = self.client.get("/rules")
+                    self.assertEqual(page.status_code, 200)
+                    soup = BeautifulSoup(page.data, "html.parser")
+                    links = soup.select("[data-report-suppression-source] a")
+                    self.assertCountEqual(
+                        [link["href"] for link in links],
+                        [f"/tasks/{own}", f"/tasks/{other}"]
+                        if view_all
+                        else [f"/tasks/{own}"],
+                    )
+                    for link in links:
+                        self.assertEqual(self.client.get(link["href"]).status_code, 200)
+                    audit_links = soup.select(".report-suppression-evidence a")
+                    self.assertEqual(len(audit_links), 2 if view_all else 1)
+                    for link in audit_links:
+                        self.assertEqual(self.client.get(link["href"]).status_code, 200)
+                    if not view_all:
+                        self.assertIn("无权查看来源报告", soup.get_text())
+                        self.assertNotIn("其他用户的文档.pdf", soup.get_text())
+                        self.assertEqual(
+                            self.client.get(f"/tasks/{other}").status_code, 404
+                        )
+
     def test_rules_permission_keeps_other_function_suppression_admin_only(self):
         self.grant("rules.manage")
         document_id = self.fixture._insert_suppression_rules(1)[0]

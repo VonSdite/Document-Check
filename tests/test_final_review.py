@@ -825,6 +825,14 @@ class FinalReviewTest(unittest.TestCase):
             proofs = suppression_evidence([rule_id])[rule_id]
             self.assertEqual(sum(proof["is_current"] for proof in proofs), 1)
             self.assertIn("原终审说明", [proof["final"]["note"] for proof in proofs])
+        page = self.client.get("/admin/rules")
+        sources = BeautifulSoup(page.data, "html.parser").select(
+            "[data-report-suppression-source]"
+        )
+        self.assertEqual(len(sources), 1)
+        self.assertEqual(
+            sources[0].select_one("a")["href"], f"/admin/tasks/{self.task_id}"
+        )
 
     def test_report_change_and_source_deletion_revalidate_library(self):
         from app.reporting.service import _enabled_report_suppression_rules
@@ -926,6 +934,44 @@ class FinalReviewTest(unittest.TestCase):
                 actor,
             )
         self.assertEqual(self.suppression_rows()[0]["enabled"], 0)
+
+        page = self.client.get("/admin/rules")
+        soup = BeautifulSoup(page.data, "html.parser")
+        self.assertEqual(
+            [
+                link["href"]
+                for link in soup.select("[data-report-suppression-source] a")
+            ],
+            [f"/admin/tasks/{other_id}", f"/admin/tasks/{self.task_id}"],
+        )
+        self.assertIn("其他来源（1）", soup.get_text())
+        with self.app.app_context():
+            replace_subject_permissions("cookie_session:author", {"rules.manage"})
+        own_page = self.client.get("/rules")
+        own_soup = BeautifulSoup(own_page.data, "html.parser")
+        own_source = own_soup.select_one(
+            "td:nth-of-type(2) > [data-report-suppression-source]"
+        )
+        self.assertEqual(own_source.select_one("a")["href"], f"/tasks/{self.task_id}")
+        self.assertIn("无权查看来源报告", own_soup.get_text())
+        for task_id in (self.task_id, other_id):
+            with self.app.app_context(), get_db() as db:
+                db.execute("DELETE FROM tasks WHERE id=?", (task_id,))
+            page = self.client.get("/admin/rules")
+            soup = BeautifulSoup(page.data, "html.parser")
+            links = soup.select("[data-report-suppression-source] a")
+            self.assertEqual(
+                [link["href"] for link in links],
+                [f"/admin/tasks/{other_id}"] if task_id == self.task_id else [],
+            )
+            self.assertIn("来源任务已删除", soup.get_text())
+            self.assertEqual(
+                [
+                    name.get_text()
+                    for name in soup.select(".report-suppression-source-name")
+                ],
+                ["report.txt", "report.txt"],
+            )
 
     def test_final_and_suppression_evidence_commit_atomically(self):
         self.initial()

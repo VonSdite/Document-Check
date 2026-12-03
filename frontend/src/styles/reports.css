@@ -240,11 +240,35 @@
   overflow-wrap: anywhere;
 }
 
-.report-suppression-evidence {
+.report-suppression-source {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--divider);
+}
+
+.report-suppression-source-name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.report-suppression-evidence,
+.report-suppression-other-sources {
   margin-top: var(--space-2);
 }
 
-.report-suppression-evidence summary {
+.report-suppression-other-sources {
+  font-size: 12px;
+}
+
+.report-suppression-evidence summary,
+.report-suppression-other-sources summary {
   color: var(--link);
   cursor: pointer;
 }

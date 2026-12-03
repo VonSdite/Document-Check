@@ -1,0 +1,24 @@
+{% macro source_entry(source) %}
+<div class="report-suppression-source" data-report-suppression-source>
+  <span class="subline">任务 #{{ source.task_id }}</span>
+  {% if source.filename %}<span class="report-suppression-source-name" title="{{ source.filename }}">{{ source.filename }}</span>{% endif %}
+  {% if source.can_view %}
+  <a class="small-button" href="{{ url_for(task_endpoint('task_detail'), task_id=source.task_id) }}" target="_blank" rel="noopener" title="在新标签页打开来源报告">查看来源报告</a>
+  {% elif source.exists %}
+  <span class="subline">无权查看来源报告</span>
+  {% else %}
+  <span class="subline">来源任务已删除</span>
+  {% endif %}
+</div>
+{% endmacro %}
+{% if rule.sources %}
+{{ source_entry(rule.sources[0]) }}
+{% if rule.sources|length > 1 %}
+<details class="report-suppression-other-sources">
+  <summary>其他来源（{{ rule.sources|length - 1 }}）</summary>
+  {% for source in rule.sources[1:] %}{{ source_entry(source) }}{% endfor %}
+</details>
+{% endif %}
+{% else %}
+<div class="subline report-suppression-source">未记录来源报告</div>
+{% endif %}

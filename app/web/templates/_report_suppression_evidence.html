@@ -7,12 +7,12 @@
     <p>{{ evidence.filename }}</p>
     <p>初审：{{ evidence.initial.actor_name }} · {{ evidence.initial.created_at }}<br>{{ evidence.initial.acceptance.rejection_reason_label }}{% if evidence.initial.acceptance.rejection_note %}：{{ evidence.initial.acceptance.rejection_note }}{% endif %}</p>
     <p>终审：{{ evidence.final.actor_name }} · {{ evidence.final.created_at }}<br>确认初审{% if evidence.final.note %}：{{ evidence.final.note }}{% endif %}</p>
-    {% if evidence.task_id and has_permission('tasks.view_all') %}
+    {% if evidence.can_view %}
     <a class="small-button" href="{{ url_for(task_endpoint('report_reviews'), task_id=evidence.task_id, _anchor='review-' ~ evidence.result_code ~ '-' ~ evidence.item_id) }}">查看报告与记录</a>
     {% elif not evidence.task_id %}<p class="subline">来源任务已删除，审核快照保留。</p>{% endif %}
   </section>
   {% endfor %}
 </details>
-{% elif rule.source_task_exists and has_permission('tasks.view_all') %}
-<div><a class="small-button" href="{{ url_for(task_endpoint('report_reviews'), task_id=rule.source_task_id) }}">前往终审</a></div>
+{% elif rule.sources and rule.sources[0].can_view %}
+<div><a class="small-button" href="{{ url_for(task_endpoint('report_reviews'), task_id=rule.sources[0].task_id) }}">前往终审</a></div>
 {% endif %}

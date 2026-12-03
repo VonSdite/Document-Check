@@ -346,6 +346,8 @@ PDF 表格使用已有字符边界索引定位文字候选，空白区域直接�
 
 同任务类型、同检查项、同问题描述的样本合并为一条规则，各次终审依据独立保留。初审重新提交、终审改动或报告内容变化后，系统重新校验对应依据；所有依据均失效的规则显示“待终审”并停止过滤。缺少有效终审确认的记录保留供核查，完成终审后可重新启用。来源任务删除后，审核快照保留用于追溯，该来源不再作为启用依据。
 
+误报规则的“检查项 / 来源报告”列展示来源文件名、任务编号和“查看来源报告”入口，在新标签页打开对应检查报告，保留规则页的筛选与分页。多个来源按任务合并展示，优先显示可查看的报告，其余列在“其他来源”中。来源任务已删除、无查看权限或未记录来源时显示对应提示；“审核依据”保留两级审核意见与记录入口。
+
 单文档检查内置“敏感词检查”。请将公司内部词表放到 `instance/sensitive_terms.xlsx`，也支持同目录下的 `sensitive_terms.xlsm`、`sensitive_terms.xls`、`sensitive_terms.csv`、`sensitive_words.xlsx`、`sensitive_words.xlsm`、`sensitive_words.xls`、`sensitive_words.csv`。词表至少需要包含“不规范用语”和“规范用语”两列；可参考 `data/sensitive_terms_example.csv` 的表头。`instance/` 和 `data/sensitive_terms.*` 已加入 `.gitignore`，真实内部词表不会被提交。
 
 单文档检查还内置“常用词检查”。请将检查表放到 `instance/common_terms.xlsx`；同目录下的 `common_terms`、`common_words`、`常用词检查表`、`常用词表` 文件名均可使用，支持 `xlsx`、`xlsm`、`xls`、`csv` 格式。检查表必须包含“常用词”和“常见错误/不推荐用法”两列；“常用词”列提供标准写法，默认严格检查英文大小写。“常见错误/不推荐用法”单元格可使用换行、逗号、分号或顿号填写多个写法。可参考 `data/common_terms_example.csv`；真实内部检查表作为本地运行数据维护。

@@ -53,7 +53,7 @@
       <thead>
         <tr>
           <th>状态</th>
-          <th>检查项</th>
+          <th>检查项 / 来源报告</th>
           <th>问题类型</th>
           <th>位置</th>
           <th>问题描述</th>
@@ -69,6 +69,7 @@
           <td data-report-suppression-search-part>
             {{ rule.check_name }}
             <div class="subline">{{ rule.task_type_label }}</div>
+            {% include "_report_suppression_sources.html" %}
           </td>
           <td data-report-suppression-search-part>{{ rule.item.category or '-' }}</td>
           <td data-report-suppression-search-part>{{ rule.item.location or '-' }}</td>
