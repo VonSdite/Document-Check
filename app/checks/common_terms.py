@@ -16,7 +16,6 @@ from app.checks.term_locations import (
 from app.checks.text_content import DocumentBodyView, document_body_view
 from app.checks.text_language import (
     TEXT_LANGUAGE_CHINESE,
-    TEXT_LANGUAGE_LATIN,
     estimate_text_language,
     text_language_label,
 )
@@ -80,7 +79,6 @@ _EMPTY_DISCOURAGED_VALUES = {"", "-", "--", "—", "/", "无", "不涉及", "na"
 _DISCOURAGED_SEPARATOR_RE = re.compile(r"[\r\n,，;；、]+")
 _LANGUAGE_SCOPE_ALL = "all"
 _LANGUAGE_SCOPE_CHINESE = TEXT_LANGUAGE_CHINESE
-_LANGUAGE_SCOPE_ENGLISH = "en"
 
 _LANGUAGE_SCOPE_ALL_VALUES = {
     "",
@@ -108,20 +106,6 @@ _LANGUAGE_SCOPE_CHINESE_VALUES = {
     "繁体中文",
     "中文/zh",
     "zh/中文",
-}
-
-_LANGUAGE_SCOPE_ENGLISH_VALUES = {
-    "en",
-    "en-us",
-    "en-gb",
-    "english",
-    "英文",
-    "英语",
-    "英文为主",
-    "英文文档",
-    "仅英文",
-    "英文/en",
-    "en/英文",
 }
 
 
@@ -441,11 +425,9 @@ def _normalize_language_scope(value: str, *, sheet_name: str, row_number: int) -
         return _LANGUAGE_SCOPE_ALL
     if normalized in _LANGUAGE_SCOPE_CHINESE_VALUES:
         return _LANGUAGE_SCOPE_CHINESE
-    if normalized in _LANGUAGE_SCOPE_ENGLISH_VALUES:
-        return _LANGUAGE_SCOPE_ENGLISH
     raise ValueError(
         f"工作表“{sheet_name}”第 {row_number} 行的“适用语种”值“{value}”无效；"
-        "目前支持留空/全部/all、中文/zh 或英文/en。"
+        "目前支持留空/全部/all，或中文/zh。"
     )
 
 
@@ -489,8 +471,6 @@ def _dedupe_rules(rules) -> list[CommonTermRule]:
 def _rule_applies_to_language(rule: CommonTermRule, language: str) -> bool:
     if rule.language_scope == _LANGUAGE_SCOPE_ALL:
         return True
-    if rule.language_scope == _LANGUAGE_SCOPE_ENGLISH:
-        return language == TEXT_LANGUAGE_LATIN
     return rule.language_scope == language
 
 
