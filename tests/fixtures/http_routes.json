@@ -318,6 +318,14 @@
     ]
   ],
   [
+    "/console/tasks/bulk-export",
+    "admin_bulk_export_tasks",
+    [
+      "OPTIONS",
+      "POST"
+    ]
+  ],
+  [
     "/console/tasks/new",
     "admin_new_task",
     [
@@ -579,6 +587,14 @@
   [
     "/tasks/bulk-delete",
     "user_bulk_delete_tasks",
+    [
+      "OPTIONS",
+      "POST"
+    ]
+  ],
+  [
+    "/tasks/bulk-export",
+    "user_bulk_export_tasks",
     [
       "OPTIONS",
       "POST"

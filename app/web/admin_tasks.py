@@ -16,6 +16,7 @@ from app.web.auth import (
 )
 from app.web.common import _safe_next_path, _task_endpoint
 from app.web.reports import (
+    _bulk_export_task_reports,
     _cross_check_group_context,
     _export_task_report,
     _export_task_report_excel,
@@ -264,3 +265,7 @@ def _register_all_task_routes(app, route_prefix, endpoint_prefix):
     @route("/tasks/bulk-delete", methods=["POST"])
     def admin_bulk_delete_tasks():
         return _bulk_delete_tasks(_get_manageable_task, admin_created=True)
+
+    @route("/tasks/bulk-export", methods=["POST"])
+    def admin_bulk_export_tasks():
+        return _bulk_export_task_reports(_get_task_or_404)

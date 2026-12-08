@@ -234,6 +234,7 @@ def _user_task_list_data(identity: UserIdentity, task_type: str):
         SELECT t.id, t.task_type, t.check_profile_id, t.check_profile_snapshot_json, t.ip,
                t.original_filename, t.stored_filename, t.file_type, t.file_size,
                t.provider_name, t.model_name, t.status, t.progress,
+               (t.result_json IS NOT NULL AND t.result_json NOT IN ('', '[]')) AS has_report,
                t.created_at,
                CASE WHEN t.task_type IN ('consistency_check', 'language_consistency_check')
                     THEN t.document_meta_json END AS document_meta_json,
@@ -566,6 +567,7 @@ def _render_admin_task_list(
                t.owner_subject, t.owner_name_snapshot, t.owner_source,
                t.original_filename, t.stored_filename, t.file_type, t.file_size,
                t.provider_name, t.model_name, t.status, t.progress,
+               (t.result_json IS NOT NULL AND t.result_json NOT IN ('', '[]')) AS has_report,
                t.created_at,
                CASE WHEN t.task_type IN ('consistency_check', 'language_consistency_check')
                     THEN t.document_meta_json END AS document_meta_json,

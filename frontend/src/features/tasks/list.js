@@ -1,5 +1,6 @@
 import { activeConfirmPopover } from '@/components/ui/confirmation'
 import { request as fetch } from '@/api/client'
+import { updateBulkDownloadControls } from './bulk-download'
 
 ;(() => {
   if (!document.querySelector('[data-refresh-region="task-list"]')) return
@@ -15,7 +16,8 @@ import { request as fetch } from '@/api/client'
     const checkboxes = Array.from(document.querySelectorAll('[data-bulk-task]'))
     const selected = checkboxes.filter((checkbox) => checkbox.checked)
     const selectedCount = selected.length
-    const queuedCount = selected.filter(
+    const deletable = selected.filter((checkbox) => checkbox.dataset.taskDeletable === '1')
+    const queuedCount = deletable.filter(
       (checkbox) => checkbox.dataset.taskStatus === 'queued',
     ).length
     const toggle = document.querySelector('[data-bulk-task-toggle]')
@@ -29,15 +31,16 @@ import { request as fetch } from '@/api/client'
       toggle.indeterminate = selectedCount > 0 && selectedCount < checkboxes.length
     }
     if (button instanceof HTMLButtonElement) {
-      button.disabled = selectedCount === 0
+      button.disabled = deletable.length === 0
     }
     if (count) {
-      count.textContent = selectedCount ? ` (${selectedCount})` : ''
+      count.textContent = deletable.length ? ` (${deletable.length})` : ''
     }
     if (form instanceof HTMLFormElement) {
       const queuedMessage = queuedCount ? `其中 ${queuedCount} 个排队任务将先取消，` : ''
-      form.dataset.confirm = `确认删除选中的 ${selectedCount} 个任务？${queuedMessage}删除后不可恢复。`
+      form.dataset.confirm = `确认删除选中的 ${deletable.length} 个任务？${queuedMessage}删除后不可恢复。`
     }
+    updateBulkDownloadControls()
   }
 
   document.addEventListener('change', (event) => {

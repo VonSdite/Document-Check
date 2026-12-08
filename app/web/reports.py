@@ -1,6 +1,8 @@
 import re
 from io import BytesIO
 from pathlib import Path
+from tempfile import SpooledTemporaryFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from flask import (
     current_app,
@@ -37,6 +39,7 @@ from app.reporting.service import (
 )
 from app.tasks.submission import _consistency_task_title
 from app.web.auth import _current_user_identity, can_manage_task, is_superadmin
+from app.web.constants import MAX_BULK_EXPORT_TASKS
 
 
 def review_actor():
@@ -149,6 +152,51 @@ def _export_task_report(task):
         download_name=_report_download_name(task, "html"),
         mimetype="text/html",
     )
+
+
+def _bulk_export_task_reports(task_loader):
+    raw_ids = request.form.getlist("task_ids")
+    if not raw_ids or len(raw_ids) > MAX_BULK_EXPORT_TASKS:
+        return {"error": f"请选择 1～{MAX_BULK_EXPORT_TASKS} 个任务。"}, 400
+    if any(
+        not re.fullmatch(r"[0-9]{1,18}", value) or int(value) < 1 for value in raw_ids
+    ):
+        return {"error": "任务编号无效，请刷新列表后重试。"}, 400
+    # 先校验全部任务的查看权限，再生成下载内容。
+    tasks = [task_loader(task_id) for task_id in dict.fromkeys(map(int, raw_ids))]
+    available = [
+        task
+        for task in tasks
+        if task["status"] in {"completed", "partial"}
+        and task["result_json"]
+        and task["result_json"] != "[]"
+    ]
+    if not available:
+        return {"error": "所选任务暂无可下载报告，请选择已完成或部分完成的任务。"}, 409
+
+    archive_file = SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
+    try:
+        with ZipFile(archive_file, "w", compression=ZIP_DEFLATED) as archive:
+            for task in available:
+                with build_report_workbook(task) as workbook:
+                    archive.writestr(
+                        _report_download_name(task, "xlsx"), workbook.read()
+                    )
+        archive_file.seek(0)
+        response = send_file(
+            archive_file,
+            as_attachment=True,
+            download_name="检查报告.zip",
+            mimetype="application/zip",
+        )
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["X-Report-Count"] = str(len(available))
+        response.headers["X-Skipped-Count"] = str(len(tasks) - len(available))
+        response.call_on_close(archive_file.close)
+        return response
+    except BaseException:
+        archive_file.close()
+        raise
 
 
 def _update_report_item_type(task):

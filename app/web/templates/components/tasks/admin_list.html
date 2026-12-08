@@ -36,6 +36,7 @@
   <div class="panel-head compact-head task-panel-head">
     <h2>任务记录</h2>
     <div class="task-panel-actions">
+      {{ task_bulk.download_form() }}
       {{ task_bulk.delete_form(tasks, 'admin') }}
       {% include "_task_refresh_controls.html" %}
     </div>

@@ -53,6 +53,7 @@ function createUi(currentPermissions, nextPermissions) {
       parseFromString() { return { querySelector(selector) { return select(selector, true); } }; }
     },
     AbortController, AbortSignal, URL, activeConfirmPopover: null,
+    updateBulkDownloadControls() {},
     async fetch(url, options) {
       requests.push({ url, options });
       return { ok: true, async text() { return "updated page"; } };

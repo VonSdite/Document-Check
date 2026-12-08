@@ -56,6 +56,32 @@ def main():
     review_task_id = None
     suppression_rule_ids = []
     review_queue_task_ids = []
+    bulk_report_task_ids = []
+
+    @fixture.app.post("/__frontend__/bulk-report-fixture")
+    def create_bulk_report_fixture():
+        if bulk_report_task_ids:
+            return {"error": "Bulk report fixture already exists"}, 409
+        for status in ("completed", "partial", "canceled"):
+            task_id = fixture._insert_report_task(status=status)
+            bulk_report_task_ids.append(task_id)
+            get_db().execute(
+                "UPDATE tasks SET owner_subject='ip:127.0.0.1', "
+                "original_filename=?, created_at='2026-12-08 16:00:00' WHERE id=?",
+                (f"批量报告验证-{status}.pdf", task_id),
+            )
+            get_db().commit()
+        return {"ids": bulk_report_task_ids}
+
+    @fixture.app.delete("/__frontend__/bulk-report-fixture")
+    def remove_bulk_report_fixture():
+        with get_db() as db:
+            db.executemany(
+                "DELETE FROM tasks WHERE id=?",
+                [(value,) for value in bulk_report_task_ids],
+            )
+        bulk_report_task_ids.clear()
+        return {"ok": True}
 
     @fixture.app.post("/__frontend__/review-queue-fixture")
     def create_review_queue_fixture():

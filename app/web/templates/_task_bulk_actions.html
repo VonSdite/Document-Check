@@ -1,3 +1,11 @@
+{% macro download_form() -%}
+<form class="bulk-task-form" method="post" action="{{ url_for(task_endpoint('bulk_export_tasks')) }}" data-bulk-download-form>
+  <button class="small-button" type="submit" data-bulk-download-button title="将所选已完成或部分完成任务的 Excel 报告打包为 ZIP" disabled>
+    <span data-bulk-download-label>批量下载</span><span data-bulk-download-count></span>
+  </button>
+</form>
+{%- endmacro %}
+
 {% macro delete_form(tasks, mode) -%}
 {% set allowed = namespace(value=mode != 'admin') %}
 {% for task in tasks %}
@@ -23,7 +31,7 @@
 {% macro select_header(tasks, management=false) -%}
 {% set deletable = namespace(count=0) %}
 {% for task in tasks %}
-{% if task.status in ['queued', 'completed', 'partial', 'failed', 'canceled'] and (not management or can_manage_task(task)) %}
+{% if (task.status in ['queued', 'completed', 'partial', 'failed', 'canceled'] and (not management or can_manage_task(task))) or (task.status in ['completed', 'partial'] and task.has_report) %}
 {% set deletable.count = deletable.count + 1 %}
 {% endif %}
 {% endfor %}
@@ -32,22 +40,26 @@
     class="task-select-checkbox"
     type="checkbox"
     data-bulk-task-toggle
-    aria-label="选择本页全部可批量删除任务"
+    aria-label="选择本页全部可批量操作任务"
     {{ 'disabled' if not deletable.count else '' }}
   >
 </th>
 {%- endmacro %}
 
 {% macro select_cell(task, management=false) -%}
+{% set deletable = task.status in ['queued', 'completed', 'partial', 'failed', 'canceled'] and (not management or can_manage_task(task)) %}
+{% set downloadable = task.status in ['completed', 'partial'] and task.has_report %}
 <td class="task-select-cell">
-  {% if task.status in ['queued', 'completed', 'partial', 'failed', 'canceled'] and (not management or can_manage_task(task)) %}
+  {% if deletable or downloadable %}
   <input
     class="task-select-checkbox"
     type="checkbox"
     name="task_ids"
     value="{{ task.id }}"
-    form="bulk-delete-tasks"
+    {% if deletable %}form="bulk-delete-tasks"{% endif %}
     data-bulk-task
+    data-task-deletable="{{ '1' if deletable else '0' }}"
+    data-task-downloadable="{{ '1' if downloadable else '0' }}"
     data-task-status="{{ task.status }}"
     aria-label="选择任务：{{ task.original_filename }}{{ '（排队任务将先取消）' if task.status == 'queued' else '' }}"
   >
