@@ -6,7 +6,7 @@ import unicodedata
 from app.checks.document_release import DOCUMENT_RELEASE_CHECK_CODE
 
 REVIEW_SCOPES = frozenset({"compliance", "consistency"})
-REPORT_FILTER_VERSION = "4-script-notation-scope"
+REPORT_FILTER_VERSION = "5-no-action-conclusions"
 SCRIPT_REVIEW_BOUNDARY = (
     "上下标检查属于文档审查的排除范围：上下标的设置、样式、位置、缺失及普通字符与上下标之间的转换，"
     "均不输出问题或建议，也不归入格式、单位、公式、编号引用或一致性问题。"
@@ -140,22 +140,6 @@ _NO_IMPACT = re.compile(
     rf"{_NO_IMPACT_VALUE}(?:[。.!;,\s]+{_NO_IMPACT_VALUE})*[。.!;,\s]*", re.I
 )
 _EMPTY_SUGGESTION = re.compile(r"无(?:建议|修改建议)?|[-—–]+|N/?A|None|null", re.I)
-_UNRESOLVED_DESCRIPTION = re.compile(
-    r"错误|有误|不正确|不一致|不统一|不相同|不同|不符|不匹配|矛盾|冲突|差异|歧义|"
-    r"写成|标成|写反|误用|颠倒|遗漏|漏掉|未找到|未发现|未见|不存在|"
-    r"(?:存在|出现|有)[^,;。\n]{0,12}(?:问题|异常|风险|偏差)|"
-    r"需|须|应当|必须|建议|请|待|核实|核对|核查|复核|验证|评估|"
-    r"统一|补充|补齐|补全|补上|补写|补入|补单位|改用|改正|删除|删去|去掉|"
-    r"修正|纠正|更正|替换|调整|增加|添加|完善|修改(?!记录|历史|日志)|"
-    r"应(?:为|补|改|添|增|删|标|注明|统一|调整|使用)|"
-    r"疑似|可能|尚未|仍未|不确定|不一定|或许|也许|无法|不能|不应|不宜|"
-    r"并非|不是|不代表|难以|假如|仅当|另一处|却|"
-    r"^(?:add|remove|change|correct|update|replace)\b|"
-    r"\b(?:wrong|incorrect|inconsistent|inconsistency|conflict|mismatch|missing|"
-    r"error|defect|unclear|uncertain|verify|check|review|confirm|should|must|"
-    r"need|please|may|might|cannot)\b",
-    re.I,
-)
 _SCRIPT_TOPIC = re.compile(
     r"上下标|(?:上标|下标)(?!注|明|识|记|示|出|题)|\b(?:super|sub)[ -]?scripts?\b", re.I
 )
@@ -198,14 +182,14 @@ def review_filter_scope(check: dict) -> str:
 
 
 def is_no_action_finding(item: dict) -> bool:
-    """结合描述、影响和建议确认无需处理，标签仅作为原始信息保留。"""
+    """影响或建议明确无需处理时直接过滤，其余条目按完整结论判断。"""
+    if _NO_IMPACT.fullmatch(_text(item, _IMPACT)) or _no_action_suggestion(item):
+        return True
     if _has_placeholder(item):
         return False
     claims = _claims(item)
     decisions = [_no_action_claim(claim) for claim in claims]
-    if decisions and all(decisions) and "no_action" in decisions:
-        return True
-    return _no_impact_without_action(item)
+    return bool(decisions) and all(decisions) and "no_action" in decisions
 
 
 def is_script_notation_finding(item: dict) -> bool:
@@ -299,32 +283,14 @@ def _claims(
     ]
 
 
-def _no_impact_without_action(item: dict) -> bool:
-    if not _NO_IMPACT.fullmatch(_text(item, _IMPACT)):
+def _no_action_suggestion(item: dict) -> bool:
+    if "?" in _QUOTED.sub("", _text(item, _SUGGESTION)):
         return False
-    if "?" in _QUOTED.sub("", _text(item, _DESCRIPTION + _SUGGESTION)):
-        return False
-    if any(
-        not _EMPTY_SUGGESTION.fullmatch(claim)
-        and _no_action_claim(claim) != "no_action"
-        for claim in _claims(item, _SUGGESTION)
-    ):
-        return False
-    claims = _claims(item, _DESCRIPTION)
-    # 明确无影响且无有效建议时允许背景叙述，独立错误和待核实事项保留。
-    return bool(claims) and all(
-        _no_action_claim(claim)
-        or not any(
-            pattern.search(claim)
-            for pattern in (
-                _CONDITIONAL,
-                _DEFECT,
-                _CORRECTION,
-                _MISSING_PATTERN,
-                _UNRESOLVED_DESCRIPTION,
-            )
-        )
-        for claim in claims
+    claims = _claims(item, _SUGGESTION)
+    decisions = [_no_action_claim(claim) for claim in claims]
+    return "no_action" in decisions and all(
+        decision == "no_action" or _EMPTY_SUGGESTION.fullmatch(claim)
+        for claim, decision in zip(claims, decisions)
     )
 
 

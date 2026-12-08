@@ -43,7 +43,7 @@ def no_impact_finding(**overrides):
         item(
             "表3-1中引用“如表3-3”指向电源输入模块，实际表3-3标题为“电源输入模块”，"
             "引用正确。表3-1中输出模块行引用“如表3-4”，实际表3-4标题为“电源输出模块”，"
-            "引用正确。未发现明显错误。",
+            "引用正确。经核对，引用编号与标题均对应，未发现错指。",
             "",
             impact="无影响。",
         )
@@ -56,6 +56,7 @@ class ReportFilterRuleTest(unittest.TestCase):
         for impact in (
             "无影响",
             "无影响。",
+            "无实际影响。",
             "无实质影响。",
             "没有实际影响",
             "无",
@@ -112,10 +113,12 @@ class ReportFilterRuleTest(unittest.TestCase):
                     report_filter_reason(no_impact_finding(impact=impact)), ""
                 )
 
-    def test_no_impact_does_not_override_defects_or_review_requests_in_description(
-        self,
-    ):
+    def test_explicit_conclusions_filter_independently_of_description(self):
         for description in (
+            "",
+            "经核对，引用编号与标题对应，未发现错指。",
+            "两型号不同但参数相同，不构成冲突。",
+            "全文对无线保真技术统一写作WiFi。",
             "阈值误写为阀值。",
             "公司名称写成华未。",
             "两处设备型号不一致。",
@@ -148,17 +151,30 @@ class ReportFilterRuleTest(unittest.TestCase):
         ):
             with self.subTest(description=description):
                 self.assertEqual(
-                    report_filter_reason(no_impact_finding(description=description)), ""
+                    report_filter_reason(no_impact_finding(description=description)),
+                    "no_action",
+                )
+                self.assertEqual(
+                    report_filter_reason(
+                        item(description, "无需修改。", impact="可能影响理解。")
+                    ),
+                    "no_action",
                 )
                 for mixed in (
                     no_impact_finding()["description"] + description,
                     description + no_impact_finding()["description"],
                 ):
                     self.assertEqual(
-                        report_filter_reason(no_impact_finding(description=mixed)), ""
+                        report_filter_reason(no_impact_finding(description=mixed)),
+                        "no_action",
                     )
         self.assertEqual(
-            report_filter_reason(no_impact_finding(excerpt="TODO：核实接线")), ""
+            report_filter_reason(no_impact_finding(excerpt="TODO：核实接线")),
+            "no_action",
+        )
+        self.assertEqual(
+            report_filter_reason(item("待核对占位符。", "无需修改。", excerpt="TODO")),
+            "no_action",
         )
         self.assertEqual(
             report_filter_reason(
@@ -174,7 +190,7 @@ class ReportFilterRuleTest(unittest.TestCase):
             ("冲突或缺失说明", "可能影响", "需核对的依据"),
             ("偏差说明", "影响", "建议修改"),
         ):
-            for suggestion, expected in (("无", "no_action"), ("核对图号。", "")):
+            for suggestion in ("无", "核对图号。"):
                 with self.subTest(
                     fields=(description_key, impact_key, suggestion_key),
                     suggestion=suggestion,
@@ -186,16 +202,19 @@ class ReportFilterRuleTest(unittest.TestCase):
                         "status": "issue",
                     }
                     content, count = sanitize_text_check_result(rounds.report(case))
-                    self.assertEqual(count, int(bool(expected)))
+                    self.assertEqual(count, 1)
                     self.assertEqual(json.loads(content)["items"], [case])
                     normalized = _result_report_items({"result": content})[0]
-                    self.assertEqual(report_filter_reason(normalized), expected)
+                    self.assertEqual(report_filter_reason(normalized), "no_action")
+                case[impact_key] = "可能影响理解。"
+                case[suggestion_key] = "无需修改。"
+                self.assertEqual(report_filter_reason(case), "no_action")
         self.assertEqual(
             report_filter_reason(no_impact_finding(suggestion="无。\n无需修改。")),
             "no_action",
         )
 
-    def test_no_impact_with_an_actual_suggestion_is_retained(self):
+    def test_no_impact_is_sufficient_even_with_an_actual_suggestion(self):
         for suggestion in (
             "统一图号。",
             "核实引用目标。",
@@ -206,7 +225,44 @@ class ReportFilterRuleTest(unittest.TestCase):
         ):
             with self.subTest(suggestion=suggestion):
                 self.assertEqual(
-                    report_filter_reason(no_impact_finding(suggestion=suggestion)), ""
+                    report_filter_reason(no_impact_finding(suggestion=suggestion)),
+                    "no_action",
+                )
+
+    def test_suggestion_requires_an_explicit_complete_no_action_conclusion(self):
+        for suggestion in (
+            "无需修改。",
+            "无须调整。",
+            "不需要修改。",
+            "保持原文。",
+            "无需修改。\n保持原文。",
+            "无。\n无需修改。",
+            "No changes required.",
+        ):
+            for status in ("issue", "suggestion", "non_issue"):
+                with self.subTest(suggestion=suggestion, status=status):
+                    self.assertEqual(
+                        report_filter_reason(
+                            item("经核对，未发现错指。", suggestion, status=status)
+                        ),
+                        "no_action",
+                    )
+        for suggestion in (
+            "",
+            None,
+            "无",
+            "N/A",
+            "无需修改？",
+            "不是无需修改。",
+            "如果确认无误，则无需修改。",
+            "原文写着“无需修改”。",
+            "无需修改数值，但需补单位。",
+            "无需修改。\n另一处需补单位。",
+        ):
+            with self.subTest(suggestion=suggestion):
+                self.assertEqual(
+                    report_filter_reason(item("单位需核对。", suggestion, impact="")),
+                    "",
                 )
 
     def test_no_impact_filter_preserves_source_and_ids_in_json_and_plain_text(self):
@@ -337,6 +393,8 @@ class ReportFilterRuleTest(unittest.TestCase):
             item("该交叉引用适用于当前章节。", "无需修改。"),
             item("该项不是问题。", "无需修改。"),
             item("明确非问题。", "", status="non_issue"),
+            item("需核查适用范围。", "无需修改。"),
+            item("该术语结合上下文可以接受，但需补单位。", "无需修改。"),
         )
         for case in cases:
             with self.subTest(case=case):
@@ -362,8 +420,6 @@ class ReportFilterRuleTest(unittest.TestCase):
             item("无需修改。", "Add units to the input voltage.", status="non_issue"),
             item("型号前后不一致。", "统一设备型号。", status="non_issue"),
             item("检查完成。", "", status="non_issue"),
-            item("需核查适用范围。", "无需修改。"),
-            item("该术语结合上下文可以接受，但需补单位。", "无需修改。"),
             item("该项不是问题。", "仍需添加单位。"),
         ):
             with self.subTest(case=case):
@@ -652,6 +708,12 @@ class ReportFilterExecutionTest(unittest.TestCase):
                     item(),
                     item("表述符合要求。", "", status="non_issue"),
                     no_impact_finding(),
+                    no_impact_finding(
+                        description="两型号不同但参数相同，不构成冲突。",
+                        suggestion="核实参数。",
+                        excerpt="甲型号：10 V；乙型号：10 V",
+                    ),
+                    item("需核查适用范围。", "无需修改。", impact="可能影响理解。"),
                     actionable(),
                 )
                 with patch("app.tasks.runner.run_check", return_value=raw):
@@ -659,8 +721,8 @@ class ReportFilterExecutionTest(unittest.TestCase):
                 task = self.task(task_id)
                 self.assertEqual(task["status"], "completed", task["error"])
                 result = json.loads(task["result_json"])[0]
-                self.assertEqual(len(json.loads(result["result"])["items"]), 4)
-                self.assertEqual(len(result["report_filter"]["items"]), 3)
+                self.assertEqual(len(json.loads(result["result"])["items"]), 6)
+                self.assertEqual(len(result["report_filter"]["items"]), 5)
                 self.assertEqual(
                     result["template_code"],
                     "consistency" if code.startswith("pool-") else "compliance",
@@ -672,7 +734,7 @@ class ReportFilterExecutionTest(unittest.TestCase):
                             entry["report"]["items"], json.loads(raw)["items"]
                         )
                         self.assertEqual(
-                            len(entry["report"]["report_filter"]["items"]), 3
+                            len(entry["report"]["report_filter"]["items"]), 5
                         )
                 stats = _task_report_stat_rows_for_where("t.id = ?", (task_id,))[0]
                 self.assertEqual(stats["issue"], 1)
@@ -705,8 +767,8 @@ class ReportFilterExecutionTest(unittest.TestCase):
             "code": "compliance",
             "result": rounds.report(
                 item(),
-                item("表述可接受。", "无需修改。"),
-                no_impact_finding(),
+                item("型号前后不一致。", "无需修改。"),
+                no_impact_finding(suggestion="核对图号。"),
                 actionable(),
             ),
         }
@@ -719,7 +781,7 @@ class ReportFilterExecutionTest(unittest.TestCase):
         db.execute(
             "INSERT INTO task_report_stats "
             "(task_id, source_updated_at, suppression_version, issue_count, updated_at) "
-            "VALUES (?, ?, '9-unique-report-item-ids|0:0:', 4, 'now')",
+            "VALUES (?, ?, '12-release-check-applicability|0:0:', 4, 'now')",
             (task_id, self.task(task_id)["updated_at"]),
         )
         db.execute(
@@ -783,7 +845,7 @@ class ReportFilterExecutionTest(unittest.TestCase):
             "INSERT INTO task_final_review_stats "
             "(task_id, total, initial_count, confirmed, returned, deferred, pending, "
             "status, preparation_version) "
-            "VALUES (?, 2, 0, 0, 0, 0, 0, 'not_required', '9-unique-report-item-ids')",
+            "VALUES (?, 2, 0, 0, 0, 0, 0, 'not_required', '12-release-check-applicability')",
             (task_id,),
         )
         db.commit()

@@ -6664,22 +6664,38 @@ class AdminSettingsRouteTest(unittest.TestCase):
             "100.0%",
         )
 
-        structured_report["items"][0]["description"] = (
-            "中文版目录缺少英文标题中的冠词，但不影响用户理解。"
-        )
-        result_json[0]["result"] = json.dumps(structured_report, ensure_ascii=False)
-        with self.app.app_context():
-            get_db().execute(
-                "UPDATE tasks SET result_json=? WHERE id=?",
-                (json.dumps(result_json, ensure_ascii=False), task_id),
-            )
-            get_db().commit()
-        response = self.client.get(f"/admin/tasks/{task_id}")
-        self.assertEqual(response.status_code, 200)
-        soup = BeautifulSoup(response.get_data(as_text=True), "html.parser")
-        rows = soup.select("[data-report-item]")
-        self.assertEqual(len(rows), 2)
-        self.assertIn("缺少英文标题中的冠词", soup.get_text())
+        for impact, suggestion in (
+            ("无实际影响。", "核对标题。"),
+            ("影响标题理解。", "无需修改。"),
+        ):
+            with self.subTest(impact=impact, suggestion=suggestion):
+                structured_report["items"][0].update(
+                    description="中文版目录缺少英文标题中的冠词，但不影响用户理解。",
+                    impact=impact,
+                    suggestion=suggestion,
+                )
+                result_json[0]["result"] = json.dumps(
+                    structured_report, ensure_ascii=False
+                )
+                with self.app.app_context():
+                    get_db().execute(
+                        "UPDATE tasks SET result_json=? WHERE id=?",
+                        (json.dumps(result_json, ensure_ascii=False), task_id),
+                    )
+                    get_db().commit()
+                for suffix in ("", "/export"):
+                    response = self.client.get(f"/admin/tasks/{task_id}{suffix}")
+                    self.assertEqual(response.status_code, 200)
+                    soup = BeautifulSoup(response.get_data(as_text=True), "html.parser")
+                    rows = soup.select(".report-table tbody tr.report-item")
+                    self.assertEqual(len(rows), 1)
+                    self.assertIn("额定功率不一致", rows[0].get_text())
+                    self.assertNotIn("缺少英文标题中的冠词", rows[0].get_text())
+                response = self.client.get(f"/admin/tasks/{task_id}/export.xlsx")
+                self.assertEqual(response.status_code, 200)
+                workbook = load_workbook(io.BytesIO(response.data))
+                self.addCleanup(workbook.close)
+                self.assertEqual(workbook["报告条目"].max_row, 2)
 
     def test_task_detail_parses_double_encoded_structured_json_report(self):
         with self.app.app_context():
