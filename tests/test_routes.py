@@ -5866,7 +5866,7 @@ class AdminSettingsRouteTest(unittest.TestCase):
             self.assertEqual(stats["问题"], 1)
             self.assertEqual(stats["建议"], 0)
             self.assertEqual(stats["不认可结论"], 1)
-            self.assertEqual(stats["问题条目占比"], "100.0%")
+            self.assertEqual(stats["问题检出率"], "100.0%")
             self.assertEqual(stats["整体结论认可率"], "0.0%")
         finally:
             workbook.close()

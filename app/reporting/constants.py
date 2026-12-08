@@ -135,7 +135,7 @@ REPORT_TOTAL_EXPORT_ROWS = (
     ("不认可结论", "rejected"),
     ("待确认条目", "pending_review"),
     ("已忽略误报", "suppressed"),
-    ("问题条目占比", "issue_item_ratio"),
+    ("问题检出率", "issue_item_ratio"),
     ("整体结论认可率", "conclusion_acceptance_rate"),
     ("复核覆盖率", "review_coverage_rate"),
     ("合计", "total"),
