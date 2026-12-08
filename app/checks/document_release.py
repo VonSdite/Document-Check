@@ -5,11 +5,16 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import date
 
+from bs4 import BeautifulSoup
+
 from app.checks.revision_history import readable_release_text, revision_history_sections
 from app.checks.term_locations import DocumentLocationIndex
 
 DOCUMENT_RELEASE_CHECK_CODE = "document-release-consistency"
 DOCUMENT_RELEASE_NO_HISTORY_SUMMARY = "文档未提供可核对的修订记录，本项无需核对。"
+DOCUMENT_RELEASE_UNVERIFIED_SUMMARY = (
+    "版本号与发布日期未完成核对，当前证据不足以判断是否一致。"
+)
 _VERSION_LABEL = (
     r"(?:文档版本|版本号?|修订版本|(?:Document\s+)?(?:Version|Issue|Revision)|Rev\.?)"
 )
@@ -19,7 +24,11 @@ _LABELED_VERSION = re.compile(
     rf"^{_VERSION_LABEL}\s*[:：]?\s*({_VERSION})(?![\w.])(.*)$", re.I
 )
 _BARE_VERSION = re.compile(rf"^({_VERSION})(?![\w.])\s*(.*)$")
-_DATE_START = re.compile(r"\d{1,4}[-/.年]|\d{1,2}\s+[A-Za-z]|[A-Za-z]+\s+\d")
+_DATE_START = re.compile(
+    r"\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}(?!\d)|"
+    r"\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}(?!\d)|"
+    r"\d{1,2}\s+[A-Za-z]+,?\s+\d{4}\b|[A-Za-z]+\s+\d{1,2},?\s+\d{4}\b"
+)
 _MONTHS = {
     name: index
     for index, name in enumerate(
@@ -49,6 +58,17 @@ class Release:
     date_text: str
     excerpt: str
     location: str
+    reliable: bool = True
+
+
+@dataclass(frozen=True)
+class HistoryLine:
+    text: str
+    position: int
+    cells: tuple[str, ...] | None = None
+    table_start: int | None = None
+    confidence: str = "high"
+    uncertain_columns: tuple[int, ...] = ()
 
 
 def _version_key(value: str) -> tuple[int, ...] | None:
@@ -90,26 +110,61 @@ def _lines(text: str) -> list[str]:
     ]
 
 
-def _located_lines(text: str, start: int, end: int) -> list[tuple[str, int]]:
+def _located_lines(text: str, start: int, end: int) -> list[HistoryLine]:
     """为普通行和结构化表格行保留原文位置。"""
-    chunks = []
+    lines = []
+
+    def append_text(start, end):
+        for match in re.finditer(r"[^\n]+", text[start:end]):
+            lines.extend(
+                HistoryLine(line, start + match.start())
+                for line in _lines(match.group())
+            )
+
     offset = start
     for table in re.finditer(
         r"<table\b[^>]*>.*?</table>", text[start:end], re.I | re.S
     ):
         table_start, table_end = start + table.start(), start + table.end()
-        chunks.append((text[offset:table_start], offset))
+        append_text(offset, table_start)
+        table_tag = BeautifulSoup(table.group(), "html.parser").find("table")
+        confidence = str(table_tag.get("data-confidence", "high")).lower()
         for row in re.finditer(r"<tr\b[^>]*>.*?</tr>", table.group(), re.I | re.S):
-            chunks.append(
-                ("<table>" + row.group() + "</table>", table_start + row.start())
+            cells = (
+                BeautifulSoup(row.group(), "html.parser")
+                .find("tr")
+                .find_all(["td", "th"], recursive=False)
+            )
+            values = tuple(
+                " ".join(cell.get_text(" ", strip=True).split()) for cell in cells
+            )
+            uncertain = tuple(
+                index
+                for index, cell in enumerate(cells)
+                if cell.get("data-unresolved") == "true"
+                or cell.has_attr("data-inherited-from")
+                or any(
+                    str(cell.get(attribute, "1")) != "1"
+                    for attribute in (
+                        "rowspan",
+                        "colspan",
+                        "data-original-rowspan",
+                        "data-original-colspan",
+                    )
+                )
+            )
+            lines.append(
+                HistoryLine(
+                    " | ".join(values),
+                    table_start + row.start(),
+                    values,
+                    table_start,
+                    confidence,
+                    uncertain,
+                )
             )
         offset = table_end
-    chunks.append((text[offset:end], offset))
-    lines = []
-    for chunk, position in chunks:
-        for line in _lines(chunk):
-            found = chunk.find(line)
-            lines.append((line, position + max(0, found)))
+    append_text(offset, end)
     return lines
 
 
@@ -155,19 +210,25 @@ def _history_records(text: str) -> tuple[list[Release], list[str]]:
     warnings = []
     locations = DocumentLocationIndex(text)
     for section in revision_history_sections(text):
-        body = text[section.start : section.end]
-        if re.search(r'data-confidence="(?:low|medium)"', body):
-            warnings.append("修订记录表格的行列对应关系需要确认")
-            continue
         located_lines = _located_lines(text, section.start, section.end)
-        lines = [line for line, _ in located_lines]
+        lines = [row.text for row in located_lines]
         columns = None
-        for index, (line, position) in enumerate(located_lines):
-            cells = [value.strip() for value in line.split("|")]
-            if len(cells) > 2 and not cells[0] and not cells[-1]:
-                cells = cells[1:-1]
-            if len(cells) == 1 and "\t" in line:
-                cells = [value.strip() for value in line.split("\t")]
+        table_start = None
+        for index, row in enumerate(located_lines):
+            line, position = row.text, row.position
+            if row.table_start != table_start:
+                columns = None
+                table_start = row.table_start
+            cells = (
+                list(row.cells)
+                if row.cells is not None
+                else [value.strip() for value in line.split("|")]
+            )
+            if row.cells is None:
+                if len(cells) > 2 and not cells[0] and not cells[-1]:
+                    cells = cells[1:-1]
+                if len(cells) == 1 and "\t" in line:
+                    cells = [value.strip() for value in line.split("\t")]
             version_column = next(
                 (
                     n
@@ -185,9 +246,17 @@ def _history_records(text: str) -> tuple[list[Release], list[str]]:
                 None,
             )
             if version_column is not None and date_column is not None:
+                if any(
+                    column in row.uncertain_columns
+                    for column in (version_column, date_column)
+                ):
+                    warnings.append("修订记录表格的版本和日期列名对应关系未能可靠确认")
+                    columns = None
+                    continue
                 columns = (version_column, date_column)
                 continue
             version = date_text = ""
+            reliable = row.confidence != "low"
             if (
                 columns
                 and len(cells) <= max(columns)
@@ -196,6 +265,9 @@ def _history_records(text: str) -> tuple[list[Release], list[str]]:
                 warnings.append("修订记录中存在字段不完整的日期行")
                 continue
             if columns and len(cells) > max(columns):
+                reliable = reliable and not any(
+                    column in row.uncertain_columns for column in columns
+                )
                 candidate = cells[columns[0]]
                 if re.fullmatch(_VERSION, candidate):
                     version, date_text = candidate, cells[columns[1]]
@@ -203,6 +275,9 @@ def _history_records(text: str) -> tuple[list[Release], list[str]]:
                     not candidate and cells[columns[1]]
                 ):
                     warnings.append("修订记录中存在无法排序的版本号")
+            elif row.cells is not None:
+                if any(_DATE_START.match(cell) for cell in cells):
+                    warnings.append("修订记录表格缺少可确认的版本和日期列")
             else:
                 match = _LABELED_VERSION.fullmatch(line)
                 if not match:
@@ -235,6 +310,7 @@ def _history_records(text: str) -> tuple[list[Release], list[str]]:
                     date_text,
                     line + ("\n" + date_text if date_text not in line else ""),
                     location,
+                    reliable,
                 )
             )
     return records, warnings
@@ -262,8 +338,11 @@ def build_document_release_report(text: str) -> dict:
         candidates = [
             record for record in records if _version_key(record.version) == key
         ]
-        latest = candidates[0]
-        if (
+        if any(not record.reliable for record in candidates):
+            warnings.append("最新修订条目的版本和日期单元格对应关系未能可靠确认")
+        else:
+            latest = candidates[0]
+        if latest and (
             len(
                 {
                     _date_value(record.date_text) or record.date_text
@@ -314,28 +393,13 @@ def build_document_release_report(text: str) -> dict:
                     "suggestion": f"确认本次正式发布信息后，统一封面与最新修订条目的{label}。",
                 }
             )
-    if warnings:
-        items.append(
-            {
-                "status": "suggestion",
-                "severity": "low",
-                "confidence": "low",
-                "category": "文档发布信息待确认",
-                "location": cover.location
-                + ("；" + latest.location if latest else "；修订记录"),
-                "excerpt": cover.excerpt + ("\n" + latest.excerpt if latest else ""),
-                "description": "；".join(dict.fromkeys(warnings)) + "。",
-                "impact": "当前文本证据不足以完成全部发布信息核对。",
-                "suggestion": "核对原文封面和修订记录的版本、日期及行列对应关系。",
-            }
-        )
     summary = (
         "；".join(
             f"{label}一致（{comparison['cover']}）"
             if comparison["status"] == "match"
             else f"{label}不一致（封面 {comparison['cover']}，最新修订 {comparison['history']}）"
             if comparison["status"] == "mismatch"
-            else f"{label}待确认"
+            else f"{label}未完成核对"
             for label, comparison in zip(("版本号", "发布日期"), comparisons.values())
         )
         + "。"
@@ -345,6 +409,7 @@ def build_document_release_report(text: str) -> dict:
         "items": items,
         "comparisons": comparisons,
         "applicable": True,
+        "diagnostics": list(dict.fromkeys(warnings)),
     }
 
 

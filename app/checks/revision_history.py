@@ -57,7 +57,11 @@ def readable_release_text(text: str) -> str:
     for row in soup.find_all("tr"):
         cells = row.find_all(["td", "th"], recursive=False)
         row.replace_with(
-            "\n" + " | ".join(cell.get_text(" ", strip=True) for cell in cells) + "\n"
+            "\n"
+            + " | ".join(
+                " ".join(cell.get_text(" ", strip=True).split()) for cell in cells
+            )
+            + "\n"
         )
     return soup.get_text("\n")
 
@@ -91,7 +95,15 @@ def _boundary(line: str) -> bool:
 
 
 def revision_history_sections(text: str) -> list[HistorySection]:
-    lines = list(re.finditer(r"[^\n]+(?:\n|$)", text))
+    # 表格作为完整块参与章节判断，单元格里的编号和标题保留在所属章节。
+    line_pattern = re.compile(r"[^\n]+(?:\n|$)")
+    lines = []
+    offset = 0
+    for table in re.finditer(r"<table\b[^>]*>.*?</table>", text, re.I | re.S):
+        lines.extend(line_pattern.finditer(text, offset, table.start()))
+        lines.append(table)
+        offset = table.end()
+    lines.extend(line_pattern.finditer(text, offset))
     sections = []
     consumed = -1
     fenced = False

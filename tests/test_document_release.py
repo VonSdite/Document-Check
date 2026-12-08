@@ -1,5 +1,6 @@
 import json
 import unittest
+from html import escape
 from unittest.mock import patch
 
 from openpyxl import load_workbook
@@ -7,6 +8,7 @@ from openpyxl import load_workbook
 from app.checks.document_release import (
     DOCUMENT_RELEASE_CHECK_CODE,
     DOCUMENT_RELEASE_NO_HISTORY_SUMMARY,
+    DOCUMENT_RELEASE_UNVERIFIED_SUMMARY,
     build_document_release_report,
 )
 from app.checks.revision_history import (
@@ -61,6 +63,26 @@ def saved_missing_history_report():
     }
 
 
+def saved_unverified_report():
+    report = saved_missing_history_report()
+    report["items"][0]["description"] = (
+        "修订记录表格的行列对应关系需要确认；未可靠提取修订记录中的版本和日期。"
+    )
+    return report
+
+
+def history_table(rows, *, confidence="high"):
+    return (
+        f'<table data-confidence="{confidence}">\n'
+        "<tr><th>文档版本</th><th>发布日期</th><th>修改说明</th></tr>\n"
+        + "\n".join(
+            "<tr>" + "".join(f"<td>{escape(value)}</td>" for value in row) + "</tr>"
+            for row in rows
+        )
+        + "\n</table>"
+    )
+
+
 class ReleaseRuleTest(unittest.TestCase):
     def test_absent_history_skips_check_without_findings(self):
         cover = "[第1页]\nVersion 05\nDate 2026-01-30\n"
@@ -96,14 +118,17 @@ class ReleaseRuleTest(unittest.TestCase):
                 self.assertEqual(report["skip_reason"], "missing_cover")
                 self.assertNotIn("待确认", report["summary"])
 
-    def test_ambiguous_cover_fields_still_require_confirmation(self):
+    def test_ambiguous_cover_fields_are_unverified_without_findings(self):
         text = document().replace(
             "文档版本\n05\n发布日期\n2026-01-30",
             "文档版本 04\n文档版本 05\n发布日期 2026-01-30\n发布日期 2026-02-01",
         )
         report = build_document_release_report(text)
         self.assertTrue(report["applicable"])
-        self.assertEqual({item["status"] for item in report["items"]}, {"suggestion"})
+        self.assertEqual(report["items"], [])
+        self.assertTrue(report["diagnostics"])
+        self.assertIn("未完成核对", report["summary"])
+        self.assertEqual(report["comparisons"]["version"]["status"], "unverified")
 
     def test_cover_matches_latest_history_and_retains_evidence(self):
         report = build_document_release_report(document())
@@ -186,7 +211,7 @@ class ReleaseRuleTest(unittest.TestCase):
             )
             self.assertEqual(build_document_release_report(document(text))["items"], [])
 
-    def test_ambiguous_dates_and_duplicate_latest_require_confirmation(self):
+    def test_ambiguous_dates_and_duplicate_latest_are_unverified_without_findings(self):
         for history in (
             "文档版本 05（01/02/2026）",
             "文档版本 05（2026-02-30）",
@@ -196,9 +221,8 @@ class ReleaseRuleTest(unittest.TestCase):
                 report = build_document_release_report(document(history))
                 self.assertEqual(report["comparisons"]["version"]["status"], "match")
                 self.assertEqual(report["comparisons"]["date"]["status"], "unverified")
-                self.assertTrue(
-                    all(item["status"] == "suggestion" for item in report["items"])
-                )
+                self.assertEqual(report["items"], [])
+                self.assertTrue(report["diagnostics"])
 
     def test_missing_and_unreliable_evidence_does_not_pass_or_assert_mismatch(self):
         for text in (
@@ -216,9 +240,8 @@ class ReleaseRuleTest(unittest.TestCase):
                         for value in report["comparisons"].values()
                     )
                 )
-                self.assertEqual(
-                    {item["status"] for item in report["items"]}, {"suggestion"}
-                )
+                self.assertEqual(report["items"], [])
+                self.assertTrue(report["diagnostics"])
 
     def test_saved_absent_history_advice_is_scoped_to_local_executor(self):
         for metadata, expected_count in (
@@ -241,18 +264,36 @@ class ReleaseRuleTest(unittest.TestCase):
                         prepared["result_summary"], DOCUMENT_RELEASE_NO_HISTORY_SUMMARY
                     )
 
-    def test_saved_release_mismatches_and_ambiguous_evidence_remain_visible(self):
+    def test_saved_release_mismatches_remain_visible_and_diagnostics_are_filtered(self):
         report = build_document_release_report(document(version="04"))
-        ambiguous = build_document_release_report(document("文档版本 05（01/02/2026）"))
+        ambiguous = saved_unverified_report()
         report["items"].extend(ambiguous["items"])
         report["items"].extend(saved_missing_history_report()["items"])
         result = {"code": DOCUMENT_RELEASE_CHECK_CODE, "structured_report": report}
         original_ids = [item["id"] for item in _result_report_items(result)]
         prepared = _prepare_task_results([result], suppression_rules={})[0]
         self.assertEqual(
-            {item["id"] for item in prepared["report_items"]}, set(original_ids[:2])
+            {item["id"] for item in prepared["report_items"]}, {original_ids[0]}
         )
-        self.assertEqual(len(prepared["filtered_report_items"]), 1)
+        self.assertEqual(len(prepared["filtered_report_items"]), 2)
+
+    def test_saved_unverified_advice_is_scoped_to_local_executor(self):
+        for metadata, expected_count in (
+            ({"code": DOCUMENT_RELEASE_CHECK_CODE}, 0),
+            ({"code": "pool-release", "executor_code": DOCUMENT_RELEASE_CHECK_CODE}, 0),
+            ({"code": "pool-release", "template_code": DOCUMENT_RELEASE_CHECK_CODE}, 0),
+            ({"code": "completeness"}, 1),
+        ):
+            with self.subTest(metadata=metadata):
+                result = {**metadata, "structured_report": saved_unverified_report()}
+                original = json.dumps(result, ensure_ascii=False)
+                prepared = _prepare_task_results([result], suppression_rules={})[0]
+                self.assertEqual(len(prepared["report_items"]), expected_count)
+                self.assertEqual(json.dumps(result, ensure_ascii=False), original)
+                if not expected_count:
+                    self.assertEqual(
+                        prepared["result_summary"], DOCUMENT_RELEASE_UNVERIFIED_SUMMARY
+                    )
 
     def test_unreadable_latest_entry_does_not_fall_back_to_older_release(self):
         for newest in (
@@ -264,9 +305,13 @@ class ReleaseRuleTest(unittest.TestCase):
             report = build_document_release_report(
                 document(newest + "\n文档版本 05（2026-01-30）")
             )
-            self.assertTrue(
-                any(item["status"] == "suggestion" for item in report["items"])
-            )
+            if newest.startswith("06"):
+                self.assertEqual(
+                    [item["category"] for item in report["items"]], ["文档版本号不一致"]
+                )
+            else:
+                self.assertEqual(report["items"], [])
+            self.assertTrue(report["diagnostics"])
             self.assertNotEqual(report["comparisons"]["date"]["status"], "match")
 
     def test_missing_version_in_a_dated_table_row_requires_confirmation(self):
@@ -288,10 +333,12 @@ class ReleaseRuleTest(unittest.TestCase):
         for item in report["items"]:
             self.assertIn("第8页", item["location"])
 
-    def test_multiple_independent_histories_require_confirmation(self):
+    def test_multiple_independent_histories_are_unverified_without_findings(self):
         text = document() + "\n[第4页]\n修订记录\n文档版本 06（2026-02-01）"
         report = build_document_release_report(text)
-        self.assertEqual({item["status"] for item in report["items"]}, {"suggestion"})
+        self.assertEqual(report["items"], [])
+        self.assertTrue(report["diagnostics"])
+        self.assertEqual(report["comparisons"]["version"]["status"], "unverified")
 
     def test_numbered_changes_and_page_numbers_are_not_release_versions(self):
         history = "Issue 01 (2024-09-20)\n1. Added wiring instructions.\nIssue 05 (2026-01-30)\n2. Updated settings.\n99\n"
@@ -305,8 +352,149 @@ class ReleaseRuleTest(unittest.TestCase):
         )
         self.assertEqual(build_document_release_report(document(history))["items"], [])
 
+    def test_multiline_changes_stay_in_cells_and_old_tables_do_not_block_latest(self):
+        latest = history_table(
+            [
+                ("17", "2026-11-30", "新增5.2.9 配置启动充电（无运营平台场\n景）。"),
+                (
+                    "16",
+                    "2026-10-08",
+                    "1. 更新图5-1和图7-10。\n2. 更新5.2.8 配置功率分配策略。\n3. 更新显示屏图片。",
+                ),
+            ]
+        )
+        for confidence in ("high", "medium", "low"):
+            older = history_table(
+                [
+                    (
+                        "15",
+                        "2026-08-10",
+                        "更新4.2 邀请其他人员和\n7.7 如何给成员授予充电站的管理权限。",
+                    ),
+                ],
+                confidence=confidence,
+            )
+            for tables in ((latest, older), (older, latest)):
+                with self.subTest(
+                    confidence=confidence, latest_first=tables[0] == latest
+                ):
+                    source = document(
+                        "\n[第8页]\n".join(tables),
+                        version="17",
+                        release_date="2026-11-30",
+                    )
+                    report = build_document_release_report(source)
+                    self.assertEqual(report["items"], [])
+                    self.assertEqual(report["diagnostics"], [])
+                    self.assertEqual(
+                        report["comparisons"]["version"]["status"], "match"
+                    )
+                    self.assertEqual(report["comparisons"]["date"]["status"], "match")
+
+    def test_medium_confidence_table_with_clear_fields_reports_real_mismatches(self):
+        history = history_table(
+            [("06", "2026-02-01", "更新安装说明。")], confidence="medium"
+        )
+        report = build_document_release_report(document(history))
+        self.assertEqual(len(report["items"]), 2)
+        self.assertEqual({item["status"] for item in report["items"]}, {"issue"})
+        self.assertEqual(report["diagnostics"], [])
+
+    def test_unreliable_latest_does_not_fall_back_to_matching_older_table(self):
+        older = history_table([("05", "2026-01-30", "更新说明。")])
+        latest = history_table([("06", "2026-02-01", "更新说明。")], confidence="low")
+        report = build_document_release_report(document(older + "\n[第8页]\n" + latest))
+        self.assertEqual(report["items"], [])
+        self.assertEqual(report["comparisons"]["version"]["status"], "unverified")
+        self.assertEqual(report["comparisons"]["date"]["status"], "unverified")
+        self.assertIn("未完成核对", report["summary"])
+
+    def test_uncertain_release_cells_are_unverified_even_when_table_confidence_is_high(
+        self,
+    ):
+        for attribute in (
+            'data-unresolved="true"',
+            'data-inherited-from="B1"',
+            'data-original-rowspan="2"',
+            'colspan="2"',
+        ):
+            with self.subTest(attribute=attribute):
+                history = history_table([("05", "2026-01-30", "更新说明。")]).replace(
+                    "<td>2026-01-30", f"<td {attribute}>2026-01-30"
+                )
+                report = build_document_release_report(document(history))
+                self.assertEqual(report["items"], [])
+                self.assertEqual(report["comparisons"]["date"]["status"], "unverified")
+                self.assertTrue(report["diagnostics"])
+
+    def test_description_pipes_do_not_change_release_columns(self):
+        history = (
+            '<table data-confidence="medium">'
+            "<tr><th>Description</th><th>Date</th><th>Version</th></tr>"
+            "<tr><td>更新 A | B\n2. Updated</td><td>2026-01-30</td><td>05</td></tr></table>"
+        )
+        report = build_document_release_report(document(history))
+        self.assertEqual(report["items"], [])
+        self.assertEqual(report["comparisons"]["date"]["status"], "match")
+
+    def test_table_headers_do_not_apply_to_dates_outside_the_table(self):
+        history = (
+            history_table([("05", "2026-01-30", "更新说明。")])
+            + "\n2025-01-01 归档说明。"
+        )
+        report = build_document_release_report(document(history))
+        self.assertEqual(report["items"], [])
+        self.assertEqual(report["comparisons"]["version"]["status"], "match")
+
+    def test_numbered_plain_table_notes_are_not_incomplete_date_rows(self):
+        history = (
+            "Version | Date | Description\n05 | 2026-01-30 | 1. 更新接线。\n"
+            "2. 更新配置。\n3. 更新显示屏。"
+        )
+        report = build_document_release_report(document(history))
+        self.assertEqual(report["items"], [])
+        self.assertEqual(report["diagnostics"], [])
+        self.assertEqual(report["comparisons"]["date"]["status"], "match")
+
+    def test_uncertain_header_prevents_definitive_field_comparison(self):
+        history = history_table([("06", "2026-02-01", "更新说明。")]).replace(
+            "<th>发布日期", '<th data-inherited-from="A1">发布日期'
+        )
+        report = build_document_release_report(document(history))
+        self.assertEqual(report["items"], [])
+        self.assertEqual(report["comparisons"]["date"]["status"], "unverified")
+        self.assertTrue(report["diagnostics"])
+
+    def test_uncertain_description_does_not_block_clear_release_fields(self):
+        history = history_table([("05", "2026-01-30", "更新说明。")]).replace(
+            "<td>更新说明。", '<td data-unresolved="true">更新说明。'
+        )
+        report = build_document_release_report(document(history))
+        self.assertEqual(report["items"], [])
+        self.assertEqual(report["diagnostics"], [])
+        self.assertEqual(report["comparisons"]["date"]["status"], "match")
+
 
 class RevisionScopeTest(unittest.TestCase):
+    def test_table_cell_headings_and_numbered_references_stay_in_history(self):
+        history = history_table(
+            [
+                (
+                    "05",
+                    "2026-01-30",
+                    "更新\n7.7 如何给成员授予权限\n## Installation\n历史变更说明。",
+                ),
+            ]
+        )
+        source = document(history)
+        sections = revision_history_sections(source)
+        self.assertEqual(len(sections), 1)
+        self.assertIn("</table>", source[sections[0].start : sections[0].end])
+        view, _ = exclude_revision_history(source)
+        self.assertNotIn("历史变更说明", view)
+        self.assertNotIn("7.7 如何给成员授予权限", view)
+        self.assertIn("保留当前正文", view)
+
     def test_excludes_history_and_link_annotations_but_preserves_body_and_pages(self):
         source = document()
         view, sections = exclude_revision_history(source)
@@ -393,11 +581,21 @@ class ReleaseExecutionTest(unittest.TestCase):
         )
 
     def test_saved_missing_history_advice_exits_review_statistics_and_export(self):
+        self._assert_saved_advice_exits_review_statistics_and_export(
+            saved_missing_history_report()
+        )
+
+    def test_saved_unverified_advice_exits_review_statistics_and_export(self):
+        self._assert_saved_advice_exits_review_statistics_and_export(
+            saved_unverified_report()
+        )
+
+    def _assert_saved_advice_exits_review_statistics_and_export(self, report):
         task_id = self.create_task((DOCUMENT_RELEASE_CHECK_CODE,), rounds=1)
         result = {
             "code": DOCUMENT_RELEASE_CHECK_CODE,
             "name": "文档版本与发布日期检查",
-            "structured_report": saved_missing_history_report(),
+            "structured_report": report,
         }
         item_id = _result_report_items(result)[0]["id"]
         result["item_acceptances"] = {

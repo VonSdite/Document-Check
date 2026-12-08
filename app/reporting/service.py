@@ -3,7 +3,10 @@ import json
 import re
 from difflib import SequenceMatcher
 
-from app.checks.document_release import DOCUMENT_RELEASE_NO_HISTORY_SUMMARY
+from app.checks.document_release import (
+    DOCUMENT_RELEASE_NO_HISTORY_SUMMARY,
+    DOCUMENT_RELEASE_UNVERIFIED_SUMMARY,
+)
 from app.checks.guardrails import (
     guarded_report_summary,
     is_unsupported_visual_missing_item,
@@ -359,11 +362,19 @@ def _prepare_task_results(
             and not report_items
             and not suppressed_items
             and all(
-                entry["filter_reason"] == "release_history_absent"
+                entry["filter_reason"]
+                in {"release_history_absent", "release_unverified"}
                 for entry in filtered_report_items
             )
         ):
-            item["result_summary"] = DOCUMENT_RELEASE_NO_HISTORY_SUMMARY
+            item["result_summary"] = (
+                DOCUMENT_RELEASE_UNVERIFIED_SUMMARY
+                if any(
+                    entry["filter_reason"] == "release_unverified"
+                    for entry in filtered_report_items
+                )
+                else DOCUMENT_RELEASE_NO_HISTORY_SUMMARY
+            )
         item["report_items"] = report_items
         item["filtered_report_items"] = filtered_report_items
         item["report_limit"] = report_limit

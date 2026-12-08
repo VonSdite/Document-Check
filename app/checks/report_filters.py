@@ -6,7 +6,7 @@ import unicodedata
 from app.checks.document_release import DOCUMENT_RELEASE_CHECK_CODE
 
 REVIEW_SCOPES = frozenset({"compliance", "consistency"})
-REPORT_FILTER_VERSION = "5-no-action-conclusions"
+REPORT_FILTER_VERSION = "6-release-evidence"
 SCRIPT_REVIEW_BOUNDARY = (
     "上下标检查属于文档审查的排除范围：上下标的设置、样式、位置、缺失及普通字符与上下标之间的转换，"
     "均不输出问题或建议，也不归入格式、单位、公式、编号引用或一致性问题。"
@@ -357,11 +357,12 @@ def report_filter_reason(
     if (
         executor_code == DOCUMENT_RELEASE_CHECK_CODE
         and item.get("category") == "文档发布信息待确认"
-        and str(item.get("description") or "").startswith(
-            "未识别到具有日期记录的修订记录章节"
-        )
     ):
-        return "release_history_absent"
+        if str(item.get("description") or "").startswith(
+            "未识别到具有日期记录的修订记录章节"
+        ):
+            return "release_history_absent"
+        return "release_unverified"
     if filter_script_notation and is_script_notation_finding(item):
         return "script_notation"
     if is_no_action_finding(item):
