@@ -32,6 +32,7 @@ from app.web.reports import (
     _update_report_item_type,
     task_report_context,
 )
+from app.web.source_review import source_pdf_page_response, source_review_response
 from app.web.submission import (
     _task_list_endpoint,
     create_consistency_task_for_identity,
@@ -176,6 +177,11 @@ def register_user_tasks_routes(app):
             cancel_check_url=url_for("user_cancel_check", task_id=task_id),
             retry_check_url=url_for("user_retry_check", task_id=task_id),
             model_output_url=url_for("user_model_output", task_id=task_id),
+            source_review_url=(
+                url_for("user_source_review", task_id=task_id)
+                if (task["task_type"] or DOCUMENT_TASK_TYPE) == DOCUMENT_TASK_TYPE
+                else ""
+            ),
             task=task,
             results=results,
             **_cross_check_group_context(results),
@@ -240,6 +246,18 @@ def register_user_tasks_routes(app):
     def user_download_task_document(task_id):
         task = _get_user_task(task_id)
         return _download_task_document(task, "user_task_detail")
+
+    @route("/tasks/<int:task_id>/source-review")
+    def user_source_review(task_id):
+        return source_review_response(
+            _get_user_task(task_id),
+            "user_source_pdf_page",
+            "user_download_task_document",
+        )
+
+    @route("/tasks/<int:task_id>/source-pages/<int:page_number>")
+    def user_source_pdf_page(task_id, page_number):
+        return source_pdf_page_response(_get_user_task(task_id), page_number)
 
     @route("/tasks/<int:task_id>/media/<media_id>")
     def user_task_media(task_id, media_id):

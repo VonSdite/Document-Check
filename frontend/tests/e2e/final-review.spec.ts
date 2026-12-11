@@ -2,6 +2,10 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 
 async function initialReview(page: Page, item: Locator, rejected = false) {
   await page.waitForLoadState('load')
+  await expect(page.locator('[data-source-review-root]')).toHaveAttribute(
+    'data-component-ready',
+    'true',
+  )
   await item
     .locator(`input[data-report-acceptance-status][value=${rejected ? 'rejected' : 'accepted'}]`)
     .check()

@@ -176,7 +176,7 @@ test('未确认筛选在取消原因选择、补充原因和保存失败时保�
         }),
       { times: 1 },
     )
-    await first.locator('input[value=accepted]').check()
+    await first.locator('input[value=accepted]').click()
     await expect(first.locator('[data-initial-save-status]')).toHaveText('暂时无法保存，请重试。')
     await expect(first.locator('input[value=pending]')).toBeChecked()
     await expect(page.locator('[data-report-item]:visible')).toHaveCount(2)

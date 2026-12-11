@@ -87,14 +87,20 @@ test('方案从检查项池勾选组合，池中提示词集中维护', async ({
   const original = await prompt.inputValue()
   await prompt.fill(original + '\n软件方案浏览器验证标记。')
   await expect(editor.locator('[name=default_selected]')).toHaveCount(0)
-  await editor.getByRole('button', { name: '保存', exact: true }).click()
+  await Promise.all([
+    page.waitForEvent('domcontentloaded'),
+    editor.getByRole('button', { name: '保存', exact: true }).click(),
+  ])
   await expect(page).toHaveURL(/tab=items/)
   await panel
     .locator(`[data-check-item-row][data-check-item-id="${itemId}"] [data-check-item-toggle]`)
     .click()
   await expect(prompt).toHaveValue(original + '\n软件方案浏览器验证标记。')
   await prompt.fill(original)
-  await editor.getByRole('button', { name: '保存', exact: true }).click()
+  await Promise.all([
+    page.waitForEvent('domcontentloaded'),
+    editor.getByRole('button', { name: '保存', exact: true }).click(),
+  ])
   await page.goto('/admin/rules?profile_id=software')
   await check.setChecked(originalChecked)
   await composition.getByRole('button', { name: '保存方案', exact: true }).click()
@@ -104,10 +110,14 @@ test('方案从检查项池勾选组合，池中提示词集中维护', async ({
   await expect(page).toHaveURL(/profile_id=software/)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByRole('button', { name: '切换主题' }).click()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    .toBe(true)
   await page.screenshot({ path: '../instance/check-profiles-mobile.png', fullPage: true })
   await page.getByRole('link', { name: '检查项池', exact: true }).click()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    .toBe(true)
   await page.screenshot({ path: '../instance/check-pool-mobile.png', fullPage: true })
 })
 

@@ -20,6 +20,7 @@ from app.persistence.permissions import (  # noqa: E402
 )
 from app.persistence.settings import set_ip_username  # noqa: E402
 from tests.test_routes import AdminSettingsRouteTest  # noqa: E402
+from tests.test_source_review import create_source_review_task  # noqa: E402
 
 
 def main():
@@ -57,6 +58,33 @@ def main():
     suppression_rule_ids = []
     review_queue_task_ids = []
     bulk_report_task_ids = []
+    source_review_task_ids = []
+
+    @fixture.app.post("/__frontend__/source-review-fixture")
+    def create_source_fixture():
+        task_id = create_source_review_task(fixture)
+        source_review_task_ids.append(task_id)
+        if request.args.get("cleaned") == "1":
+            get_db().execute(
+                "UPDATE tasks SET document_text=NULL, source_files_cleaned_at='2026-12-11' WHERE id=?",
+                (task_id,),
+            )
+            get_db().commit()
+        return {"task_id": task_id}
+
+    @fixture.app.delete("/__frontend__/source-review-fixture")
+    def remove_source_fixture():
+        with get_db() as db:
+            for task_id in source_review_task_ids:
+                db.execute("DELETE FROM tasks WHERE id=?", (task_id,))
+                path = (
+                    Path(fixture.app.config["UPLOAD_FOLDER"])
+                    / f"source-review-{task_id}.pdf"
+                )
+                path.unlink(missing_ok=True)
+        source_review_task_ids.clear()
+        session.clear()
+        return {"ok": True}
 
     @fixture.app.post("/__frontend__/bulk-report-fixture")
     def create_bulk_report_fixture():

@@ -1345,3 +1345,6 @@
     padding: var(--space-4);
   }
 }
+.source-review-trigger {
+  margin-top: var(--space-2);
+}

@@ -301,6 +301,24 @@
     ]
   ],
   [
+    "/console/tasks/<int:task_id>/source-pages/<int:page_number>",
+    "admin_source_pdf_page",
+    [
+      "GET",
+      "HEAD",
+      "OPTIONS"
+    ]
+  ],
+  [
+    "/console/tasks/<int:task_id>/source-review",
+    "admin_source_review",
+    [
+      "GET",
+      "HEAD",
+      "OPTIONS"
+    ]
+  ],
+  [
     "/console/tasks/<int:task_id>/video",
     "admin_task_video",
     [
@@ -573,6 +591,24 @@
       "HEAD",
       "OPTIONS",
       "POST"
+    ]
+  ],
+  [
+    "/tasks/<int:task_id>/source-pages/<int:page_number>",
+    "user_source_pdf_page",
+    [
+      "GET",
+      "HEAD",
+      "OPTIONS"
+    ]
+  ],
+  [
+    "/tasks/<int:task_id>/source-review",
+    "user_source_review",
+    [
+      "GET",
+      "HEAD",
+      "OPTIONS"
     ]
   ],
   [

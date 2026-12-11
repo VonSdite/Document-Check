@@ -19,7 +19,7 @@
     "name": "toast"
   },
   "src/main.ts": {
-    "file": "assets/main-FWTy6CZy.js",
+    "file": "assets/main-Dy_WcY7Z.js",
     "name": "main",
     "src": "src/main.ts",
     "isEntry": true,
@@ -36,11 +36,11 @@
       "src/pages/permissions.ts"
     ],
     "css": [
-      "assets/main-DOkjDiOm.css"
+      "assets/main-BoGn-aea.css"
     ]
   },
   "src/pages/models.ts": {
-    "file": "assets/models-BIH37Mmm.js",
+    "file": "assets/models-DxrlRIXM.js",
     "name": "models",
     "src": "src/pages/models.ts",
     "isDynamicEntry": true,
@@ -52,7 +52,7 @@
     ]
   },
   "src/pages/permissions.ts": {
-    "file": "assets/permissions-SA6XNILx.js",
+    "file": "assets/permissions-BvzoVofe.js",
     "name": "permissions",
     "src": "src/pages/permissions.ts",
     "isDynamicEntry": true,
@@ -64,7 +64,7 @@
     ]
   },
   "src/pages/reports.ts": {
-    "file": "assets/reports-DAPPsvhO.js",
+    "file": "assets/reports-Cz0W3KLf.js",
     "name": "reports",
     "src": "src/pages/reports.ts",
     "isDynamicEntry": true,
@@ -72,11 +72,15 @@
       "_toast-G1-EGtz7.js",
       "src/main.ts",
       "_client-ChBINePW.js",
-      "_confirmation-C391MzNh.js"
+      "_confirmation-C391MzNh.js",
+      "_mount-zRsjuhpb.js"
+    ],
+    "css": [
+      "assets/reports-O89sdPhA.css"
     ]
   },
   "src/pages/settings.ts": {
-    "file": "assets/settings-8gos3Nus.js",
+    "file": "assets/settings-DS7Umllr.js",
     "name": "settings",
     "src": "src/pages/settings.ts",
     "isDynamicEntry": true,
@@ -88,7 +92,7 @@
     ]
   },
   "src/pages/tasks.ts": {
-    "file": "assets/tasks-DWI9UoRf.js",
+    "file": "assets/tasks-BaE8Lozt.js",
     "name": "tasks",
     "src": "src/pages/tasks.ts",
     "isDynamicEntry": true,
