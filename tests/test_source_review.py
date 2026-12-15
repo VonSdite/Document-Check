@@ -98,6 +98,73 @@ class SourceLocationTest(unittest.TestCase):
                 )
                 self.assertEqual(result["status"], "not_found")
 
+    def test_truncated_numbers_require_review_and_show_the_full_value(self):
+        cases = [
+            ("默认端口为 4430。", "默认端口为 443", "默认端口为 4430"),
+            ("接口为 API 1.2.3。", "接口为 API 1.2", "接口为 API 1.2.3"),
+            ("连接超时 30 秒。", "超时 3", "超时 30"),
+            ("输出 100 MB。", "输出 10", "输出 100"),
+            ("端口 8443 已启用", "443 已启用", "8443 已启用"),
+            ("版本 1.2.3 已发布", "2.3 已发布", "1.2.3 已发布"),
+            ("阈值为 12.5。", "阈值为 12.", "阈值为 12.5"),
+            ("容量为 1,024 MB", "容量为 1", "容量为 1,024"),
+            ("范围 １２．５ 米", "范围 １２", "范围 １２．５"),
+        ]
+        for text, excerpt, expected in cases:
+            with self.subTest(excerpt=excerpt):
+                result = locate_source_excerpt(text, excerpt, "txt")
+                self.assertEqual(result["status"], "suspected")
+                self.assertIn("人工核实", result["message"])
+                match = result["matches"][0]
+                self.assertEqual(match["highlight"], expected)
+                self.assertEqual(match["before"] + expected + match["after"], text)
+
+    def test_exact_numbers_take_priority_over_any_number_of_truncated_hits(self):
+        text = "端口4430\n" * (MAX_MATCHES + 1)
+        result = locate_source_excerpt(text, "端口443", "txt")
+        self.assertEqual(result["status"], "suspected")
+        self.assertTrue(result["more_matches"])
+        self.assertEqual(len(result["matches"]), MAX_MATCHES)
+        result = locate_source_excerpt(text + "端口 443。", "端口443", "txt")
+        self.assertEqual(result["status"], "matched")
+        self.assertFalse(result["more_matches"])
+        self.assertEqual([m["highlight"] for m in result["matches"]], ["端口 443"])
+
+    def test_repeated_digits_in_one_version_give_one_candidate(self):
+        result = locate_source_excerpt("版本 1.1.1.1", "1.1", "txt")
+        self.assertEqual(result["status"], "suspected")
+        self.assertEqual([m["highlight"] for m in result["matches"]], ["1.1.1.1"])
+
+    def test_numeric_boundaries_respect_spacing_units_and_punctuation(self):
+        for text, excerpt in [
+            ("端口 443 8443", "端口443"),
+            ("版本1.2. 下一节", "版本1.2"),
+            ("输出100MB", "输出 100"),
+            ("[第1页]\n端口443\n[第2页]\n123", "端口443"),
+            ("[第1页]\n端口443\n[第2页]\n123", "123"),
+        ]:
+            with self.subTest(text=text, excerpt=excerpt):
+                result = locate_source_excerpt(text, excerpt, "pdf")
+                self.assertEqual(result["status"], "matched")
+
+    def test_fragment_search_checks_numeric_boundaries_too(self):
+        result = locate_source_excerpt(
+            "默认端口为4430。", "正文：“默认端口为443”", "docx"
+        )
+        self.assertEqual(result["status"], "suspected")
+        self.assertEqual(result["matches"][0]["highlight"], "默认端口为4430")
+
+    def test_digit_groups_survive_whitespace_normalization_and_page_markers(self):
+        text = "[第1页]\n端口 443\n[第2页]\n80 可用"
+        result = locate_source_excerpt(text, "端口44380可用", "pdf")
+        self.assertEqual(result["status"], "suspected")
+        result = locate_source_excerpt(text, "端口443 80可用", "pdf")
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["matches"][0]["pages"], [1, 2])
+        result = locate_source_excerpt("2 22", "22", "txt")
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["matches"][0]["before"], "2 ")
+
     def test_code_and_urls_are_visible_as_text(self):
         excerpt = '<img src="https://example.test/a" onerror="alert(1)">'
         result = locate_source_excerpt(f"代码示例：\n{excerpt}", excerpt, "md")
@@ -191,6 +258,20 @@ class SourceReviewRouteTest(unittest.TestCase):
         self.assertEqual(self.source(1).json["status"], "multiple")
         self.assertEqual(self.source(2).json["status"], "not_found")
         self.assertEqual(self.source(3).json["status"], "partial")
+
+    def test_suspected_numeric_match_retains_pdf_preview(self):
+        with self.app.app_context():
+            get_db().execute(
+                "UPDATE tasks SET document_text=? WHERE id=?",
+                ("[第1页]\nThe default port is 443.5.", self.task_id),
+            )
+            get_db().commit()
+        payload = self.source().json
+        self.assertEqual(payload["status"], "suspected")
+        self.assertEqual(payload["excerpt"], "The default port is 443.")
+        match = payload["matches"][0]
+        self.assertEqual(match["highlight"], "The default port is 443.5")
+        self.assertEqual(match["page_previews"][0]["page"], 1)
 
     def test_permissions_apply_to_text_and_pdf_and_allow_authorized_readers(self):
         with self.client.session_transaction() as session:

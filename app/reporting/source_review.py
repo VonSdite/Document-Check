@@ -10,6 +10,12 @@ MAX_MATCHES = 12
 CONTEXT_CHARS = 240
 MAX_HIGHLIGHT_CHARS = 1600
 _PAGE_RE = re.compile(r"(?m)^\[第(\d+)页\][ \t]*$")
+# 数字内部的切分点，包括小数点、版本分隔点和千位逗号的两侧。
+_NUMBER_INTERIOR = re.compile(
+    r"(?<=\d)(?=\d|[.．]\d|,\d{3}(?!\d))"
+    r"|(?<=\d[.．])(?=\d)"
+    r"|(?<=\d,)(?=\d{3}(?!\d))"
+)
 _TABLE_RE = re.compile(
     r"\[PDF结构化表格[^\]\n]*开始[^\]\n]*\]\s*"
     r"(?P<table><table\b.*?</table>)\s*"
@@ -19,7 +25,7 @@ _TABLE_RE = re.compile(
 
 
 def locate_source_excerpt(document_text: str, excerpt: str, file_type: str) -> dict:
-    """只匹配原文和空白差异；部分摘录和重复位置分别说明。"""
+    """定位原文摘录，区分数字存疑、部分摘录和重复位置。"""
     text = _display_text(document_text, file_type)
     if not text.strip():
         return {
@@ -36,7 +42,7 @@ def locate_source_excerpt(document_text: str, excerpt: str, file_type: str) -> d
         }
     normalized, positions = _normalized_text(text, file_type == "pdf")
     needle = excerpt.strip(" \t\r\n`\"'“”")
-    spans, more = _find_matches(normalized, positions, [needle])
+    spans, more, suspected = _find_matches(text, normalized, positions, [needle])
     partial = False
     if not spans:
         fragments = re.findall(r"[“\"]([^”\"\n]{4,})[”\"]|`([^`\n]{4,})`", excerpt)
@@ -46,7 +52,7 @@ def locate_source_excerpt(document_text: str, excerpt: str, file_type: str) -> d
         probes = list(
             dict.fromkeys(p for p in probes if len(re.sub(r"\s+", "", p)) >= 6)
         )[:12]
-        spans, more = _find_matches(normalized, positions, probes)
+        spans, more, suspected = _find_matches(text, normalized, positions, probes)
         partial = bool(spans)
     page_markers = list(_PAGE_RE.finditer(text)) if file_type == "pdf" else []
     page_starts = [match.end() for match in page_markers]
@@ -72,6 +78,9 @@ def locate_source_excerpt(document_text: str, excerpt: str, file_type: str) -> d
     if not matches:
         message = "未在保存的抽取文本中找到匹配摘录，请下载原文件核实。"
         status = "not_found"
+    elif suspected:
+        message = "疑似匹配。摘录中的数字或版本号可能被截断或合并，请对照原文人工核实。"
+        status = "suspected"
     elif partial:
         message = "仅匹配到摘录中的部分片段，请逐一核实上下文。"
         status = "partial"
@@ -103,24 +112,54 @@ def _normalized_text(text: str, pdf: bool = False) -> tuple[str, array]:
     return "".join(parts), positions
 
 
-def _find_matches(text: str, positions: array, probes: list[str]):
+def _digit_groups(text: str) -> list[str]:
+    """保留数字之间的分隔，排除跨页摘录中的页码。"""
+    return re.findall(r"\d+", _PAGE_RE.sub("", text))
+
+
+def _expand_numbers(text: str, start: int, end: int) -> tuple[int, int]:
+    while _NUMBER_INTERIOR.match(text, start):
+        start -= 1
+    while _NUMBER_INTERIOR.match(text, end):
+        end += 1
+    return start, end
+
+
+def _find_matches(text: str, normalized: str, positions: array, probes: list[str]):
     spans = set()
-    more = False
+    suspected = set()
     for probe in probes:
         needle = re.sub(r"\s+", "", probe)
         if len(needle) < 2:
             continue
+        digits = _digit_groups(probe)
         offset = 0
-        while (found := text.find(needle, offset)) >= 0:
-            spans.add((positions[found], positions[found + len(needle) - 1] + 1))
+        covered_end = 0
+        while (found := normalized.find(needle, offset)) >= 0:
             offset = found + len(needle)
+            start, end = positions[found], positions[offset - 1] + 1
+            # 在原文上判断边界，保留相邻数字之间的空白和分页。
+            if digits and (
+                _NUMBER_INTERIOR.match(text, start)
+                or _NUMBER_INTERIOR.match(text, end)
+                or _digit_groups(text[start:end]) != digits
+            ):
+                # 存疑位置可能与后面的完整匹配重叠，继续搜索完整匹配。
+                offset = found + 1
+                if not spans and len(suspected) <= MAX_MATCHES and end > covered_end:
+                    # 同一个长数字或版本号内的多个命中只需展开一次。
+                    left, covered_end = _expand_numbers(text, start, end)
+                    suspected.add((left, covered_end))
+                continue
+            spans.add((start, end))
             if len(spans) > MAX_MATCHES:
-                more = True
-                break
-        if more:
-            break
-    ordered = sorted(spans)
-    return ordered[:MAX_MATCHES], more
+                return sorted(spans)[:MAX_MATCHES], True, False
+    ordered = sorted(spans or suspected)
+    return (
+        ordered[:MAX_MATCHES],
+        len(ordered) > MAX_MATCHES,
+        not spans and bool(suspected),
+    )
 
 
 def _display_text(text: str, file_type: str) -> str:
