@@ -44,6 +44,7 @@
         {% if has_permission('rules.manage') %}
         <a href="{{ url_for('admin_rules' if is_superadmin else 'user_rules') }}" class="{{ 'active' if request.endpoint in ['user_rules', 'admin_rules'] else '' }}" title="检查规则">规则</a>
         {% endif %}
+        <a href="{{ url_for(task_endpoint('guide')) }}" class="{{ 'active' if active_nav|default('') == 'guide' else '' }}" title="使用指南">使用指南</a>
       </nav>
       <div class="topbar-account">
         <img class="nav-avatar" {% if nav_avatar %}src="{{ nav_avatar }}"{% else %}hidden{% endif %} alt="" referrerpolicy="no-referrer" loading="lazy" onerror="this.hidden=true">
@@ -74,6 +75,9 @@
     {% block content %}{% endblock %}
 {% if not list_partial %}
   </main>
+  {% if guide_topic %}
+  <div data-guide-root data-guide-url="{{ url_for(task_endpoint('guide'), topic=guide_topic) }}"></div>
+  {% endif %}
 </body>
 </html>
 

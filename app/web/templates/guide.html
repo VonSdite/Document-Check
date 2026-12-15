@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} - 使用指南{% endblock %}
+{% block content %}
+<section class="page-title">
+  <h1>使用指南</h1>
+</section>
+<div class="guide-layout">
+  <nav class="guide-index panel" aria-label="指南目录">
+    {% for group, topics in sections.items() %}
+    <div>
+      <h2>{{ group }}</h2>
+      {% for key, label in topics.items() %}
+      <a href="{{ url_for(task_endpoint('guide'), topic=key) }}" {% if key == topic %}aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </nav>
+  <div class="guide-reading panel">
+    {% include "_guide_article.html" %}
+    <div class="guide-actions">
+      {% if action_url %}<a class="primary-button" href="{{ action_url }}">前往{{ action_label }}</a>{% endif %}
+      {% if topic != "report" %}<a class="guide-link" href="{{ url_for(task_endpoint('guide'), topic='report') }}">如何看懂报告？</a>{% endif %}
+      {% if topic != "faq" %}<a class="guide-link" href="{{ url_for(task_endpoint('guide'), topic='faq') }}">常见问题</a>{% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

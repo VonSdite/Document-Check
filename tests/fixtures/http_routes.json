@@ -48,6 +48,15 @@
     ]
   ],
   [
+    "/console/guide",
+    "admin_guide",
+    [
+      "GET",
+      "HEAD",
+      "OPTIONS"
+    ]
+  ],
+  [
     "/console/images",
     "admin_images",
     [
@@ -366,6 +375,15 @@
   [
     "/final-reviews",
     "user_final_reviews",
+    [
+      "GET",
+      "HEAD",
+      "OPTIONS"
+    ]
+  ],
+  [
+    "/guide",
+    "user_guide",
     [
       "GET",
       "HEAD",

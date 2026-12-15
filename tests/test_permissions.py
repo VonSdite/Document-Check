@@ -258,6 +258,75 @@ class UserPermissionTest(unittest.TestCase):
             self.assertEqual(self.client.get("/admin/permissions").status_code, 200)
             self.client.post("/admin/logout")
 
+    def test_guide_sections_and_fragments_follow_workspace_permissions(self):
+        def topics(client, path):
+            response = client.get(path)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            soup = BeautifulSoup(response.data, "html.parser")
+            return [item.get_text(strip=True) for item in soup.select(".guide-index a")]
+
+        ordinary = topics(self.root, "/guide")
+        self.assertIn("快速上手", ordinary)
+        self.assertNotIn("维护检查规则", ordinary)
+        self.assertNotIn("报告终审", ordinary)
+        for topic in ("admin", "rules", "review", "../auth", "unknown"):
+            for fragment in ("0", "1"):
+                response = self.client.get(
+                    "/guide", query_string={"topic": topic, "fragment": fragment}
+                )
+                self.assertEqual(response.status_code, 404)
+        self.grant("rules.manage", "reports.final_review")
+        granted = topics(self.client, "/guide")
+        self.assertIn("维护检查规则", granted)
+        self.assertIn("报告终审", granted)
+        self.assertNotIn("系统设置与用户授权", granted)
+        self.assertEqual(
+            self.client.get("/guide?topic=admin&fragment=1").status_code, 404
+        )
+        self.assertIn("系统设置与用户授权", topics(self.root, "/admin/guide"))
+        for path, client in (("/guide", self.client), ("/admin/guide", self.root)):
+            soup = BeautifulSoup(client.get(path).data, "html.parser")
+            for link in soup.select(".guide-index a"):
+                with self.subTest(topic=link["href"]):
+                    chapter = client.get(link["href"])
+                    self.assertEqual(chapter.status_code, 200)
+                    content = BeautifulSoup(chapter.data, "html.parser")
+                    self.assertEqual(content.select_one("article h2").text, link.text)
+                    action = content.select_one(".guide-actions .primary-button")
+                    if action:
+                        self.assertEqual(
+                            action["href"].startswith("/admin/"),
+                            path.startswith("/admin/"),
+                        )
+                    image = content.select_one("article img")
+                    if image:
+                        with client.get(image["src"]) as picture:
+                            self.assertEqual(picture.mimetype, "image/png")
+
+    def test_guide_preserves_prefix_and_distinguishes_empty_and_filtered_lists(self):
+        prefix = {"SCRIPT_NAME": "/infoCheck"}
+        response = self.client.get("/", environ_overrides=prefix)
+        soup = BeautifulSoup(response.data, "html.parser")
+        self.assertEqual(soup.select_one(".empty-state a")["href"], "/infoCheck/guide")
+        self.assertEqual(
+            soup.select_one("[data-guide-root]")["data-guide-url"],
+            "/infoCheck/guide?topic=document_check",
+        )
+        filtered = self.client.get("/?_partial=1&keyword=missing")
+        self.assertNotIn("查看快速上手指南", filtered.text)
+        self.assertNotIn("data-guide-root", filtered.text)
+        response = self.client.get(
+            "/guide?topic=document_check&fragment=1", environ_overrides=prefix
+        )
+        soup = BeautifulSoup(response.data, "html.parser")
+        self.assertIsNone(soup.select_one("#app-navigation"))
+        self.assertTrue(
+            soup.select_one("[data-guide-article] img")["src"].startswith(
+                "/infoCheck/static/guide/"
+            )
+        )
+
     def test_all_console_routes_require_superadmin_even_with_all_user_grants(self):
         for cookie_mode in (False, True):
             if cookie_mode:

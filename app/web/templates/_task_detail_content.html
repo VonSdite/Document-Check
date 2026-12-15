@@ -9,6 +9,7 @@
     <span>返回列表</span>
   </a>
   <a class="secondary-button" href="{{ url_for(task_endpoint('report_reviews'), task_id=task.id) }}">报告终审与记录</a>
+  <button type="button" class="secondary-button guide-trigger" data-open-guide aria-haspopup="dialog">如何看懂报告？</button>
   {% if task.status in ["completed", "partial", "failed", "canceled"] %}
   <div class="report-export-actions" aria-label="报告操作">
     {% if task.status in ["completed", "partial"] %}

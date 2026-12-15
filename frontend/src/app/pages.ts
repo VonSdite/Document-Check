@@ -1,4 +1,5 @@
 export const pages = [
+  { id: 'guide', selector: '[data-guide-root]', load: () => import('@/pages/guide') },
   { id: 'tasks', selector: '[data-task-list-panel]', load: () => import('@/pages/tasks') },
   { id: 'models', selector: '.provider-modal-form', load: () => import('@/pages/models') },
   {

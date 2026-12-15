@@ -1,6 +1,8 @@
 <script setup lang="ts">
 withDefaults(defineProps<{ name: string; size?: number }>(), { size: 20 })
 const paths: Record<string, string> = {
+  book: 'M12 6C9 4 6 4 2 4v15c4 0 7 0 10 2 3-2 6-2 10-2V4c-4 0-7 0-10 2v15',
+  help: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M9 9a3 3 0 1 1 4.5 2.6C12 12.5 12 13 12 14 M12 17h.01',
   document: 'M14 2H6a2 2 0 0 0-2 2v16h16V8z M14 2v6h6 M8 13h8 M8 17h6',
   compare: 'M3 4h7v16H3z M14 4h7v16h-7z M6 9h1 M17 9h1 M6 13h1 M17 13h1',
   language: 'M3 5h12 M9 2v3 M6 5c0 6 5 9 8 10 M12 5c0 5-4 9-9 11 M14 21l4-10 4 10 M15 18h6',

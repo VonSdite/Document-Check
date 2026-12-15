@@ -90,7 +90,11 @@
   {% else %}
   <div class="empty-state compact">
     <h3>{{ "没有匹配任务" if status or review_status or keyword else "暂无任务" }}</h3>
-    {% if status or review_status or keyword %}<p>调整筛选条件后再查看。</p>{% endif %}
+    {% if status or review_status or keyword %}
+    <p>调整筛选条件后再查看。</p>
+    {% else %}
+    {% include "components/tasks/quick_start.html" %}
+    {% endif %}
   </div>
   {% endif %}
   </div>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { UiButton, UiCheckPicker, UiFilePicker, UiSelect } from '@/components/ui'
+import { UiButton, UiCheckPicker, UiFilePicker, UiIcon, UiSelect } from '@/components/ui'
 import type { TaskComposerProps } from './contract'
 import { syncTaskFormValidity } from './forms'
 const props = defineProps<TaskComposerProps>()
@@ -81,7 +81,19 @@ onMounted(validate)
       :name="field.name"
       :value="field.value"
     />
-    <h2 class="ui-composer-title">新建任务</h2>
+    <div class="ui-composer-head">
+      <h2 class="ui-composer-title">新建任务</h2>
+      <UiButton
+        variant="ghost"
+        size="small"
+        class="guide-trigger"
+        data-open-guide
+        aria-haspopup="dialog"
+      >
+        <UiIcon name="help" :size="16" />
+        如何使用？
+      </UiButton>
+    </div>
     <div
       class="ui-composer-fields"
       :class="{

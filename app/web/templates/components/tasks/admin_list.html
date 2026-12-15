@@ -121,8 +121,13 @@
   {{ task_pagination.render(request.endpoint, pagination, status, keyword, review_status) }}
   {% else %}
   <div class="empty-state compact">
+    {% if status or review_status or keyword %}
     <h3>没有匹配任务</h3>
     <p>调整筛选条件后再查看。</p>
+    {% else %}
+    <h3>暂无任务</h3>
+    {% include "components/tasks/quick_start.html" %}
+    {% endif %}
   </div>
   {% endif %}
   </div>

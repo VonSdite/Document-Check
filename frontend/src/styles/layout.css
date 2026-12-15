@@ -387,8 +387,14 @@ select {
 .ui-task-composer {
   padding: 22px;
 }
-.ui-composer-title {
+.ui-composer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   margin: 0 0 var(--space-4);
+}
+.ui-composer-title {
+  margin: 0;
   font-size: var(--text-section);
   font-weight: var(--weight-heading);
   line-height: 1.4;

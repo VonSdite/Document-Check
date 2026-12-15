@@ -10,7 +10,7 @@ defineProps<{ items: NavigationItem[]; collapsed?: boolean }>()
       :key="item.href"
       :href="item.href"
       class="app-nav-link"
-      :class="{ active: item.active }"
+      :class="{ active: item.active, 'app-guide-link': item.icon === 'book' }"
       :title="item.title || item.label"
       :aria-label="item.label"
       :aria-current="item.active ? 'page' : undefined"

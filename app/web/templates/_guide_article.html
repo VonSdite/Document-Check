@@ -1,0 +1,13 @@
+<article class="guide-article" data-guide-article>
+  <h2>{{ title }}</h2>
+  {{ body|markdown }}
+  {% if screenshot %}
+  {% set image_url = url_for('static', filename='guide/' ~ screenshot[0] ~ '.png') %}
+  <figure>
+    <a href="{{ image_url }}" target="_blank" rel="noopener" aria-label="放大查看{{ screenshot[1] }}">
+      <img src="{{ image_url }}" alt="{{ screenshot[1] }}" loading="lazy">
+    </a>
+    <figcaption>{{ screenshot[1] }} · 点击图片放大</figcaption>
+  </figure>
+  {% endif %}
+</article>

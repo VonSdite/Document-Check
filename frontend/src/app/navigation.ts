@@ -27,6 +27,7 @@ const icons: Record<string, string> = {
   用户权限: 'shield',
   设置: 'settings',
   规则: 'shield',
+  使用指南: 'book',
 }
 export function readNavigation(root: HTMLElement): NavigationProps {
   const identity = root.querySelector<HTMLElement>('.nav-identity')!
