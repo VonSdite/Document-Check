@@ -95,11 +95,13 @@ from app.web.constants import (
     ISSUE_OUTPUT_LIMIT_DEFAULT,
     TASK_FILE_RETENTION_DAYS_DEFAULT,
 )
+from app.web.rule_analysis import register_rule_analysis
 from app.web.task_lists import _bounded_page, _page_arg, _pagination, _per_page_arg
 
 
 def register_settings_routes(app):
     admin_prefix = app.config["ADMIN_URL"]
+    register_rule_analysis(app, _analysis_scope)
 
     @app.route(f"{admin_prefix}/prompts", methods=["GET", "POST"])
     @admin_required
@@ -715,6 +717,7 @@ def register_settings_routes(app):
         )
         return render_template(
             "admin_rules.html" if rules_only else "admin_settings.html",
+            can_analyze_rules=is_superadmin(),
             profiles=check_profiles() if rules_only else [],
             selected_profile=dict(profile) if profile else {},
             pool_items=document_check_pool(db) if rules_only else [],
@@ -806,14 +809,14 @@ def _report_suppression_rules_redirect():
     return redirect(url_for(_settings_endpoint(), **url_values))
 
 
-def _report_suppression_rule_rows(
+def _suppression_query(
     keyword: str,
     status: str,
     task_type: str,
     *,
     profile_id: str,
     allowed_task_types: dict[str, str],
-) -> tuple[list[dict], dict]:
+) -> tuple[str, str, list]:
     refresh_suppression_reviews()
     db = get_db()
     task_types = [task_type] if task_type else list(allowed_task_types)
@@ -855,6 +858,54 @@ def _report_suppression_rule_rows(
     source = """FROM report_suppression_rules r LEFT JOIN check_items c ON c.code = r.check_code
         AND c.task_type = r.task_type AND ((r.task_type = 'document_check' AND c.pool_item_id = c.id)
         OR (r.task_type != 'document_check' AND c.profile_id = r.profile_id))"""
+    return source, where, params
+
+
+def _analysis_scope(data):
+    allowed = dict(TASK_TYPE_LABELS)
+    if data.get("settings"):
+        allowed.pop(DOCUMENT_TASK_TYPE)
+    filters = _report_suppression_filter_values(data)
+    if filters[2] and filters[2] not in allowed:
+        raise ValueError("检查功能不属于当前页面。")
+    source, where, params = _suppression_query(
+        *filters,
+        profile_id=str(data.get("profile_id") or "default"),
+        allowed_task_types=allowed,
+    )
+    ids = data.get("ids")
+    if ids is not None:
+        if (
+            not isinstance(ids, list)
+            or not 1 <= len(ids) <= 200
+            or not all(type(i) is int and 0 < i < 2**63 for i in ids)
+        ):
+            raise ValueError("请选择有效的误报条目。")
+        where += f" AND r.id IN ({','.join('?' for _ in ids)})"
+        params.extend(ids)
+    return (
+        get_db()
+        .execute(
+            f"""SELECT r.id, r.task_type, r.profile_id, r.check_code, c.id AS check_id,
+                   {VERIFIED_RULE_SQL} AS verified
+            {source} {where} ORDER BY r.id DESC""",
+            params,
+        )
+        .fetchall()
+    )
+
+
+def _report_suppression_rule_rows(
+    keyword, status, task_type, *, profile_id, allowed_task_types
+):
+    source, where, params = _suppression_query(
+        keyword,
+        status,
+        task_type,
+        profile_id=profile_id,
+        allowed_task_types=allowed_task_types,
+    )
+    db = get_db()
     total = db.execute(f"SELECT COUNT(*) {source} {where}", params).fetchone()[0]
     per_page = _per_page_arg()
     page = _bounded_page(_page_arg(), total, per_page)

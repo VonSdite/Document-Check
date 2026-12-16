@@ -43,6 +43,18 @@
   ],
   [
     "index",
+    "idx_rule_analysis_owner",
+    "rule_analyses",
+    "CREATE INDEX idx_rule_analysis_owner ON rule_analyses(owner_subject, id)"
+  ],
+  [
+    "index",
+    "idx_rule_analysis_running",
+    "rule_analyses",
+    "CREATE UNIQUE INDEX idx_rule_analysis_running\n            ON rule_analyses(owner_subject) WHERE status = 'running'"
+  ],
+  [
+    "index",
     "idx_suppression_profile",
     "report_suppression_rules",
     "CREATE INDEX idx_suppression_profile ON report_suppression_rules(profile_id, task_type, check_code) WHERE enabled = 1"
@@ -226,6 +238,12 @@
     "report_suppression_rules",
     "report_suppression_rules",
     "CREATE TABLE report_suppression_rules (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            task_type TEXT NOT NULL,\n            check_code TEXT NOT NULL,\n            fingerprint TEXT NOT NULL,\n            item_json TEXT NOT NULL,\n            reason TEXT,\n            enabled INTEGER NOT NULL DEFAULT 0,\n            source_task_id INTEGER,\n            source_result_code TEXT,\n            source_item_id TEXT,\n            hit_count INTEGER NOT NULL DEFAULT 0,\n            last_hit_at TEXT,\n            created_at TEXT NOT NULL,\n            updated_at TEXT NOT NULL, profile_id TEXT NOT NULL DEFAULT 'default',\n            UNIQUE(task_type, check_code, fingerprint)\n        )"
+  ],
+  [
+    "table",
+    "rule_analyses",
+    "rule_analyses",
+    "CREATE TABLE rule_analyses (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            owner_subject TEXT NOT NULL,\n            created_at TEXT NOT NULL,\n            expires_at INTEGER NOT NULL,\n            status TEXT NOT NULL,\n            metadata_json TEXT NOT NULL,\n            report_json TEXT,\n            error TEXT\n        )"
   ],
   [
     "table",

@@ -386,6 +386,44 @@ def _wait_before_retry(
     _raise_if_request_canceled(cancel_event, check_canceled, poll=True)
 
 
+def run_rule_analysis(
+    *, model: dict, network: dict, instructions: str, content: str
+) -> str:
+    """复用推理客户端，使用独立的规则分析输出格式。"""
+    api_base = model["api_base"]
+    name = model["model_name"]
+    headers = {"Content-Type": "application/json"}
+    if model["api_key"]:
+        headers["Authorization"] = f"Bearer {model['api_key']}"
+    payload = {
+        "model": name,
+        "messages": [
+            {"role": "system", "content": instructions},
+            {"role": "user", "content": content},
+        ],
+        "temperature": 0,
+        "max_completion_tokens": _MAX_COMPLETION_TOKENS,
+    }
+    _apply_reasoning_effort(payload, model.get("reasoning_effort"))
+    _apply_json_object_response_format(payload, api_base=api_base, model_name=name)
+    if model["force_disable_thinking"]:
+        _disable_thinking_in_payload(payload, api_base=api_base, model_name=name)
+    return _run_payload_with_retries(
+        endpoint=_chat_completions_endpoint(api_base),
+        headers=headers,
+        payload=payload,
+        proxy_mode=network["proxy_mode"],
+        proxy=network["proxy"],
+        ssl_verify=network["ssl_verify"],
+        request_timeout=model["request_timeout"],
+        request_id=uuid.uuid4().hex[:12],
+        task_id=None,
+        on_delta=None,
+        on_content=None,
+        stream_trace_enabled=False,
+    )
+
+
 def run_check(
     *,
     api_base: str,

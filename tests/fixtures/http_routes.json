@@ -144,6 +144,16 @@
     ]
   ],
   [
+    "/console/rules/analysis",
+    "admin_rule_analysis",
+    [
+      "GET",
+      "HEAD",
+      "OPTIONS",
+      "POST"
+    ]
+  ],
+  [
     "/console/settings",
     "admin_settings",
     [

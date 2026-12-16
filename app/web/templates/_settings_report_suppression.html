@@ -7,6 +7,13 @@
       <p>{% if rules_only and report_suppression_task_types|length > 1 %}管理五类检查功能的误报规则，单文档仅展示当前方案的规则。{% elif rules_only %}管理当前单文档方案的误报规则。{% else %}管理多文档对照、跨语种、图片和视频的误报规则。{% endif %}候选规则经有效终审确认后可启用，在相同检查方式和检查项内过滤描述相似度达到 56% 的条目。</p>
     </div>
   </div>
+  {% if can_analyze_rules %}
+  <div data-rule-analysis="{{ url_for('admin_rule_analysis') }}"
+       data-profile="{{ selected_profile.id }}" data-admin-settings="{{ 0 if rules_only else 1 }}"
+       data-keyword="{{ report_suppression_keyword }}" data-status="{{ report_suppression_status }}"
+       data-function="{{ report_suppression_task_type }}" data-total="{{ report_suppression_pagination.total }}"
+       data-items-url="{{ url_for('admin_rules', tab='items') }}" data-settings-url="{{ url_for('admin_settings') }}"></div>
+  {% endif %}
   <form class="report-suppression-toolbar" method="get" action="{{ url_for(request.endpoint, _anchor='report-suppression-rules') }}">
     {% if rules_only %}<input type="hidden" name="profile_id" value="{{ selected_profile.id }}">{% endif %}
     <input type="hidden" name="page" value="1">
@@ -52,7 +59,7 @@
     <table class="settings-ip-table report-suppression-table">
       <thead>
         <tr>
-          <th>状态</th>
+          <th>{% if can_analyze_rules %}<input type="checkbox" data-analysis-all aria-label="全选本页可分析的规则"> {% endif %}状态</th>
           <th>检查项 / 来源报告</th>
           <th>问题类型</th>
           <th>位置</th>
@@ -65,7 +72,7 @@
       <tbody id="report-suppression-rule-rows">
         {% for rule in report_suppression_rules %}
         <tr data-report-suppression-row data-rule-task-type="{{ rule.task_type }}" data-rule-status="{{ 'enabled' if rule.enabled else ('candidate' if rule.review_confirmed else 'awaiting_final') }}">
-          <td><span class="status-pill {{ 'status-completed' if rule.enabled else 'status-queued' }}">{{ "已启用" if rule.enabled else ("候选" if rule.review_confirmed else "待终审") }}</span>{% if rule.review_confirmed %}<div class="subline">已终审</div>{% endif %}</td>
+          <td>{% if can_analyze_rules and rule.review_confirmed %}<input type="checkbox" data-analysis-rule="{{ rule.id }}" aria-label="选择误报规则 {{ rule.id }}"> {% endif %}<span class="status-pill {{ 'status-completed' if rule.enabled else 'status-queued' }}">{{ "已启用" if rule.enabled else ("候选" if rule.review_confirmed else "待终审") }}</span>{% if rule.review_confirmed %}<div class="subline">已终审</div>{% endif %}</td>
           <td data-report-suppression-search-part>
             {{ rule.check_name }}
             <div class="subline">{{ rule.task_type_label }}</div>
@@ -84,6 +91,7 @@
           </td>
           <td class="right">
             <div class="task-actions">
+              {% if can_analyze_rules and rule.review_confirmed %}<button type="button" class="small-button" data-analyze-one="{{ rule.id }}">AI 分析</button>{% endif %}
               <form method="post">
                 <input type="hidden" name="profile_id" value="{{ selected_profile.id }}">
                 <input type="hidden" name="action" value="report_suppression_rule">

@@ -195,6 +195,20 @@ def init_db():
             UNIQUE(task_type, check_code, fingerprint)
         );
 
+        CREATE TABLE IF NOT EXISTS rule_analyses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            owner_subject TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            metadata_json TEXT NOT NULL,
+            report_json TEXT,
+            error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_rule_analysis_owner ON rule_analyses(owner_subject, id);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_rule_analysis_running
+            ON rule_analyses(owner_subject) WHERE status = 'running';
+
         CREATE TABLE IF NOT EXISTS report_suppression_hits (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             rule_id INTEGER NOT NULL,
