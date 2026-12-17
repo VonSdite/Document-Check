@@ -1,8 +1,10 @@
 import base64
 import binascii
+import hashlib
 import mimetypes
 import posixpath
 import re
+from collections import Counter
 from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, ZipFile
@@ -100,12 +102,50 @@ def render_pdf_page_images(
                 record["id"] = f"page-{sequence:04d}"
                 record["kind"] = "page"
                 record["page_number"] = page_number
+                record["has_vector"] = _has_vector_content(page)
                 records.append(record)
             return records, selection
     except ImageExtractionError:
         raise
     except Exception as exc:
         raise ImageExtractionError(f"PDF 页面截图渲染失败：{exc}") from exc
+
+
+def _has_vector_content(page) -> bool:
+    """识别较大路径和组合线条，供资源检查补充页面截图。"""
+    try:
+        paths = 0
+        bounds = page.rect
+        for kind, (x0, y0, x1, y1) in page.get_bboxlog():
+            if kind not in {"stroke-path", "fill-path"}:
+                continue
+            width, height = x1 - x0, y1 - y0
+            if (
+                kind == "fill-path"
+                and width >= bounds.width * 0.99
+                and height >= bounds.height * 0.99
+            ):
+                continue
+            if width >= 40 and height >= 40:
+                return True
+            if max(width, height) >= 18:
+                paths += 1
+                if paths >= 4:
+                    return True
+    except (RuntimeError, ValueError, AttributeError):
+        # 无法确认图形类型时保留原页供检查。
+        return True
+    return False
+
+
+def _spread(pages, count: int) -> set[int]:
+    if count <= 0 or not pages:
+        return set()
+    if count >= len(pages):
+        return set(pages)
+    if count == 1:
+        return {pages[len(pages) // 2]}
+    return {pages[round(i * (len(pages) - 1) / (count - 1))] for i in range(count)}
 
 
 def select_pdf_page_numbers(
@@ -126,22 +166,25 @@ def select_pdf_page_numbers(
         selected = list(range(1, total + 1))
         strategy = "full"
     else:
-        selected_set = set()
-        selected_set.update(range(1, min(3, total) + 1))
-        selected_set.update(range(max(1, total - 1), total + 1))
-        selected_set.update(candidates)
-        segment_count = max(1, limit - len(selected_set))
-        for index in range(segment_count):
-            page = 1 + round(index * (total - 1) / max(1, segment_count - 1))
-            selected_set.add(page)
-            if len(selected_set) >= limit:
-                break
-        if len(selected_set) < limit:
-            for page in range(1, total + 1):
-                selected_set.add(page)
-                if len(selected_set) >= limit:
-                    break
-        selected = sorted(selected_set)[:limit]
+        pages = range(1, total + 1)
+        # 预留跨章节的均匀采样，再分散选取候选页，避免候选密集时挤掉文档末尾。
+        if limit == 1:
+            selected_set = _spread(sorted(candidates) or pages, 1)
+        elif not candidates or len(candidates) == total:
+            selected_set = _spread(pages, limit)
+        else:
+            selected_set = _spread(pages, max(2, limit // 4))
+            selected_set.update(
+                _spread(sorted(candidates - selected_set), limit - len(selected_set))
+            )
+            if len(selected_set) < limit:
+                selected_set.update(
+                    _spread(
+                        [p for p in pages if p not in selected_set],
+                        limit - len(selected_set),
+                    )
+                )
+        selected = sorted(selected_set)
         strategy = "candidate-and-segment-sampling"
     omitted = max(0, total - len(selected))
     return {
@@ -157,7 +200,12 @@ def candidate_pdf_pages_for_image_check(
     document_text: str = "", images: list[dict] | None = None
 ) -> list[int]:
     pages = set()
+    icons = Counter(
+        i["sha256"] for i in images or [] if i.get("small_icon") and i.get("sha256")
+    )
     for image in images or []:
+        if icons[image.get("sha256")] > 1:
+            continue
         for page in page_numbers_from_image_item(image):
             pages.add(page)
     for page, section in page_sections_from_document_text(document_text):
@@ -198,7 +246,15 @@ def image_items_from_meta(raw: str | None, key: str = "images") -> list[dict]:
                 "source": str(image.get("source") or ""),
                 "size_bytes": _safe_int(image.get("size_bytes")),
                 "kind": str(image.get("kind") or key.rstrip("s") or "image"),
-                "page_number": _safe_int(image.get("page_number")),
+                "page_number": _safe_int(image.get("page_number"))
+                or (
+                    next(iter(page_numbers_from_image_item(image)), 0)
+                    if key in {"images", "page_images"}
+                    else 0
+                ),
+                "has_vector": bool(image.get("has_vector")),
+                "sha256": str(image.get("sha256") or ""),
+                "small_icon": bool(image.get("small_icon")),
                 "timestamp_seconds": _safe_float(image.get("timestamp_seconds")),
             }
         )
@@ -624,6 +680,7 @@ def _xlsx_anchor_position(
 def _extract_pdf_images(path: Path, output_dir: Path, source_name: str) -> list[dict]:
     reader = PdfReader(str(path))
     records = []
+    unique = {}
     sequence = 0
     for page_index, page in enumerate(reader.pages, start=1):
         images = getattr(page, "images", []) or []
@@ -637,9 +694,23 @@ def _extract_pdf_images(path: Path, output_dir: Path, source_name: str) -> list[
                 or f"page{page_index:03d}-image{image_index:03d}"
             )
             position = f"page{page_index:03d}-image{image_index:03d}"
-            record = _write_image_record(
-                output_dir, sequence, position, image_name, data, source_name
-            )
+            digest = hashlib.sha256(data).hexdigest()
+            if digest in unique:
+                original = unique[digest]
+                record = dict(
+                    original,
+                    id=f"image-{sequence:04d}",
+                    position=position,
+                    filename=f"{sequence:04d}_{position}{Path(original['filename']).suffix}",
+                )
+            else:
+                record = _write_image_record(
+                    output_dir, sequence, position, image_name, data, source_name
+                )
+                size = getattr(getattr(image_file, "image", None), "size", None)
+                record["small_icon"] = bool(size and max(size) <= 128)
+                record["sha256"] = digest
+                unique[digest] = record
             record["kind"] = "embedded"
             record["page_number"] = page_index
             records.append(record)

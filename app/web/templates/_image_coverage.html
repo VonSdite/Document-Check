@@ -1,0 +1,29 @@
+{% if image_coverage %}
+{% set scope = image_coverage %}
+<details class="image-coverage">
+  <summary>图片检查范围 · {% if scope.total %}已生成 {{ scope.generated }}/{{ scope.total }} 页截图 · {% endif %}提取内嵌图片 {{ scope.embedded }} 张{% if scope.skipped %} · 跳过 {{ scope.skipped|length }} 张{% endif %}</summary>
+  {% if scope.omitted %}<p>未生成截图的页码（{{ scope.total - scope.generated }} 页） · {{ scope.omitted }}</p>{% endif %}
+  {% if scope.error %}<p>内嵌图片提取异常 · {{ scope.error }}</p>{% endif %}
+  {% if scope.resource %}
+  <p>资源检查合并了 {{ scope.resource.duplicate_count }} 次重复图片，{{ scope.resource.icon_count }} 种重复小图随整页核实，安排补充截图 {{ scope.resource.supplement_ids|length }} 页。</p>
+  {% endif %}
+  {% if scope.skipped %}
+  <details><summary>格式不支持，已跳过 {{ scope.skipped|length }} 张</summary>
+    <ul>{% for image in scope.skipped %}<li>{{ image.position }} · {{ image.filename }}（{{ image.mime_type }}）</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+  {% if scope.checks %}
+  <p>下列数据只统计已返回检查结果的批次。内嵌图片按独立资源计数。</p>
+  {% for check in scope.checks %}
+  <details>
+    <summary>{{ check.name }} · 完成 {{ check.completed }}/{{ check.planned }} 批 · 整页 {{ check.pages }} 页 · 内嵌图片 {{ check.images }} 张</summary>
+    {% if check.numbers %}<p>已检查整页 · {{ check.numbers }}</p>{% endif %}
+    {% if check.missing %}<p>未检查整页 · {{ check.missing }}</p>{% endif %}
+    {% if not check.numbers and not check.missing %}<p>此项没有已完成的整页检查。</p>{% endif %}
+  </details>
+  {% endfor %}
+  {% else %}
+  <p>暂无批次完成记录，仅展示已生成的素材。实际检查范围待核实。</p>
+  {% endif %}
+</details>
+{% endif %}

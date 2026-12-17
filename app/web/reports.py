@@ -40,6 +40,7 @@ from app.reporting.service import (
 from app.tasks.submission import _consistency_task_title
 from app.web.auth import _current_user_identity, can_manage_task, is_superadmin
 from app.web.constants import MAX_BULK_EXPORT_TASKS
+from app.web.image_review import image_coverage
 
 
 def review_actor():
@@ -136,6 +137,7 @@ def _export_task_report(task):
         "task_report_export.html",
         task=task,
         results=results,
+        image_coverage=image_coverage(task, results),
         **_cross_check_group_context(results),
         report_totals=_report_item_totals(results),
         report_item_fields=_report_item_fields_for_task(task["task_type"]),

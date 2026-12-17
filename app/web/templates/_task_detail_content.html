@@ -127,6 +127,7 @@
     {% if task.started_at %}<div><dt>开始时间</dt><dd>{{ task.started_at }}</dd></div>{% endif %}
     {% if task.finished_at %}<div><dt>结束时间</dt><dd>{{ task.finished_at }}</dd></div>{% endif %}
   </dl>
+  {% include "_image_coverage.html" %}
   {% if task.error %}
   <div class="error-box report-error">{{ task.error }}</div>
   {% endif %}

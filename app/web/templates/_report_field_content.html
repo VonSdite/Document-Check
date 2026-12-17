@@ -7,6 +7,13 @@
 {% if field == "excerpt" and source_review_url %}
 <button type="button" class="secondary-button small-button source-review-trigger" data-source-review data-source-result-code="{{ result.code }}" data-source-item-id="{{ item.id }}">查看原文</button>
 {% endif %}
+{% if field == "media_summary" %}
+{% if item.image_evidence %}
+<button type="button" class="secondary-button small-button" data-image-evidence='{{ item.image_evidence|tojson }}' data-image-candidates="{{ '1' if item.image_candidates else '0' }}">{{ '查看候选图片' if item.image_candidates else '查看图片证据' }}{% if item.image_evidence|length > 1 %}（{{ item.image_evidence|length }}）{% endif %}</button>
+{% elif item.image_unavailable %}
+<small>{{ item.image_unavailable }}</small>
+{% endif %}
+{% endif %}
 {% set field_variants = item.get("round_field_variants", {}).get(field, []) %}
 {% if field_variants %}
 <details class="report-field-variants">

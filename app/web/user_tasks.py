@@ -23,6 +23,7 @@ from app.web.auth import (
     task_permission_signature,
 )
 from app.web.common import _safe_next_path
+from app.web.image_review import image_coverage
 from app.web.reports import (
     _bulk_export_task_reports,
     _cross_check_group_context,
@@ -184,6 +185,7 @@ def register_user_tasks_routes(app):
             ),
             task=task,
             results=results,
+            image_coverage=image_coverage(task, results),
             **_cross_check_group_context(results),
             report_totals=_report_item_totals(results),
             review_progress=review["progress"],

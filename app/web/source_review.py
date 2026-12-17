@@ -1,8 +1,8 @@
-"""单文档报告的原文核实与 PDF 原页访问。"""
+"""单文档报告的原文核实与文档、图片任务的 PDF 原页访问。"""
 
 from flask import Response, abort, jsonify, request, url_for
 
-from app.contracts.task_types import DOCUMENT_TASK_TYPE
+from app.contracts.task_types import DOCUMENT_TASK_TYPE, IMAGE_TASK_TYPE
 from app.documents.extraction.common import DocumentReadError
 from app.documents.preview import render_pdf_preview
 from app.reporting.service import _raw_task_results, _result_report_items
@@ -66,7 +66,11 @@ def source_review_response(task, page_endpoint: str, download_endpoint: str):
 
 
 def source_pdf_page_response(task, page_number: int):
-    _require_document(task)
+    if (task["task_type"] or DOCUMENT_TASK_TYPE) not in {
+        DOCUMENT_TASK_TYPE,
+        IMAGE_TASK_TYPE,
+    }:
+        abort(404)
     if task["file_type"] != "pdf":
         abort(404)
     path = _task_upload_path(task)

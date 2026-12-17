@@ -452,7 +452,7 @@ def _generated_items_with_relative_path(
     return [
         {
             **item,
-            "relative_path": f"{output_dir.name}/{item['filename']}",
+            "relative_path": f"{output_dir.name}/{item.get('stored_filename') or item['filename']}",
         }
         for item in items
     ]

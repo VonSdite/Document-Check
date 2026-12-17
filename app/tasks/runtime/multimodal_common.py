@@ -72,7 +72,9 @@ def _document_text_for_image_batch(document_text: str, image_items: list[dict]) 
     for image in image_items:
         filename = str(image.get("filename") or image.get("id") or "图片")
         position = str(image.get("position") or "未标注")
-        image_lines.append(f"- {filename}（位置：{position}）")
+        repeats = image.get("repeat_pages")
+        note = f"，另有 {len(repeats)} 处相同图片，仅判断图片自身" if repeats else ""
+        image_lines.append(f"- {filename}（位置：{position}{note}）")
 
     header = _document_header(text)
     prefix = (

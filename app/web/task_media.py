@@ -8,6 +8,7 @@ from flask import abort, current_app, flash, redirect, request, send_file, url_f
 from app.contracts.task_types import (
     CONSISTENCY_TASK_TYPE,
     DOCUMENT_TASK_TYPE,
+    IMAGE_TASK_TYPE,
     LANGUAGE_CONSISTENCY_TASK_TYPE,
     VIDEO_TASK_TYPE,
 )
@@ -19,6 +20,7 @@ from app.tasks.files import (
     _task_source_files_available,
     _task_upload_path,
 )
+from app.web.image_review import attach_image_evidence
 
 
 def _download_task_document(task, fallback_endpoint: str):
@@ -66,7 +68,7 @@ def _stream_task_video(task):
 
 def _send_task_media(task, media_id: str):
     normalized_id = str(media_id or "").strip()
-    if not normalized_id:
+    if not normalized_id or task.get("source_files_cleaned_at"):
         abort(404)
     media_item = next(
         (
@@ -86,16 +88,22 @@ def _send_task_media(task, media_id: str):
     media_path = image_path_from_item(_image_folder(), media_item)
     if media_path is None or not media_path.is_file():
         abort(404)
-    return send_file(
+    response = send_file(
         media_path,
         mimetype=str(media_item.get("mime_type") or "application/octet-stream"),
         as_attachment=False,
         download_name=str(media_item.get("filename") or media_path.name),
         conditional=True,
     )
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 def _attach_report_media_urls(results: list[dict], task, endpoint: str) -> None:
+    if task["task_type"] == IMAGE_TASK_TYPE:
+        attach_image_evidence(results, task, endpoint)
+        return
     available_items = [
         item
         for item in _task_image_items(task)

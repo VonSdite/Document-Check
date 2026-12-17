@@ -23,6 +23,7 @@ from app.tasks.runtime.common import (
     _ordered_results,
     _task_value,
 )
+from app.tasks.runtime.image_evidence import coverage, image_report, resource_inputs
 from app.tasks.runtime.multimodal_common import (
     _check_item_groups,
     _document_text_for_image_batch,
@@ -33,6 +34,7 @@ from app.tasks.runtime.multimodal_common import (
     _split_checkable_image_items,
 )
 from app.tasks.runtime.multimodal_protocol import (
+    _format_combined_json_result,
     _run_combined_multimodal_check_with_repair,
     _split_combined_check_output,
     _unresolved_check_codes,
@@ -236,7 +238,15 @@ def _run_image_check_items_concurrently(
                                 "code": item["code"],
                                 "name": item["name"],
                                 "result": result_text,
+                                "image_coverage": coverage(
+                                    group, batch_results_by_code[item["code"]]
+                                ),
                             }
+                            finished = batch_results_by_code[item["code"]]
+                            if finished and not item_content:
+                                partial_by_code[item["code"]]["structured_report"] = (
+                                    image_report(finished, manual_notes)
+                                )
                         elif not batch_results_by_code[item["code"]]:
                             partial_by_code.pop(item["code"], None)
 
@@ -253,6 +263,7 @@ def _run_image_check_items_concurrently(
                         completed_by_code[item["code"]] = {
                             "code": item["code"],
                             "name": item["name"],
+                            "image_coverage": coverage(group, []),
                             "result": _format_multimodal_image_check_result(
                                 [],
                                 skipped_images=skipped_images,
@@ -302,6 +313,7 @@ def _run_image_check_items_concurrently(
                     ),
                     check_name=f"{target_label}合并检查",
                     error_label=target_label,
+                    preserve_structured=True,
                     run_kwargs={
                         "api_base": task["api_base"],
                         "api_key": task["api_key"],
@@ -348,14 +360,14 @@ def _run_image_check_items_concurrently(
                 with result_lock:
                     incomplete_codes.update(_unresolved_check_codes(sections, items))
                 for item in items:
+                    section = sections[item["code"]]
                     batch_results_by_code[item["code"]].append(
                         {
-                            "batch_index": batch_index,
-                            "batch_count": batch_count,
-                            "images": batch,
-                            "target_label": target_label,
-                            "target_kind": group["target_kind"],
-                            "content": sections.get(item["code"], ""),
+                            **current_batch,
+                            "incomplete": bool(section.get("incomplete")),
+                            "report": section,
+                            "content": section.get("_legacy")
+                            or _format_combined_json_result(item, section),
                         }
                     )
                 progress = mark_unit_completed()
@@ -376,6 +388,12 @@ def _run_image_check_items_concurrently(
                     completed_by_code[item["code"]] = {
                         "code": item["code"],
                         "name": item["name"],
+                        "image_coverage": coverage(
+                            group, batch_results_by_code[item["code"]]
+                        ),
+                        "structured_report": image_report(
+                            batch_results_by_code[item["code"]], manual_notes
+                        ),
                         "result": _format_multimodal_image_check_result(
                             batch_results_by_code[item["code"]],
                             skipped_images=skipped_images,
@@ -458,15 +476,17 @@ def _image_check_groups(
         items = items_by_target[target_kind]
         if not items:
             continue
-        source_images = page_image_items if target_kind == "page" else image_items
-        fallback_used = False
-        if not source_images and target_kind == "resource" and page_image_items:
-            source_images = page_image_items
-            fallback_used = True
-        if not source_images and target_kind == "page" and image_items:
-            source_images = image_items
-            fallback_used = True
-        checkable_images, skipped_images = _split_checkable_image_items(source_images)
+        if target_kind == "resource":
+            checkable_images, skipped_images, fallback_used, details = resource_inputs(
+                image_items, page_image_items
+            )
+        else:
+            fallback_used = not page_image_items and bool(image_items)
+            checkable_images, skipped_images = _split_checkable_image_items(
+                page_image_items or image_items
+            )
+            details = {}
+        details["skipped_ids"] = [i["id"] for i in skipped_images]
         manual_notes = _image_check_manual_notes(
             target_kind, document_meta, fallback_used
         )
@@ -474,6 +494,7 @@ def _image_check_groups(
             groups.append(
                 {
                     "target_kind": target_kind,
+                    "details": details,
                     "label": IMAGE_CHECK_TARGET_LABELS[target_kind],
                     "items": item_group,
                     "checkable_images": checkable_images,
@@ -538,7 +559,7 @@ def _combined_image_check_prompt(
     target_instruction = (
         "本组检查对象是 PDF 整页截图。请重点观察页面中的正文、图、表、标题、页眉页脚、遮挡、裁切、版式和上下文对应关系。"
         if target_kind == "page"
-        else "本组检查对象是从 PDF 中提取的内嵌图片资源。请重点观察图片自身的文字、接线、图形元素、标注和可读性。"
+        else "本组检查对象是 PDF 内嵌图片资源和补充的整页截图。请重点观察图中的文字、接线、矢量图形、标注和可读性。"
     )
     item_blocks = []
     for item in check_items:
@@ -551,7 +572,7 @@ def _combined_image_check_prompt(
         f"本次执行{target_label}，一次请求中合并 {len(check_items)} 个检查项。请对每个检查项独立判断，"
         "不要把其他检查项的结论混入当前检查项。\n\n"
         f"{target_instruction}\n\n"
-        "定位要求：引用图片时优先使用 PDF 页码（例如“第12页”），同一页有多张图时再补充图片编号/位置；无法识别页码时使用图片编号或原始位置。\n"
+        "定位要求：location 填写 PDF 页码和本批图片的实际位置标识，例如第12页（page012-image002 或 page012-screenshot），请逐图定位。\n"
         "汇总约束：status=issue 只放已确认异常；证据不足放 status=suggestion；正常、未发现、符合、一致、清晰、完整等结论不得标记为 issue。\n"
         "证据约束：只能依据本次提供的 PDF 页面/图片和文档上下文；看不清、证据不足、跨页缺上下文时放入“需人工确认”，不要编造不可见内容。\n\n"
         "完整性要求：results 必须包含下列每个 code，且每个 code 只出现一次。\n\n"

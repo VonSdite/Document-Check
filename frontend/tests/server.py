@@ -19,6 +19,7 @@ from app.persistence.permissions import (  # noqa: E402
     replace_subject_permissions,
 )
 from app.persistence.settings import set_ip_username  # noqa: E402
+from tests.test_image_review import create_image_review_task  # noqa: E402
 from tests.test_routes import AdminSettingsRouteTest  # noqa: E402
 from tests.test_source_review import create_source_review_task  # noqa: E402
 
@@ -59,6 +60,10 @@ def main():
     review_queue_task_ids = []
     bulk_report_task_ids = []
     source_review_task_ids = []
+
+    @fixture.app.post("/__frontend__/image-review-fixture")
+    def create_image_fixture():
+        return {"task_id": create_image_review_task(fixture)}
 
     @fixture.app.post("/__frontend__/source-review-fixture")
     def create_source_fixture():

@@ -256,7 +256,7 @@ def _legacy_combined_section_report(section: str) -> dict:
         and not _summary_line_is_normal(text)
     ):
         items.append(_legacy_video_report_item(text, "suggestion"))
-    return {"summary": summary, "items": items}
+    return {"summary": summary, "items": items, "_legacy": text}
 
 
 def _legacy_video_report_item(line: str, status: str) -> dict:

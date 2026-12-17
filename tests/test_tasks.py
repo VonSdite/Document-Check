@@ -3833,6 +3833,8 @@ class TaskExecutionTest(unittest.TestCase):
         )
         self.assertIn("0001_page001-image001.png", results[0]["result"])
         self.assertIn("0120_page094-image001.bin", results[0]["result"])
+        self.assertEqual(results[0]["image_coverage"]["skipped_ids"], ["image-0120"])
+        self.assertEqual(results[0]["image_coverage"]["media_ids"], ["image-0001"])
         self.assertIn("已跳过的图片", results[0]["result"])
         self.assertIn("图文最终结果", results[0]["result"])
         self.assertIn("检查汇总", results[0]["result"])
@@ -3985,6 +3987,12 @@ class TaskExecutionTest(unittest.TestCase):
             results[0]["result"],
         )
         self.assertIn("page001：表格缺少表标题", results[0]["result"])
+        for result in results:
+            self.assertEqual(result["image_coverage"]["media_ids"], ["page-0001"])
+            self.assertEqual(
+                result["structured_report"]["items"][0]["evidence_refs"][0]["id"],
+                "page-0001",
+            )
         self.assertIn(
             "page001：表格缺少表标题", results[0]["result"].split("### 检查汇总", 1)[-1]
         )

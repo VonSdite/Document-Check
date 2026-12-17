@@ -15,6 +15,7 @@ from app.web.auth import (
     task_permission_signature,
 )
 from app.web.common import _safe_next_path, _task_endpoint
+from app.web.image_review import image_coverage
 from app.web.reports import (
     _bulk_export_task_reports,
     _cross_check_group_context,
@@ -174,6 +175,7 @@ def _register_all_task_routes(app, route_prefix, endpoint_prefix):
             ),
             task=task,
             results=results,
+            image_coverage=image_coverage(task, results),
             **cross_check_group_context,
             report_totals=_report_item_totals(results),
             review_progress=review["progress"],

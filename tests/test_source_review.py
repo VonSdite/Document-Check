@@ -339,7 +339,7 @@ class SourceReviewRouteTest(unittest.TestCase):
         self.assertNotIn("data-source-review", exported)
         with self.app.app_context():
             get_db().execute(
-                "UPDATE tasks SET task_type='image_check' WHERE id=?", (self.task_id,)
+                "UPDATE tasks SET task_type='video_check' WHERE id=?", (self.task_id,)
             )
             get_db().commit()
         self.assertEqual(self.source().status_code, 404)
