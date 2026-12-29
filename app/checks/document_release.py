@@ -9,6 +9,7 @@ from bs4 import BeautifulSoup
 
 from app.checks.revision_history import readable_release_text, revision_history_sections
 from app.checks.term_locations import DocumentLocationIndex
+from app.checks.text_content import mask_pdf_link_annotations
 
 DOCUMENT_RELEASE_CHECK_CODE = "document-release-consistency"
 DOCUMENT_RELEASE_NO_HISTORY_SUMMARY = "文档未提供可核对的修订记录，本项无需核对。"
@@ -279,24 +280,16 @@ def _history_records(text: str) -> tuple[list[Release], list[str]]:
                 if any(_DATE_START.match(cell) for cell in cells):
                     warnings.append("修订记录表格缺少可确认的版本和日期列")
             else:
-                match = _LABELED_VERSION.fullmatch(line)
-                if not match:
-                    match = _BARE_VERSION.fullmatch(line.strip("| "))
-                    if match and not (
-                        match[2].strip().startswith(("(", "（"))
-                        or _DATE_START.match(match[2].strip())
-                        or (
-                            not match[2].strip()
-                            and index + 1 < len(lines)
-                            and _DATE_START.match(lines[index + 1])
-                        )
-                    ):
-                        match = None
+                labeled = _LABELED_VERSION.fullmatch(line)
+                match = labeled or _BARE_VERSION.fullmatch(line.strip("| "))
                 if match:
-                    version = match[1]
                     date_text = match[2].strip(" ()（）|")
                     if not date_text and index + 1 < len(lines):
                         date_text = lines[index + 1]
+                    if labeled or _DATE_START.match(
+                        unicodedata.normalize("NFKC", date_text)
+                    ):
+                        version = match[1]
             if not version:
                 if not re.fullmatch(_VERSION_LABEL, line, re.I) and re.match(
                     rf"^{_VERSION_LABEL}\s*[:：]?\s*\S", line, re.I
@@ -317,6 +310,7 @@ def _history_records(text: str) -> tuple[list[Release], list[str]]:
 
 
 def build_document_release_report(text: str) -> dict:
+    text = mask_pdf_link_annotations(text)
     sections = revision_history_sections(text)
     if not sections:
         return _skipped_report("missing_history", DOCUMENT_RELEASE_NO_HISTORY_SUMMARY)

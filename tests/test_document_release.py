@@ -301,6 +301,7 @@ class ReleaseRuleTest(unittest.TestCase):
             "Issue V6-beta (2026-02-01)",
             "06 2026-02-30",
             "06 01/02/2026",
+            "06（01/02/2026）",
         ):
             report = build_document_release_report(
                 document(newest + "\n文档版本 05（2026-01-30）")
@@ -343,6 +344,44 @@ class ReleaseRuleTest(unittest.TestCase):
     def test_numbered_changes_and_page_numbers_are_not_release_versions(self):
         history = "Issue 01 (2024-09-20)\n1. Added wiring instructions.\nIssue 05 (2026-01-30)\n2. Updated settings.\n99\n"
         self.assertEqual(build_document_release_report(document(history))["items"], [])
+
+    def test_multiline_pdf_links_after_revision_table_are_not_versions(self):
+        history = (
+            history_table([("05", "2026-01-30", "新增传感器（12345678）。")])
+            + "\n[超链接] 2.1 传感器\n2345678（超链接：#sensor）\n"
+            "[超链接] 4.2 安装传感器\n2345678（超链接：#install）"
+        )
+        report = build_document_release_report(document(history))
+        self.assertEqual(report["items"], [])
+        self.assertEqual(report["diagnostics"], [])
+        self.assertEqual(report["comparisons"]["version"]["history"], "05")
+        self.assertEqual(report["comparisons"]["date"]["status"], "match")
+
+    def test_link_labels_preserve_next_page_release_and_source_line(self):
+        history = (
+            "文档版本 01（2024-09-20）\n"
+            "[超链接] 参考文档\n文档版本 99（2030-01-01）\n"
+            "1 安装（超链接：#install）\n"
+            "[第8页]\n06（2026-02-01）"
+        )
+        source = document(history)
+        line = source.splitlines().index("06（2026-02-01）") + 1
+        report = build_document_release_report(source)
+        self.assertEqual(report["comparisons"]["version"]["history"], "06")
+        self.assertEqual(report["comparisons"]["date"]["history"], "2026-02-01")
+        self.assertEqual(len(report["items"]), 2)
+        for item in report["items"]:
+            self.assertIn(f"第8页，行：{line}，", item["location"])
+
+    def test_bare_version_requires_a_date_even_with_parentheses(self):
+        for entry in ("05（2026-01-30）", "05 (30 January 2026)", "05\n2026-01-30"):
+            with self.subTest(entry=entry):
+                history = f"{entry}\n12345678（传感器）\n99(see appendix)"
+                report = build_document_release_report(document(history))
+                self.assertEqual(report["items"], [])
+                self.assertEqual(report["diagnostics"], [])
+                self.assertEqual(report["comparisons"]["version"]["status"], "match")
+                self.assertEqual(report["comparisons"]["date"]["status"], "match")
 
     def test_cross_page_table_with_date_column_first(self):
         history = (

@@ -90,6 +90,11 @@ class DocumentBodyView:
         return segment.source_end if ending else segment.source_start
 
 
+def mask_pdf_link_annotations(text: str) -> str:
+    """用空格覆盖 PDF 页尾的多行超链接注释，保留原始字符位置和换行。"""
+    return _LINK_ANNOTATIONS_RE.sub(lambda match: _blank_text(match[0]), text)
+
+
 def document_body_view(text: str) -> DocumentBodyView:
     source = str(text or "")
     edits = []
