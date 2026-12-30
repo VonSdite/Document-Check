@@ -433,9 +433,9 @@ textarea::placeholder {
   color: var(--muted);
   opacity: var(--placeholder-opacity);
 }
-input:focus,
-select:focus,
-textarea:focus {
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
   box-shadow: var(--focus);
   border-color: var(--primary-muted);
 }

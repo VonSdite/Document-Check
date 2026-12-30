@@ -199,19 +199,36 @@
   border-color: transparent;
   color: var(--link);
 }
-:is(.task-records, .provider-table) .task-actions .small-button.danger {
+.provider-table .task-actions .small-button.danger {
   color: var(--muted);
 }
-:is(.task-records, .provider-table) .task-actions .small-button.danger:is(:hover, :focus-visible) {
+.provider-table .task-actions .small-button.danger:is(:hover, :focus-visible) {
   background: var(--danger-surface);
   color: var(--danger);
 }
-:is(.task-records, .provider-table) .task-actions .small-button.warn {
+.provider-table .task-actions .small-button.warn {
   color: var(--warning);
 }
-.task-records .task-actions form[aria-busy='true'] .small-button {
-  cursor: progress;
-  padding-inline: 0;
+.task-records .task-view-action:is(:hover, :focus-visible) {
+  background: var(--selected);
+}
+.task-more {
+  display: inline-grid;
+  place-items: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--muted);
+  background: transparent;
+  transition:
+    color var(--motion),
+    background var(--motion);
+}
+.task-more:is(:hover, :focus-visible, [aria-expanded='true']) {
+  color: var(--heading);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
 }
 .final-review-queue-table .small-button {
   color: var(--link);

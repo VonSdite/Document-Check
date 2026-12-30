@@ -55,14 +55,14 @@ function placeConfirmPopover(popover, anchor) {
   )
 }
 
-function showConfirmPopover(anchor, message, onConfirm) {
+function showConfirmPopover(anchor, message, onConfirm, { label = '确认', subject } = {}) {
   closeConfirmPopover()
 
   const popover = document.createElement('div')
   popover.className = 'confirm-popover'
   popover.setAttribute('role', 'dialog')
   popover.setAttribute('aria-live', 'polite')
-  popover.setAttribute('aria-label', message)
+  popover.setAttribute('aria-label', subject ? [subject, message].join(' ') : message)
   popover.innerHTML = `
     <div class="confirm-popover-message"></div>
     <div class="confirm-popover-actions">
@@ -71,6 +71,13 @@ function showConfirmPopover(anchor, message, onConfirm) {
     </div>
   `
   popover.querySelector('.confirm-popover-message').textContent = message
+  popover.querySelector('[data-confirm-ok]').textContent = label
+  if (subject) {
+    const title = document.createElement('strong')
+    title.className = 'confirm-subject'
+    title.textContent = subject
+    popover.prepend(title)
+  }
   const popoverRoot = anchor.closest('dialog[open]') || document.body
   popoverRoot.appendChild(popover)
   activeConfirmPopover = popover
@@ -104,15 +111,24 @@ document.addEventListener('submit', (event) => {
 
   event.preventDefault()
   const submitter = event.submitter
-  const anchor = submitter instanceof HTMLElement ? submitter : form
-  showConfirmPopover(anchor, message, () => {
-    form.dataset.confirmed = 'true'
-    if (submitter instanceof HTMLElement && typeof form.requestSubmit === 'function') {
-      form.requestSubmit(submitter)
-    } else {
-      form.submit()
-    }
-  })
+  const menu = form.closest('.action-menu')
+  const anchor =
+    menu?.previousElementSibling || (submitter instanceof HTMLElement ? submitter : form)
+  menu?.hidePopover()
+  showConfirmPopover(
+    anchor,
+    message,
+    () => {
+      if (!form.isConnected) return
+      form.dataset.confirmed = 'true'
+      if (submitter instanceof HTMLElement && typeof form.requestSubmit === 'function') {
+        form.requestSubmit(submitter)
+      } else {
+        form.submit()
+      }
+    },
+    { label: form.dataset.confirmLabel, subject: form.dataset.confirmSubject },
+  )
 })
 
 document.addEventListener(

@@ -512,7 +512,8 @@ test('窄桌面两组文件满选时标签和操作同排，视频批量选择�
   await expect(form.locator('.ui-file-row')).toHaveCount(8)
   await form.screenshot({ path: testInfo.outputPath('dual-files.png') })
   for (const control of await form.locator('.ui-file-control').all()) {
-    expect((await control.boundingBox())!.height).toBeLessThanOrEqual(22)
+    expect((await control.locator('.field-label').boundingBox())!.height).toBeLessThanOrEqual(22)
+    await expect(control.locator('.ui-file-drop')).toContainText('或拖入此处')
     expect(await control.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     await expect(control.getByRole('button', { name: /清空/ })).toBeVisible()
   }

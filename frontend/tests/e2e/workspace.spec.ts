@@ -51,8 +51,8 @@ test('上传控件合并重复选择、删除文件并提交真实任务', async
   const fileBounds = (await list.boundingBox())!
   const addBounds = (await drop.boundingBox())!
   expect(addBounds.y + addBounds.height).toBeLessThanOrEqual(fileBounds.y)
-  expect(fileBounds.height).toBeGreaterThan(addBounds.height)
-  expect((await drop.boundingBox())!.height).toBeLessThanOrEqual(40)
+  await expect(drop).toContainText('或拖入此处')
+  expect(addBounds.height).toBeLessThanOrEqual(40)
   await expect(form.getByText('清空全部')).toHaveCount(0)
   await input.setInputFiles(second)
   await expect(form.getByText('清空全部')).toBeVisible()

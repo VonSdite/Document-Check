@@ -280,7 +280,7 @@ td {
 }
 
 .drag-handle:hover,
-.drag-handle:focus {
+.drag-handle:focus-visible {
   color: var(--primary-strong);
   background: var(--surface);
 }

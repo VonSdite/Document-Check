@@ -69,6 +69,9 @@
   --radius-control: 9px;
   --radius-group: 16px;
   --radius-dialog: 18px;
+  --radius-menu: 12px;
+  --menu-inset: 5px;
+  --menu-row-height: 34px;
   --radius-pill: 999px;
   --focus: 0 0 0 3px color-mix(in srgb, var(--link) 25%, transparent);
   --motion: 160ms;

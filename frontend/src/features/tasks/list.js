@@ -10,7 +10,6 @@ import { updateBulkDownloadControls } from './bulk-download'
   let autoRefreshPending = false
   let autoRefreshSuspendedUntil = 0
   let taskListPointerInside = false
-  let taskListFocusInside = false
   let localPreference = null
 
   function updateBulkTaskControls() {
@@ -108,8 +107,11 @@ import { updateBulkDownloadControls } from './bulk-download'
   function autoRefreshSuspended() {
     return (
       Boolean(activeConfirmPopover) ||
+      Boolean(document.querySelector('.task-more[aria-expanded="true"]')) ||
       taskListPointerInside ||
-      taskListFocusInside ||
+      taskListInteractiveTarget(document.activeElement)?.matches(
+        ':is(:focus-visible, select:open, input[type="number"])',
+      ) ||
       Date.now() < autoRefreshSuspendedUntil
     )
   }
@@ -192,7 +194,6 @@ import { updateBulkDownloadControls } from './bulk-download'
     })
     const wrap = current.querySelector('.table-wrap')
     if (wrap) wrap.scrollLeft = left
-    taskListFocusInside = Boolean(taskListInteractiveTarget(document.activeElement))
     taskListPointerInside = Boolean(
       current.querySelector('a:hover, button:hover, input:hover, select:hover'),
     )
@@ -526,20 +527,11 @@ import { updateBulkDownloadControls } from './bulk-download'
   })
 
   document.addEventListener('focusin', (event) => {
-    if (!taskListInteractiveTarget(event.target)) {
-      return
-    }
-    taskListFocusInside = true
-    suspendAutoRefresh()
+    if (taskListInteractiveTarget(event.target)) suspendAutoRefresh()
   })
 
-  document.addEventListener('focusout', () => {
-    window.setTimeout(() => {
-      taskListFocusInside = Boolean(taskListInteractiveTarget(document.activeElement))
-      if (!taskListFocusInside) {
-        suspendAutoRefresh(2000)
-      }
-    })
+  document.addEventListener('focusout', (event) => {
+    if (taskListInteractiveTarget(event.target)) suspendAutoRefresh(2000)
   })
 
   updateBulkTaskControls()

@@ -523,7 +523,7 @@
 }
 
 .check-item-delete-button:hover,
-.check-item-delete-button:focus {
+.check-item-delete-button:focus-visible {
   border-color: var(--border);
   background: var(--danger-surface);
 }

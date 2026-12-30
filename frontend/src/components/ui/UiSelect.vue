@@ -1,5 +1,6 @@
 <script setup lang="ts">
 defineOptions({ inheritAttrs: false })
+const selectedContentTag = 'HTMLSelectedContentElement' in globalThis ? 'selectedcontent' : null
 defineProps<{
   modelValue: string
   name: string
@@ -19,6 +20,9 @@ defineEmits<{ 'update:modelValue': [value: string] }>()
       :disabled="disabled"
       @change="$emit('update:modelValue', ($event.target as HTMLSelectElement).value)"
     >
+      <button v-if="selectedContentTag" type="button" aria-hidden="true">
+        <component :is="selectedContentTag" />
+      </button>
       <option v-for="option in options" :key="option.value" :value="option.value">
         {{ option.label }}{{ option.badge ? `（${option.badge}）` : '' }}
       </option>

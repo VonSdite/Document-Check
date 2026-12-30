@@ -1,0 +1,51 @@
+{% macro download_icon() -%}
+<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v12m-5-5 5 5 5-5M5 21h14"/></svg>
+{%- endmacro %}
+
+{% macro render(task, manageable, document_url, title, return_url) -%}
+{% set can_cancel = manageable and task.status in ['queued', 'running'] %}
+{% set can_delete = manageable and task.status in ['completed', 'partial', 'failed', 'canceled'] %}
+{% set can_retry = can_delete and task.status != 'completed' and not task.source_files_cleaned_at %}
+<div class="task-actions">
+  <a class="small-button task-view-action" href="{{ url_for(task_endpoint('task_detail'), task_id=task.id) }}" target="_blank" rel="noopener" aria-describedby="task-title-{{ task.id }}">查看</a>
+  {% if can_cancel or can_delete %}
+  <button type="button" class="task-more" popovertarget="task-menu-{{ task.id }}" aria-haspopup="menu" aria-label="更多操作" aria-describedby="task-title-{{ task.id }}" title="更多操作">
+    <svg viewBox="0 0 20 20" width="20" height="20" fill="currentColor" aria-hidden="true">
+      <circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/>
+    </svg>
+  </button>
+  <div class="action-menu" id="task-menu-{{ task.id }}" popover="auto" role="menu" aria-label="任务操作" aria-describedby="task-title-{{ task.id }}">
+    {% if document_url %}
+    <a role="menuitem" tabindex="-1" href="{{ document_url }}">{{ download_icon() }}下载文档</a>
+    {% endif %}
+    {% if can_retry %}
+    <form role="none" method="post" action="{{ url_for(task_endpoint('retry_task'), task_id=task.id) }}" data-prevent-double-submit="true" data-submitting-label="重试中">
+      <input type="hidden" name="next" value="{{ return_url }}">
+      <button role="menuitem" tabindex="-1" type="submit">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1.6 7M4 4v6h6"/></svg>
+        <span data-submit-label>重试</span>
+      </button>
+    </form>
+    {% endif %}
+    {% if can_cancel %}
+    <form role="none" method="post" action="{{ url_for(task_endpoint('cancel_task'), task_id=task.id) }}">
+      <input type="hidden" name="next" value="{{ return_url }}">
+      <button role="menuitem" tabindex="-1" type="submit">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>
+        取消检查
+      </button>
+    </form>
+    {% endif %}
+    {% if can_delete %}
+    <form role="none" method="post" action="{{ url_for(task_endpoint('delete_task'), task_id=task.id) }}" data-confirm="确认删除这项任务？删除后不可恢复。" data-confirm-subject="{{ title }}" data-confirm-label="删除任务">
+      <input type="hidden" name="next" value="{{ return_url }}">
+      <button role="menuitem" class="danger" tabindex="-1" type="submit">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 6l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7"/></svg>
+        删除任务
+      </button>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{%- endmacro %}

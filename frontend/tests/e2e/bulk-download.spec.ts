@@ -63,29 +63,40 @@ test('下载错误可见且可重试，下载按钮恢复可用状态', async ({
   await downloaded
 })
 
-test('任务操作列在拖窄、状态更新和侧栏变化后仍完整展示三个操作', async ({ page }, testInfo) => {
+test('任务操作列在拖窄、状态更新和侧栏变化后保持两列对齐', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 2560, height: 900 })
   await page.goto('/?keyword=批量报告验证&status=completed')
   const table = page.locator('.task-table-wrap')
   const boundary = table.locator('th:nth-last-child(2)').getByRole('separator')
   await expect(boundary).toBeVisible()
   for (let i = 0; i < 6; i++) await boundary.press('ArrowRight')
-  await page.locator('[data-task-filters] select[name=status]').selectOption('canceled')
-  await expect(page).toHaveURL(/status=canceled/)
-  const actions = table.locator('[data-task-status="canceled"] .task-actions').first()
-  async function checkActions(retry = '重试') {
-    await expect(actions.locator('.small-button')).toHaveText(['查看', retry, '删除'])
-    const bounds = await actions.locator('.small-button').evaluateAll((nodes) =>
+  await page.locator('[data-task-filters] select[name=status]').selectOption('')
+  const actions = table.locator('.task-actions')
+  const checkActions = async () => {
+    await expect(actions).toHaveCount(3)
+    await expect(actions.getByRole('link', { name: '查看', exact: true })).toHaveCount(3)
+    await expect(actions.getByRole('button', { name: '更多操作' })).toHaveCount(3)
+    await expect(actions.getByRole('menuitem')).toHaveCount(0)
+    const bounds = await actions.evaluateAll((nodes) =>
       nodes.map((node) => {
-        const { x, right, top } = node.getBoundingClientRect()
-        return { x, right, top }
+        const cell = node.getBoundingClientRect()
+        const view = node.querySelector('.task-view-action')!.getBoundingClientRect()
+        const more = node.querySelector('.task-more')!.getBoundingClientRect()
+        return {
+          view: view.x,
+          more: more.x,
+          gap: more.left - view.right,
+          offset: view.top - more.top,
+          inside: view.left >= cell.left && more.right <= cell.right + 1,
+        }
       }),
     )
-    const cell = (await actions.boundingBox())!
-    for (const b of bounds) {
-      expect(Math.abs(b.top - bounds[0]!.top)).toBeLessThan(1)
-      expect(b.x).toBeGreaterThanOrEqual(cell.x - 1)
-      expect(b.right).toBeLessThanOrEqual(cell.x + cell.width + 1)
+    for (const row of bounds) {
+      expect(row.inside).toBe(true)
+      expect(Math.abs(row.offset)).toBeLessThan(1)
+      expect(row.gap).toBeGreaterThanOrEqual(4)
+      expect(row.view).toBeCloseTo(bounds[0]!.view, 0)
+      expect(row.more).toBeCloseTo(bounds[0]!.more, 0)
     }
   }
   await checkActions()
@@ -100,16 +111,80 @@ test('任务操作列在拖窄、状态更新和侧栏变化后仍完整展示�
     expect((await file.boundingBox())!.width).toBeGreaterThanOrEqual(180)
     expect(await table.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     expect((await file.locator('.task-report-link').boundingBox())!.height).toBeLessThanOrEqual(42)
-    await page.screenshot({ path: testInfo.outputPath('actions-' + width + '.png') })
+    await table.screenshot({ path: testInfo.outputPath('actions-' + width + '.png') })
   }
-  const retry = actions.getByRole('button', { name: '重试', exact: true })
-  // 在页面的防重复提交逻辑更新按钮后拦截导航，核对等待中的实际布局。
-  await page.evaluate(() =>
-    window.addEventListener('submit', (event) => event.preventDefault(), { once: true }),
-  )
-  await retry.click()
-  await checkActions('重试中')
   await page.goto('/__frontend__/admin')
   await page.goto('/admin/tasks?keyword=批量报告验证')
   await checkActions()
+})
+
+test('更多操作按状态呈现，键盘和鼠标可打开、切换并关闭，删除需要确认', async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 830 })
+  await page.goto('/?keyword=批量报告验证')
+  const row = (status: string) => page.locator('tr[data-task-status="' + status + '"]')
+  const more = (status: string) => row(status).getByRole('button', { name: '更多操作' })
+  const menu = page.getByRole('menu', { name: '任务操作' })
+  const trigger = more('canceled')
+  await trigger.click()
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  await expect(menu).toBeInViewport({ ratio: 1 })
+  await expect(menu.getByRole('menuitem')).toHaveText(['下载文档', '重试', '删除任务'])
+  await expect(menu.getByRole('menuitem', { name: '下载文档' })).toHaveAttribute(
+    'href',
+    (await row('canceled').locator('.task-download-link').getAttribute('href'))!,
+  )
+  await page.screenshot({ path: testInfo.outputPath('actions-menu.png'), animations: 'disabled' })
+  await trigger.click()
+  await expect(menu).toHaveCount(0)
+  await more('completed').click()
+  await expect(menu.getByRole('menuitem')).toHaveText(['下载文档', '删除任务'])
+  await page.locator('.page-title').click()
+  await expect(menu).toHaveCount(0)
+  await trigger.press('ArrowDown')
+  await expect(menu.getByRole('menuitem').first()).toBeFocused()
+  await page.keyboard.press('ArrowUp')
+  await expect(menu.getByRole('menuitem', { name: '删除任务' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+  await trigger.press('Enter')
+  await expect(menu.getByRole('menuitem').first()).toBeFocused()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  const confirm = page.getByRole('dialog', { name: /批量报告验证-canceled/ })
+  await expect(confirm).toBeInViewport({ ratio: 1 })
+  await expect(menu).toHaveCount(0)
+  await expect(confirm.getByRole('button', { name: '取消' })).toBeFocused()
+  await page.screenshot({ path: testInfo.outputPath('delete-confirm.png'), animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+  await page.getByRole('button', { name: '切换主题' }).click()
+  await trigger.click()
+  await expect(menu).toBeInViewport({ ratio: 1 })
+  await page.screenshot({ path: testInfo.outputPath('actions-dark.png'), animations: 'disabled' })
+  await menu.getByRole('menuitem', { name: '删除任务' }).click()
+  // 核实确认时提交当前行的表单，保留同一批测试记录供后续检查。
+  const form = row('canceled').locator('form[data-confirm]')
+  const deletion = await form.getAttribute('action')
+  await page.evaluate(() =>
+    window.addEventListener(
+      'submit',
+      (event) => {
+        event.preventDefault()
+        if (event.target instanceof HTMLFormElement)
+          document.body.dataset.lastSubmit = event.target.getAttribute('action') || ''
+      },
+      { once: true },
+    ),
+  )
+  await confirm.getByRole('button', { name: '删除任务' }).click()
+  await expect(page.locator('body')).toHaveAttribute('data-last-submit', deletion!)
+  await expect(confirm).not.toBeVisible()
+  await trigger.click()
+  await page.evaluate(() =>
+    window.addEventListener('submit', (event) => event.preventDefault(), { once: true }),
+  )
+  await menu.getByRole('menuitem', { name: '重试' }).click()
+  await expect(menu.getByRole('menuitem', { name: '重试中' })).toBeDisabled()
 })

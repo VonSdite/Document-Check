@@ -1636,6 +1636,7 @@ class AdminSettingsRouteTest(unittest.TestCase):
         self.assertIn("原文件已清理或缺失", missing_row.get_text(" ", strip=True))
         self.assertIsNotNone(missing_row.select_one(".source-file-status-missing"))
         self.assertIsNone(missing_row.select_one(".task-download-link"))
+        self.assertIsNone(missing_row.select_one('.action-menu a[role="menuitem"]'))
 
         missing_detail = self.client.get(f"/admin/tasks/{task_id}")
         self.assertEqual(missing_detail.status_code, 200)
@@ -1667,7 +1668,11 @@ class AdminSettingsRouteTest(unittest.TestCase):
             restored_soup.select_one(f'tr[data-task-id="{task_id}"]')
         )
         self.assertNotIn("原文件已清理或缺失", restored_row.get_text(" ", strip=True))
-        self.assertIsNotNone(restored_row.select_one(".task-download-link"))
+        download_link = _required_tag(restored_row.select_one(".task-download-link"))
+        menu_link = _required_tag(
+            restored_row.select_one('.action-menu a[role="menuitem"]')
+        )
+        self.assertEqual(download_link.get("href"), menu_link.get("href"))
 
         restored_detail = self.client.get(f"/admin/tasks/{task_id}")
         self.assertEqual(restored_detail.status_code, 200)

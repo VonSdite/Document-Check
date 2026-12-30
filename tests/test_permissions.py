@@ -933,6 +933,12 @@ class UserPermissionTest(unittest.TestCase):
                     soup.select_one(f'[data-task-id="{other}"] [data-bulk-task]')
                 )
                 self.assertIsNone(soup.select_one(f'[data-task-id="{other}"] form'))
+                self.assertIsNone(
+                    soup.select_one(f'[data-task-id="{other}"] .task-more')
+                )
+                self.assertIsNotNone(
+                    soup.select_one(f'[data-task-id="{other}"] .task-view-action')
+                )
                 self.assertEqual(self.client.get(f"/tasks/{other}").status_code, 200)
         own = self.fixture._insert_task()
         self.assertEqual(self.client.post(f"/tasks/{own}/delete").status_code, 302)

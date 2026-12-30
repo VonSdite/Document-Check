@@ -79,8 +79,9 @@ document.addEventListener('submit', (event) => {
 
   form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach((button) => {
     if (button instanceof HTMLButtonElement) {
-      button.dataset.originalText = button.textContent || ''
-      button.textContent = form.dataset.submittingLabel || '提交中...'
+      const label = button.querySelector?.('[data-submit-label]') || button
+      button.dataset.originalText = label.textContent || ''
+      label.textContent = form.dataset.submittingLabel || '提交中...'
     } else if (button instanceof HTMLInputElement) {
       button.dataset.originalValue = button.value || ''
       button.value = form.dataset.submittingLabel || '提交中...'
@@ -102,7 +103,8 @@ function resetDoubleSubmitForm(form) {
   form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach((button) => {
     button.disabled = false
     if (button instanceof HTMLButtonElement && 'originalText' in button.dataset) {
-      button.textContent = button.dataset.originalText || ''
+      const label = button.querySelector?.('[data-submit-label]') || button
+      label.textContent = button.dataset.originalText || ''
       delete button.dataset.originalText
     } else if (button instanceof HTMLInputElement && 'originalValue' in button.dataset) {
       button.value = button.dataset.originalValue || ''
