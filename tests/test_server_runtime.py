@@ -12,11 +12,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import portalocker
 from flask import Flask, jsonify, request
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from app.bootstrap.asgi import create_asgi_app
-from app.bootstrap.server import serve_application
+from app.bootstrap.server import (
+    WindowsWorkerLoop,
+    WindowsWorkers,
+    _SharedListener,
+    serve_application,
+)
 from app.bootstrap.supervisor import _stop_on_stdin_close
 from app.infrastructure.runtime import _runtime_root_dir
 from app.tasks.supervisor import (
@@ -90,19 +96,20 @@ assert 'gunicorn' not in sys.modules
             self.assertEqual(config.workers, 4)
             self.assertTrue(config.factory)
             self.assertFalse(config.proxy_headers)
-            self.assertEqual(config.loop, "asyncio")
+            self.assertIs(config.get_loop_factory(), WindowsWorkerLoop)
             self.assertEqual(config.http, "h11")
             self.assertEqual(len(sockets), 1)
             self.assertTrue(
                 sockets[0].getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
             )
+            self.assertFalse(sockets[0].getblocking())
             listeners.extend(sockets)
             return Mock()
 
         with (
             patch("app.bootstrap.server.sys", SimpleNamespace(platform="win32")),
             patch(
-                "app.bootstrap.server.Multiprocess", side_effect=verify
+                "app.bootstrap.server.WindowsWorkers", side_effect=verify
             ) as supervisor,
             patch.dict(os.environ, {"DOCUMENTCHECK_ROOT_DIR": "previous"}),
         ):
@@ -110,6 +117,80 @@ assert 'gunicorn' not in sys.modules
             supervisor.assert_called_once()
             self.assertEqual(os.environ["DOCUMENTCHECK_ROOT_DIR"], "previous")
         self.assertEqual(listeners[0].fileno(), -1)
+
+    def test_shared_listener_restores_nonblocking_accept_when_queue_is_empty(self):
+        with (
+            tempfile.TemporaryDirectory(dir=tempfile.gettempdir()) as root,
+            patch.dict(os.environ, {"DOCUMENTCHECK_ROOT_DIR": root}),
+            _SharedListener() as listener,
+        ):
+            (Path(root) / "instance").mkdir()
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(10)
+            listener.listen(10)
+            listener.settimeout(0.25)
+            with patch.object(
+                socket.socket,
+                "accept",
+                side_effect=AssertionError("空队列进入阻塞读取"),
+            ):
+                with self.assertRaises(BlockingIOError):
+                    listener.accept()
+            with socket.create_connection(listener.getsockname(), timeout=2):
+                with (Path(root) / "instance/web-accept.lock").open("a+b") as other:
+                    portalocker.lock(other, portalocker.LOCK_EX | portalocker.LOCK_NB)
+                    try:
+                        with self.assertRaises(BlockingIOError):
+                            listener.accept()
+                    finally:
+                        portalocker.unlock(other)
+                accepted, _ = listener.accept()
+                accepted.close()
+                self.assertFalse(listener.getblocking())
+
+    def test_worker_loop_receives_connections_and_closes_transferred_descriptor(self):
+        async def serve(sock):
+            server = await asyncio.get_running_loop().create_server(
+                asyncio.Protocol, sock=sock
+            )
+            try:
+                self.assertEqual(sock.fileno(), -1)
+                host, port = server.sockets[0].getsockname()[:2]
+                _, writer = await asyncio.wait_for(
+                    asyncio.open_connection(host, port), timeout=2
+                )
+                writer.close()
+                await writer.wait_closed()
+            finally:
+                server.close()
+                await server.wait_closed()
+
+        with (
+            tempfile.TemporaryDirectory(dir=tempfile.gettempdir()) as root,
+            patch.dict(os.environ, {"DOCUMENTCHECK_ROOT_DIR": root}),
+            socket.socket() as listener,
+            asyncio.Runner(loop_factory=WindowsWorkerLoop) as runner,
+        ):
+            (Path(root) / "instance").mkdir()
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(10)
+            runner.run(serve(listener))
+
+    def test_worker_shutdown_has_one_shared_deadline_and_only_kills_stalled_child(self):
+        done, stalled = Mock(exitcode=0), Mock(exitcode=None)
+        supervisor = SimpleNamespace(processes=[done, stalled])
+        with (
+            patch("app.bootstrap.server.time.monotonic", side_effect=[5, 6, 21]),
+            self.assertLogs("app.bootstrap.server", level="WARNING"),
+        ):
+            WindowsWorkers.join_all(supervisor)
+        done.kill.assert_not_called()
+        done.process.join.assert_called_once_with(timeout=14)
+        stalled.kill.assert_called_once()
+        self.assertEqual(
+            [call.kwargs["timeout"] for call in stalled.process.join.call_args_list],
+            [0, 2],
+        )
 
     def test_windows_one_worker_uses_uvicorn_directly(self):
         app = Flask(__name__)
@@ -119,7 +200,7 @@ assert 'gunicorn' not in sys.modules
         with (
             patch("app.bootstrap.server.sys", SimpleNamespace(platform="win32")),
             patch("app.bootstrap.server.uvicorn.run") as run,
-            patch("app.bootstrap.server.Multiprocess") as supervisor,
+            patch("app.bootstrap.server.WindowsWorkers") as supervisor,
         ):
             serve_application(app, "127.0.0.1", 0)
         supervisor.assert_not_called()

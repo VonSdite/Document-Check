@@ -181,6 +181,7 @@ class ServerIntegrationTest(unittest.TestCase):
                 self.assertIn("[uvicorn.error]", app_log)
                 self.assertIn("Started server process", app_log)
                 self.assertIn("Finished server process", app_log)
+                self.assertNotIn("Web 子进程关停超时", app_log)
             finally:
                 if process.poll() is None:
                     descendants.extend(

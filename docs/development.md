@@ -2,7 +2,7 @@
 
 ## 应用入口
 
-项目通过 `uv run python run.py` 启动。`run.py` 调用 `app.bootstrap.factory.create_app()`，创建独立监督器进程，再通过 `app.bootstrap.server` 启动 Uvicorn。每个 Web worker 调用 `app.bootstrap.asgi.create_asgi_app()` 创建 Flask 应用和 a2wsgi 请求线程池。Windows 多进程启动时由父进程先绑定端口并开始监听，再把套接字交给 Uvicorn 进程管理器，工作进程重启时复用这个监听句柄。
+项目通过 `uv run python run.py` 启动。`run.py` 调用 `app.bootstrap.factory.create_app()`，创建独立监督器进程，再通过 `app.bootstrap.server` 启动 Uvicorn。每个 Web worker 调用 `app.bootstrap.asgi.create_asgi_app()` 创建 Flask 应用和 a2wsgi 请求线程池。Windows 多进程启动时由父进程先绑定端口并开启非阻塞监听，再把套接字交给 Uvicorn 进程管理器。工作进程重启时复用这个监听句柄。各进程通过 `instance/web-accept.lock` 非阻塞互斥检查并取出待接连接，锁忙或队列已空时立即返回事件循环，处理请求时已释放锁。关停时各 Web 子进程共享 15 秒退出期限，超过期限的进程由父进程终止。
 
 `app/` 是 Python 命名空间包，根目录只包含模块目录。Web 工厂导入方式为：
 
