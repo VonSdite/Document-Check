@@ -28,13 +28,10 @@ from app.persistence.connection import get_db
 from app.persistence.defaults import reset_default_check_item_prompt, seed_defaults
 from app.persistence.schema import init_db
 from app.reporting.excel import build_report_workbook
-from app.reporting.service import (
-    _maybe_create_report_suppression_candidate,
-    _raw_task_results,
-    _result_report_items,
-    _task_results,
-)
+from app.reporting.items import _raw_task_results, _result_report_items
+from app.reporting.service import _task_results
 from app.reporting.statistics import _task_report_stat_rows_for_where
+from app.reporting.suppression import _maybe_create_report_suppression_candidate
 from app.tasks.selection import selected_check_items
 from app.tasks.submission import _enabled_check_item_snapshots
 from tests import test_routes as fixtures

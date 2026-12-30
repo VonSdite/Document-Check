@@ -12,13 +12,10 @@ from app.reporting.constants import (
     REPORT_EXPORT_ITEM_ID_HEADER,
     REPORT_EXPORT_SHEET_NAME,
 )
-from app.reporting.reviews import review_context
+from app.reporting.items import _result_report_items, _structured_report_items
+from app.reporting.review_state import review_context
 from app.reporting.rounds import build_round_result
-from app.reporting.service import (
-    _prepare_task_results,
-    _result_report_items,
-    _structured_report_items,
-)
+from app.reporting.service import _prepare_task_results
 from app.tasks.runtime.report_validation import parse_check_report
 from tests import test_document_rounds as round_fixtures
 from tests import test_final_review as review_fixtures

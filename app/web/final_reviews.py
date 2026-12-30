@@ -4,10 +4,8 @@ from flask import abort, flash, redirect, render_template, request, url_for
 
 from app.contracts.task_types import TASK_TYPE_LABELS, VIDEO_TASK_TYPE
 from app.persistence.connection import get_db
+from app.reporting.review_state import ACTIVE_STATUSES, FINAL_DECISIONS, FINAL_STATUSES
 from app.reporting.reviews import (
-    ACTIVE_STATUSES,
-    FINAL_DECISIONS,
-    FINAL_STATUSES,
     ReviewConflict,
     final_review_progress,
     review_report,

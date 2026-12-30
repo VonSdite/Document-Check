@@ -26,15 +26,15 @@ from app.reporting.constants import (
     ReportExcelImportError,
 )
 from app.reporting.excel import _load_report_excel_reviews, build_report_workbook
-from app.reporting.reviews import ACTIVE_STATUSES, FINAL_DECISIONS, review_report
+from app.reporting.items import _report_item_totals
+from app.reporting.review_state import ACTIVE_STATUSES, FINAL_DECISIONS
+from app.reporting.reviews import review_report, update_report_item_review
 from app.reporting.rounds import group_cross_check_report_items
 from app.reporting.service import (
     _report_item_fields_for_task,
-    _report_item_totals,
     _task_document_groups,
     _task_results,
     _uses_compact_media_report,
-    update_report_item_review,
 )
 from app.tasks.submission import _consistency_task_title
 from app.web.auth import _current_user_identity, can_manage_task, is_superadmin

@@ -16,9 +16,10 @@ from app.models import client as llm
 from app.persistence.connection import get_db
 from app.reporting.constants import REPORT_STATS_PREPARATION_VERSION
 from app.reporting.excel import build_report_workbook
+from app.reporting.items import _result_report_items
 from app.reporting.reviews import final_review_progress, review_report
 from app.reporting.rounds import build_round_result
-from app.reporting.service import _prepare_task_results, _result_report_items
+from app.reporting.service import _prepare_task_results
 from app.reporting.statistics import _task_report_stat_rows_for_where
 from app.tasks.runner import TaskRunner
 from tests import test_document_rounds as rounds

@@ -16,8 +16,9 @@ from app.persistence.connection import get_db
 from app.persistence.permissions import register_subject, replace_subject_permissions
 from app.persistence.schema import init_db
 from app.reporting.constants import REPORT_ACCEPTANCE_LABEL
-from app.reporting.reviews import final_review_progress, review_context
-from app.reporting.service import _raw_task_results, _result_report_items
+from app.reporting.items import _raw_task_results, _result_report_items
+from app.reporting.review_state import review_context
+from app.reporting.reviews import final_review_progress
 from app.reporting.suppression import (
     REVIEW_MIGRATION_KEY,
     enable_suppression_rule,
@@ -835,7 +836,7 @@ class FinalReviewTest(unittest.TestCase):
         )
 
     def test_report_change_and_source_deletion_revalidate_library(self):
-        from app.reporting.service import _enabled_report_suppression_rules
+        from app.reporting.suppression import _enabled_report_suppression_rules
 
         self.initial()
         self.final()
@@ -867,8 +868,11 @@ class FinalReviewTest(unittest.TestCase):
             self.assertEqual(proof["final"]["decision"], "confirmed")
 
     def test_same_rule_keeps_independent_confirmations_from_multiple_reports(self):
-        from app.reporting.reviews import find_review_item, save_final_review
-        from app.reporting.service import update_report_item_review
+        from app.reporting.reviews import (
+            find_review_item,
+            save_final_review,
+            update_report_item_review,
+        )
 
         self.initial()
         self.final()

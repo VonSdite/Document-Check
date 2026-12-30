@@ -14,7 +14,7 @@ from app.persistence.connection import get_db
 from app.persistence.schema import init_db
 from app.persistence.settings import set_setting
 from app.reporting import statistics
-from app.reporting.service import _empty_report_suppression_version
+from app.reporting.suppression import _empty_report_suppression_version
 from app.tasks import files
 from app.tasks.processes import TaskProcess
 from app.tasks.submission import TaskSubmission, submit_document_task

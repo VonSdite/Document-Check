@@ -8,8 +8,8 @@ from bs4 import BeautifulSoup
 from app.documents.extraction import extract_text, format_document_text
 from app.persistence.connection import get_db
 from app.persistence.permissions import register_subject, replace_subject_permissions
-from app.reporting.reviews import review_context
-from app.reporting.service import _raw_task_results, _result_report_items
+from app.reporting.items import _raw_task_results, _result_report_items
+from app.reporting.review_state import review_context
 from app.reporting.source_review import MAX_MATCHES, locate_source_excerpt
 from tests import test_routes as route_fixtures
 

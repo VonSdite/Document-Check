@@ -5,7 +5,7 @@ from flask import Response, abort, jsonify, request, url_for
 from app.contracts.task_types import DOCUMENT_TASK_TYPE, IMAGE_TASK_TYPE
 from app.documents.extraction.common import DocumentReadError
 from app.documents.preview import render_pdf_preview
-from app.reporting.service import _raw_task_results, _result_report_items
+from app.reporting.items import _raw_task_results, _result_report_items
 from app.reporting.source_review import locate_source_excerpt
 from app.tasks.files import _task_upload_path
 

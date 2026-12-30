@@ -1,4 +1,5 @@
 import ast
+import graphlib
 import json
 import subprocess
 import sys
@@ -53,8 +54,13 @@ class ModuleArchitectureTest(unittest.TestCase):
         self.assertTrue(all(path.is_dir() for path in entries))
 
     def test_module_dependencies_follow_service_boundaries(self):
+        imports = {}
         for path in (PROJECT_ROOT / "app").rglob("*.py"):
             module = path.relative_to(PROJECT_ROOT / "app").parts[0]
+            name = ".".join(
+                path.relative_to(PROJECT_ROOT).with_suffix("").parts
+            ).removesuffix(".__init__")
+            imports[name] = set()
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 targets = []
                 if isinstance(node, ast.ImportFrom):
@@ -89,11 +95,24 @@ class ModuleArchitectureTest(unittest.TestCase):
                 for target in targets:
                     if not target.startswith("app."):
                         continue
+                    imports[name].add(target)
+                    if isinstance(node, ast.ImportFrom):
+                        imports[name].update(
+                            f"{target}.{alias.name}" for alias in node.names
+                        )
                     dependency = target.split(".")[1]
                     if dependency != module:
                         self.assertIn(
                             dependency, MODULE_DEPENDENCIES[module], str(path)
                         )
+        graph = {
+            name: dependencies & imports.keys()
+            for name, dependencies in imports.items()
+        }
+        try:
+            list(graphlib.TopologicalSorter(graph).static_order())
+        except graphlib.CycleError as exc:
+            self.fail("模块出现循环导入 " + " → ".join(exc.args[1]))
 
     def test_worker_imports_without_loading_http_routes(self):
         result = subprocess.run(

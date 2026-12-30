@@ -10,16 +10,17 @@ from app.reporting.constants import (
     REPORT_STATS_BACKGROUND_BATCH_SIZE,
     REPORT_STATS_INLINE_REBUILD_LIMIT,
 )
-from app.reporting.reviews import final_review_progress
-from app.reporting.service import (
-    _empty_report_suppression_version,
-    _enabled_report_suppression_rules,
+from app.reporting.items import (
     _finalize_report_counts,
     _parse_result_json,
-    _prepare_task_results,
     _report_item_totals,
+)
+from app.reporting.reviews import final_review_progress
+from app.reporting.service import _prepare_task_results, _write_task_report_stat_rows
+from app.reporting.suppression import (
+    _empty_report_suppression_version,
+    _enabled_report_suppression_rules,
     _report_suppression_versions,
-    _write_task_report_stat_rows,
 )
 
 REPORT_STATS_SCAN_BATCH_SIZE = 512

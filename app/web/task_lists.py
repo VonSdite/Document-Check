@@ -19,11 +19,11 @@ from app.reporting.constants import (
     REPORT_STATS_INLINE_REBUILD_LIMIT,
 )
 from app.reporting.reviews import final_review_progress
-from app.reporting.service import (
+from app.reporting.statistics import _task_report_stat_rows_for_where
+from app.reporting.suppression import (
     _empty_report_suppression_version,
     _report_suppression_versions,
 )
-from app.reporting.statistics import _task_report_stat_rows_for_where
 from app.tasks.activity import activity_label, task_activities
 from app.web.auth import _auth_mode, has_permission
 from app.web.common import _row_value, _task_endpoint

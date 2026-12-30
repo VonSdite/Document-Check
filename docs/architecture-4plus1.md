@@ -156,6 +156,7 @@ app/                              Python 命名空间包
     factory.py                    Web 应用装配
     server.py                     Uvicorn 启动与运行目录传递
     asgi.py                       Flask 工厂与 WSGI 请求线程池
+    wsgi.py                       ASGI 分块传输、取消与超时
     supervisor.py                 监督器进程入口
     task.py                       任务许可、初始化和业务就绪入口
     diagnostics.py                入口异常记录与标准库启动诊断
@@ -182,6 +183,8 @@ app/                              Python 命名空间包
     service.py                    提供商与模型配置
     discovery.py                  模型发现
     client.py                     推理请求、流式响应与取消
+    session_pool.py               HTTP 会话复用、额度与取消
+    errors.py                     请求错误及取消协议
   documents/
     extraction/                   PDF、DOCX、表格与标记文本解析
     images.py                     图片提取与页面渲染
@@ -209,6 +212,7 @@ app/                              Python 命名空间包
     runtime/
       preprocessing.py            文档、图片、视频与多文档预处理
       model_requests.py           任务内模型鉴权失败共享与请求停止
+      snapshots.py                并发结果快照、进度心跳
       image_checks.py             图片检查编排
       video_checks.py             视频检查编排
       multimodal_protocol.py      多模态请求与结构化结果
@@ -218,7 +222,15 @@ app/                              Python 命名空间包
       artifacts.py                产物统计与清理
   reporting/
     constants.py                  报告字段、状态和导出定义
-    service.py                    报告解析、规则与复核
+    structured_json.py            结构化回复解析与完整条目恢复
+    items.py                      条目字段、标识与计数
+    identities.py                 检查项内唯一条目标识
+    matching.py                   文本相似度、去重与排序
+    rounds.py                     多轮归并、来源展示与跨检查项分组
+    service.py                    展示规则与报告准备
+    review_state.py               审核事件读取、指纹与状态计算
+    reviews.py                    初审、终审及进度缓存
+    suppression.py                误报依据、规则、匹配和命中
     excel.py                      工作簿生成与标注回填
     statistics.py                 统计聚合与后台刷新
   web/
@@ -228,7 +240,8 @@ app/                              Python 命名空间包
     settings.py                   系统设置
     overview.py                   管理概览
     task_lists.py                 分页列表与状态响应
-    task_actions.py               任务访问与操作响应
+    task_queries.py               范围校验与任务按需读取
+    task_actions.py               任务取消、删除、重试与批量操作
     task_media.py                 文件下载、媒体与视频响应
     submission.py                 上传请求与提交结果适配
     reports.py                    报告复核、导出与回填响应

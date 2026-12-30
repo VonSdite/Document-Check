@@ -25,7 +25,7 @@ from flask import Flask
 from app.infrastructure.config import DEFAULT_WEB_WORKERS
 from app.persistence.connection import get_db
 from app.persistence.schema import init_db
-from app.reporting.service import _empty_report_suppression_version
+from app.reporting.suppression import _empty_report_suppression_version
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 

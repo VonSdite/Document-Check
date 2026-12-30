@@ -1,11 +1,28 @@
-"""误报入库的终审依据、有效性校验与过滤规则启用。"""
+"""管理误报规则、终审依据、匹配、版本与命中记录。"""
 
+import hashlib
 import json
 from contextlib import contextmanager
 
+from app.contracts.task_types import DOCUMENT_TASK_TYPE
+from app.persistence.check_item_pool import task_check_code_aliases
 from app.persistence.connection import get_db, now_text, savepoint
+from app.reporting.constants import (
+    REPORT_REJECTION_REASONS,
+    REPORT_STATS_PREPARATION_VERSION,
+    REPORT_SUPPRESSION_DESCRIPTION_SIMILARITY_THRESHOLD,
+    REPORT_SUPPRESSION_FIELDS,
+)
+from app.reporting.items import _normalize_report_item_type, _result_report_items
+from app.reporting.matching import (
+    _normalize_suppression_text,
+    _report_description_similarity,
+)
+from app.reporting.review_state import REVIEW_TASK_COLUMNS, review_context
 
 REVIEW_MIGRATION_KEY = "report_suppression_final_review_v1"
+
+
 VERIFIED_RULE_SQL = """EXISTS (
     SELECT 1 FROM report_suppression_reviews evidence
     WHERE evidence.rule_id = r.id AND evidence.is_current = 1
@@ -22,9 +39,306 @@ def _write_scope():
         yield db
 
 
+def _parse_report_suppression_item_json(raw: str | None) -> dict:
+    if not raw:
+        return {}
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _report_suppression_versions(task_types: set[str]) -> dict[str, str]:
+    versions = {
+        task_type: _empty_report_suppression_version() for task_type in task_types
+    }
+    if not task_types:
+        return versions
+    refresh_suppression_reviews()
+    placeholders = ",".join("?" for _ in task_types)
+    rows = (
+        get_db()
+        .execute(
+            f"""
+        SELECT task_type, COUNT(*) AS total, COALESCE(SUM(id), 0) AS id_sum, MAX(updated_at) AS latest
+        FROM report_suppression_rules r
+        WHERE enabled = 1 AND task_type IN ({placeholders}) AND {VERIFIED_RULE_SQL}
+        GROUP BY task_type
+        """,
+            tuple(sorted(task_types)),
+        )
+        .fetchall()
+    )
+    for row in rows:
+        versions[str(row["task_type"])] = (
+            f"{REPORT_STATS_PREPARATION_VERSION}|"
+            f"{int(row['total'] or 0)}:{int(row['id_sum'] or 0)}:{row['latest'] or ''}"
+        )
+    return versions
+
+
+def _empty_report_suppression_version() -> str:
+    return f"{REPORT_STATS_PREPARATION_VERSION}|0:0:"
+
+
+def _enabled_report_suppression_rules(
+    task_type: str | None, profile_id: str = "default"
+) -> dict[str, list[dict]]:
+    if not task_type:
+        return {}
+    refresh_suppression_reviews()
+    rows = (
+        get_db()
+        .execute(
+            f"""
+        SELECT id, check_code, reason, item_json
+        FROM report_suppression_rules r
+        WHERE task_type = ? AND profile_id = ? AND enabled = 1 AND {VERIFIED_RULE_SQL}
+        """,
+            (task_type, profile_id),
+        )
+        .fetchall()
+    )
+    rules = {}
+    for row in rows:
+        snapshot = _parse_report_suppression_item_json(row["item_json"])
+        description = _report_suppression_description(snapshot)
+        if not description:
+            continue
+        rules.setdefault(row["check_code"], []).append(
+            {
+                "id": row["id"],
+                "reason": row["reason"] or "",
+                "description": description,
+            }
+        )
+    return rules
+
+
+def _apply_report_suppression(
+    report_items: list[dict], rules: list[dict]
+) -> tuple[list[dict], list[dict]]:
+    if not rules:
+        return report_items, []
+
+    visible_items = []
+    suppressed_items = []
+    for item in report_items:
+        rule, similarity = _matching_report_suppression_rule(item, rules)
+        if rule is None:
+            visible_items.append(item)
+            continue
+        suppressed = dict(item)
+        suppressed["suppression_rule_id"] = rule["id"]
+        suppressed["suppression_reason"] = rule["reason"]
+        suppressed["suppression_similarity"] = similarity
+        suppressed_items.append(suppressed)
+    return visible_items, suppressed_items
+
+
+def _matching_report_suppression_rule(
+    item: dict, rules: list[dict]
+) -> tuple[dict | None, float]:
+    description = _report_suppression_description(item)
+    if not description:
+        return None, 0.0
+    best_rule = None
+    best_similarity = 0.0
+    for rule in rules:
+        similarity = _report_description_similarity(
+            description, rule.get("description")
+        )
+        if similarity > best_similarity:
+            best_rule = rule
+            best_similarity = similarity
+    if best_similarity < REPORT_SUPPRESSION_DESCRIPTION_SIMILARITY_THRESHOLD:
+        return None, best_similarity
+    return best_rule, best_similarity
+
+
+def _record_report_suppression_hits(task_id, results):
+    """同一任务的新增命中一次提交，重复查看只读取已记录的标识。"""
+    hits = {
+        (item["suppression_rule_id"], str(result.get("code") or ""), item["id"]): item
+        for result in results
+        for item in result["suppressed_report_items"]
+    }
+    if not hits:
+        return
+    db = get_db()
+    rule_ids = list({key[0] for key in hits})
+    for key in db.execute(
+        "SELECT rule_id, result_code, item_id FROM report_suppression_hits "
+        "WHERE task_id=? AND rule_id IN (SELECT value FROM json_each(?))",
+        (task_id, json.dumps(rule_ids)),
+    ):
+        hits.pop(tuple(key), None)
+    if not hits:
+        return
+
+    now = now_text()
+    pending = [
+        (
+            rule_id,
+            code,
+            item_id,
+            json.dumps(_report_suppression_item_snapshot(item), ensure_ascii=False),
+        )
+        for (rule_id, code, item_id), item in hits.items()
+    ]
+    with savepoint(db):
+        counts = {}
+        for rule_id, code, item_id, payload in pending:
+            inserted = db.execute(
+                """
+                INSERT INTO report_suppression_hits(rule_id, task_id, result_code, item_id, item_json, created_at)
+                SELECT r.id, t.id, ?, ?, ?, ? FROM report_suppression_rules r, tasks t
+                WHERE r.id=? AND r.enabled=1 AND t.id=?
+                ON CONFLICT(rule_id, task_id, result_code, item_id) DO NOTHING
+                """,
+                (code, item_id, payload, now, rule_id, task_id),
+            )
+            if inserted.rowcount:
+                counts[rule_id] = counts.get(rule_id, 0) + 1
+        db.executemany(
+            "UPDATE report_suppression_rules SET hit_count = hit_count + ?, last_hit_at = ? WHERE id = ?",
+            [(count, now, rule_id) for rule_id, count in counts.items()],
+        )
+
+
+def _maybe_create_report_suppression_candidate(
+    db,
+    *,
+    task,
+    result_code: str,
+    result: dict,
+    item_id: str,
+    acceptance_status: str | None,
+    rejection_reason: str,
+    rejection_note: str,
+) -> int | None:
+    if acceptance_status != "rejected":
+        return None
+
+    report_item = next(
+        (item for item in _result_report_items(result) if item.get("id") == item_id),
+        None,
+    )
+    if report_item is None:
+        return None
+
+    task_type = task["task_type"] or DOCUMENT_TASK_TYPE
+    canonical_code = task_check_code_aliases(task).get(result_code, result_code)
+    fingerprint = _report_item_suppression_fingerprint(
+        task_type,
+        canonical_code,
+        report_item,
+        dict(task).get("check_profile_id") or "default",
+    )
+    now = now_text()
+    reason = REPORT_REJECTION_REASONS.get(rejection_reason, "") or rejection_note
+    snapshot = _report_suppression_item_snapshot(report_item)
+    profile_id = dict(task).get("check_profile_id") or "default"
+    legacy_codes = (
+        [
+            row[0]
+            for row in db.execute(
+                "SELECT code FROM check_item_aliases WHERE profile_id = ? AND canonical_code = ? AND code != canonical_code",
+                (profile_id, canonical_code),
+            )
+        ]
+        if task_type == DOCUMENT_TASK_TYPE
+        else []
+    )
+    fingerprints = [
+        fingerprint,
+        *(
+            _report_item_suppression_fingerprint(
+                task_type, code, report_item, profile_id
+            )
+            for code in legacy_codes
+        ),
+    ]
+    existing = db.execute(
+        f"SELECT id FROM report_suppression_rules WHERE task_type = ? AND profile_id = ? AND check_code = ? AND fingerprint IN ({','.join('?' for _ in fingerprints)})",
+        (task_type, profile_id, canonical_code, *fingerprints),
+    ).fetchone()
+    if existing:
+        db.execute(
+            "UPDATE report_suppression_rules SET item_json = ?, reason = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(snapshot, ensure_ascii=False), reason, now, existing["id"]),
+        )
+        return existing["id"]
+    db.execute(
+        """
+        INSERT INTO report_suppression_rules(
+            task_type, check_code, fingerprint, item_json, reason, profile_id, enabled,
+            source_task_id, source_result_code, source_item_id,
+            hit_count, created_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 0, ?, ?)
+        ON CONFLICT(task_type, check_code, fingerprint) DO UPDATE SET
+            item_json = excluded.item_json,
+            reason = excluded.reason,
+            updated_at = excluded.updated_at
+        """,
+        (
+            task_type,
+            canonical_code,
+            fingerprint,
+            json.dumps(snapshot, ensure_ascii=False),
+            reason,
+            dict(task).get("check_profile_id") or "default",
+            task["id"],
+            result_code,
+            item_id,
+            now,
+            now,
+        ),
+    )
+    return db.execute(
+        "SELECT id FROM report_suppression_rules WHERE task_type = ? AND check_code = ? AND fingerprint = ?",
+        (task_type, canonical_code, fingerprint),
+    ).fetchone()[0]
+
+
+def _report_item_suppression_fingerprint(
+    task_type: str, result_code: str, item: dict, profile_id: str = "default"
+) -> str:
+    source = {
+        "task_type": str(task_type or ""),
+        "check_code": str(result_code or ""),
+        "description": _report_suppression_description(item),
+    }
+    if profile_id != "default":
+        source["profile_id"] = profile_id
+    raw = json.dumps(source, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _report_suppression_description(item: dict) -> str:
+    return _normalize_suppression_text(item.get("description") or item.get("text"))
+
+
+def _report_suppression_item_snapshot(item: dict) -> dict:
+    fields = _report_suppression_item_fields(item)
+    return {
+        **fields,
+        "text": _normalize_suppression_text(item.get("text")),
+        "type": _normalize_report_item_type(item.get("type")) or "issue",
+    }
+
+
+def _report_suppression_item_fields(item: dict) -> dict:
+    return {
+        field: _normalize_suppression_text(item.get(field))
+        for field in REPORT_SUPPRESSION_FIELDS
+    }
+
+
 def record_confirmed_suppression(task, result, item, state):
     """将当前终审确认的不认可条目及两级审核快照一并入库。"""
-    from app.reporting.service import _maybe_create_report_suppression_candidate
 
     initial, final = state["initial"], state["final"]
     if state["status"] != "confirmed" or not initial or not final:
@@ -94,7 +408,6 @@ def record_confirmed_suppression(task, result, item, state):
 
 def refresh_suppression_reviews():
     """补齐当前有效的终审依据，按变更来源校验样本并停用失效规则。"""
-    from app.reporting.reviews import REVIEW_TASK_COLUMNS, review_context
 
     db = get_db()
     migrated = db.execute(

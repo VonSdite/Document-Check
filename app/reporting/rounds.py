@@ -11,12 +11,12 @@ from functools import cached_property, lru_cache
 
 from app.reporting.constants import REPORT_SEVERITY_ORDER
 from app.reporting.identities import ensure_unique_report_item_ids
-from app.reporting.service import (
+from app.reporting.items import _result_report_items
+from app.reporting.matching import (
     _merge_report_evidence_refs,
     _merge_report_field_values,
     _normalize_report_description,
     _report_description_similarity,
-    _result_report_items,
 )
 
 

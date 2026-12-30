@@ -37,11 +37,8 @@ from app.reporting.constants import (
     REPORT_EXPORT_SHEET_NAME,
     REPORT_STATS_PREPARATION_VERSION,
 )
-from app.reporting.service import (
-    _parse_result_json,
-    _prepare_task_results,
-    _structured_report_items,
-)
+from app.reporting.items import _parse_result_json, _structured_report_items
+from app.reporting.service import _prepare_task_results
 from app.reporting.suppression import refresh_suppression_reviews
 from app.tasks.files import UPLOAD_PATH_SAFE_CHARS, _upload_destination
 from app.tasks.submission import _consistency_task_title
@@ -8616,7 +8613,7 @@ class AdminSettingsRouteTest(unittest.TestCase):
         ]
 
         with patch(
-            "app.reporting.service._prepare_task_results",
+            "app.reporting.reviews._prepare_task_results",
             return_value=filtered_prepared,
         ):
             response = self.client.post(

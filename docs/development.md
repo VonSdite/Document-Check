@@ -124,7 +124,7 @@ ASGI 适配器在每个 WSGI 请求线程内创建独立 Flask 应用上下文�
 | `web` | 各领域模块、公共约束、基础设施和持久化 |
 | `bootstrap` | `infrastructure`、`persistence`、`tasks`、`web` |
 
-依赖关系构成有向无环图。跨模块使用显式绝对导入；模块内部按照格式解析、状态管理、请求协议等具体职责组织文件。
+依赖关系构成有向无环图。跨模块使用显式绝对导入，模块内部按照格式解析、状态管理、请求协议等职责组织文件。`tests/test_architecture.py` 检查模块边界和文件间的循环导入，覆盖函数内部的导入语句。
 
 HTTP 请求、会话、页面渲染和跳转由 `web` 与认证适配器负责。任务和报告服务通过参数接受业务数据，返回结构化结果；数据库操作使用进程内的 Flask 应用上下文，日志使用模块级 logger。
 
@@ -132,7 +132,7 @@ HTTP 请求、会话、页面渲染和跳转由 `web` 与认证适配器负责�
 - `identity.models.UserIdentity` 是独立的身份数据类型。模型查询显式接收用户主体，任务提交使用身份快照保存归属信息。
 - `identity/permissions.py` 定义五项可分配管理权限；`persistence/permissions.py` 登记用户并保存授权，`web/auth.py` 在每个请求检查管理能力和任务范围。系统设置与用户授权使用独立的超级管理员登录。具体边界见 [用户权限](permissions.md)。
 - `models.service` 管理提供商与模型配置，`models.client` 管理模型协议请求，`models.discovery` 管理模型列表发现。
-- `reporting.service.update_report_item_type(task, data)` 接收复核数据，`reporting.excel.build_report_workbook(task)` 返回工作簿内容；下载响应由 `web.reports` 构造。
+- `reporting.reviews.update_report_item_review(task, data)` 接收复核数据，`reporting.excel.build_report_workbook(task)` 返回工作簿内容；下载响应由 `web.reports` 构造。
 - `reporting.statistics.refresh_stale_report_stats_batch()` 在后台应用上下文中运行。监督器直接调用报告模块。
 - `documents.extraction` 按文件类型分派，具体格式由 `pdf.py`、`docx.py`、`spreadsheets.py` 和 `markup.py` 实现。
 
@@ -217,6 +217,8 @@ Windows 和 Linux 使用相同的 Uvicorn 与 a2wsgi 依赖。默认单进程运
 
 ## 报告复核与统计
 
+`reporting/structured_json.py` 解析结构化回复并提取完整条目。`items.py` 归一化报告字段、标识与审核结论，`matching.py` 提供相似度、去重与展示排序。`review_state.py` 读取审核事件并计算条目状态，`suppression.py` 核对终审依据并处理误报命中。`service.py` 组合展示规则，`reviews.py` 负责审核写入与进度缓存，`statistics.py` 负责批量刷新和汇总统计。
+
 `checks/report_filters.py` 分别完整匹配影响和修改建议中的无需处理结论，以逻辑“或”返回 `no_action` 过滤原因。判定支持中英文字段及多轮合并值；建议中的条件、否定、疑问、摘录和附加修改要求保留各自含义，空建议本身作为缺省值处理。无独立字段结论时，描述和建议全部属于无需处理或适用检查范围内的补充说明也可返回过滤原因。`checks/guardrails.py` 在结构化报告中保留这些条目，并保存 `report_filter` 的规则版本、检查范围、条目序号和原因。任务结果也记录过滤审计，覆盖纯文本及多轮合并结果。多轮聚合保留无需处理条目，并与问题、建议分别归组；各轮来源和条目标识可继续用于复核。
 
 `reporting/service.py` 从原始条目按当前规则准备展示结果，`filtered_report_items` 保存本次被隐藏条目的标识与原因。持久化的过滤记录用于追溯；重新准备展示、终审和统计时使用当前判定。明确的无需处理结论归类为非问题；仅有“非问题”标签而存在修改要求或未知主张时，按文本判定为问题或待确认建议。
@@ -235,7 +237,7 @@ Windows 和 Linux 使用相同的 Uvicorn 与 a2wsgi 依赖。默认单进程运
 
 ## 报告初审与终审
 
-`reporting/reviews.py` 管理逐条审核状态、内容指纹、操作记录及终审统计。`report_review_events` 保存每次初审和终审的人员、时间、来源、条目快照与初审结论，终审记录引用对应初审记录。当前结论由条目内容、初审反馈和关联记录共同校验，内容变化或初审重新提交后重新审核。`web/reports.py` 的 `task_report_context()` 为五类检查报告准备统一的表格展示范围，使用 `_task_results()` 应用展示上限和忽略规则。独立终审页通过 `review_report()` 合并完整条目，按 `review.requires_final` 仅展示初审不认可的条目及对应检查项分组，保留忽略规则和补充条目标记，分区展示只读初审结论、终审表单及历史。终审保存响应按页面上下文保持初审只读，检查报告页提供初审编辑。不同版本中已移除的条目记录可在独立终审页展开查看。
+`reporting/review_state.py` 计算内容指纹和逐条审核状态，`reporting/reviews.py` 管理操作记录及终审统计。`report_review_events` 保存每次初审和终审的人员、时间、来源、条目快照与初审结论，终审记录引用对应初审记录。当前结论由条目内容、初审反馈和关联记录共同校验，内容变化或初审重新提交后重新审核。`web/reports.py` 的 `task_report_context()` 为五类检查报告准备统一的表格展示范围，使用 `_task_results()` 应用展示上限和忽略规则。独立终审页通过 `review_report()` 合并完整条目，按 `review.requires_final` 仅展示初审不认可的条目及对应检查项分组，保留忽略规则和补充条目标记，分区展示只读初审结论、终审表单及历史。终审保存响应按页面上下文保持初审只读，检查报告页提供初审编辑。不同版本中已移除的条目记录可在独立终审页展开查看。
 
 `reporting/identities.py` 保证同一检查项内的条目标识唯一，报告读取与多轮合并共用分配规则。重复标识的首条保留原标识及其反馈、审核记录，其余条目获得稳定的独立标识。页面、在线审核和 Excel 回填使用相同标识。多轮重试按来源条目复用标识，新增分组避开上一报告的全部标识。`tests/test_report_item_ids.py` 覆盖重复标识、已有审核隔离、多轮重建及在线保存和 Excel 回填。
 

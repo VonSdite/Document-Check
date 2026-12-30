@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 from app.persistence.connection import close_db, get_db
 from app.reporting import reviews, statistics
-from app.reporting.service import _prepare_task_results, _report_suppression_versions
+from app.reporting.service import _prepare_task_results
+from app.reporting.suppression import _report_suppression_versions
 from tests import test_routes as fixtures
 
 

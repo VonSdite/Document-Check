@@ -56,7 +56,7 @@ from app.models.client import LLMError, LLMIncompleteResponseError, run_check
 from app.models.document_input import compact_model_document_text
 from app.persistence.connection import get_db, now_text
 from app.persistence.settings import get_bool_setting
-from app.reporting.service import _result_report_items
+from app.reporting.items import _result_report_items
 from app.tasks.activity import (
     CHECK_CANCELED_MESSAGE,
     CheckCancelEvent,
