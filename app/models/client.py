@@ -1,7 +1,6 @@
 import json
 import logging
 import re
-import socket
 import threading
 import time
 import uuid
@@ -32,6 +31,7 @@ from app.models.session_pool import (
 )
 from app.models.session_pool import pooled_http_session
 from app.models.timeouts import model_request_timeout
+from app.models.transport import record_model_progress, watch_transfer
 
 logger = logging.getLogger(__name__)
 
@@ -929,14 +929,18 @@ def test_model_connection(
                     raise LLMError("自定义代理模式需要填写代理地址", retryable=False)
                 request_kwargs["proxies"] = {"http": proxy, "https": proxy}
 
-            response = session.post(endpoint, json=payload, **request_kwargs)
+            with watch_transfer(read_timeout):
+                response = session.post(endpoint, json=payload, **request_kwargs)
             try:
                 _force_utf8_response(response)
                 _raise_for_http_error(response)
                 try:
                     data = response.json()
-                except ValueError:
-                    return "模型服务已返回 200，但响应不是 JSON。"
+                except ValueError as exc:
+                    raise LLMError(
+                        "模型服务响应无法解析，请核对 API 地址和返回格式。",
+                        retryable=False,
+                    ) from exc
                 service_error = _extract_service_error(data)
                 if service_error:
                     raise LLMError(
@@ -945,6 +949,13 @@ def test_model_connection(
                         authentication_failed=_is_authentication_error(
                             data, service_error
                         ),
+                    )
+                if not isinstance(data, dict) or not isinstance(
+                    data.get("choices"), list
+                ):
+                    raise LLMError(
+                        "模型服务未返回有效的对话响应，请核对 API 地址和模型 ID。",
+                        retryable=False,
                     )
                 return "模型连通性测试通过。"
             finally:
@@ -1006,8 +1017,6 @@ def _run_check_attempt(
             stream_payload["stream"] = True
             stream_payload["stream_options"] = {"include_usage": True}
             response = None
-            response_done = None
-            cancel_watcher = None
             try:
                 if stream_trace_enabled:
                     logger.info(
@@ -1023,41 +1032,38 @@ def _run_check_attempt(
                     )
                 started_at = time.monotonic()
                 raise_if_request_canceled(cancel_event, check_canceled, poll=True)
-                response = session.post(
-                    endpoint, json=stream_payload, stream=True, **request_kwargs
-                )
-                raise_if_request_canceled(cancel_event, check_canceled, poll=True)
-                response_done, cancel_watcher = _start_response_cancel_watcher(
-                    response,
-                    cancel_event,
-                    task_id=task_id,
-                )
-                if stream_trace_enabled:
-                    headers = getattr(response, "headers", {}) or {}
-                    logger.info(
-                        "LLM 流式定位响应建立 request_id=%s task_id=%s attempt=%s status=%s content_type=%s elapsed_ms=%s",
-                        request_id,
-                        task_id or "-",
-                        attempt,
-                        getattr(response, "status_code", "-"),
-                        headers.get("content-type")
-                        or headers.get("Content-Type")
-                        or "-",
-                        int((time.monotonic() - started_at) * 1000),
+                with watch_transfer(read_timeout, cancel_event) as transfer:
+                    response = session.post(
+                        endpoint, json=stream_payload, stream=True, **request_kwargs
                     )
-                content = _read_stream_response(
-                    response,
-                    on_delta,
-                    request_id=request_id,
-                    task_id=task_id,
-                    attempt=attempt,
-                    stream_trace_enabled=stream_trace_enabled,
-                    thinking_disabled=_thinking_disabled_in_payload(stream_payload),
-                    cancel_event=cancel_event,
-                    check_canceled=check_canceled,
-                    on_activity=on_activity,
-                    on_output=on_output,
-                )
+                    raise_if_request_canceled(cancel_event, check_canceled, poll=True)
+                    transfer.reading(response)
+                    if stream_trace_enabled:
+                        headers = getattr(response, "headers", {}) or {}
+                        logger.info(
+                            "LLM 流式定位响应建立 request_id=%s task_id=%s attempt=%s status=%s content_type=%s elapsed_ms=%s",
+                            request_id,
+                            task_id or "-",
+                            attempt,
+                            getattr(response, "status_code", "-"),
+                            headers.get("content-type")
+                            or headers.get("Content-Type")
+                            or "-",
+                            int((time.monotonic() - started_at) * 1000),
+                        )
+                    content = _read_stream_response(
+                        response,
+                        on_delta,
+                        request_id=request_id,
+                        task_id=task_id,
+                        attempt=attempt,
+                        stream_trace_enabled=stream_trace_enabled,
+                        thinking_disabled=_thinking_disabled_in_payload(stream_payload),
+                        cancel_event=cancel_event,
+                        check_canceled=check_canceled,
+                        on_activity=on_activity,
+                        on_output=on_output,
+                    )
                 logger.info(
                     "LLM 请求完成 request_id=%s task_id=%s attempt=%s mode=stream output_chars=%s",
                     request_id,
@@ -1067,11 +1073,7 @@ def _run_check_attempt(
                 )
                 return content
             finally:
-                if response_done is not None:
-                    response_done.set()
                 _close_response(response)
-                if cancel_watcher is not None:
-                    cancel_watcher.join(timeout=0.2)
     except requests.ConnectTimeout as exc:
         raise_if_request_canceled(cancel_event, check_canceled, poll=True)
         logger.warning(
@@ -1109,33 +1111,6 @@ def _run_check_attempt(
     except Exception:
         raise_if_request_canceled(cancel_event, check_canceled, poll=True)
         raise
-
-
-def _start_response_cancel_watcher(
-    response,
-    cancel_event: threading.Event | None,
-    *,
-    task_id: Optional[int],
-) -> tuple[threading.Event | None, threading.Thread | None]:
-    if cancel_event is None:
-        return None, None
-    response_done = threading.Event()
-
-    def close_on_cancel():
-        while not response_done.wait(0.1):
-            if not cancel_event.is_set():
-                continue
-            logger.info("正在关闭已停止执行的模型响应 task_id=%s", task_id or "-")
-            _interrupt_response(response)
-            return
-
-    watcher = threading.Thread(
-        target=close_on_cancel,
-        daemon=True,
-        name=f"llm-cancel-{task_id or 'request'}",
-    )
-    watcher.start()
-    return response_done, watcher
 
 
 def _chat_completions_endpoint(api_base: str) -> str:
@@ -1540,19 +1515,27 @@ def _read_stream_lines(
                 authentication_failed=_is_authentication_error(data, service_error),
             )
 
+        choices = data.get("choices") if isinstance(data, dict) else None
+        if choices is not None and (
+            not isinstance(choices, list)
+            or (choices and not isinstance(choices[0], dict))
+        ):
+            raise _StreamParseError("模型服务返回的 choices 结构无效。")
+        delta = _extract_chat_content(data)
         if on_output:
-            choices = data.get("choices") if isinstance(data, dict) else None
-            if choices and isinstance(choices[0], dict):
+            if choices:
                 message = choices[0].get("delta") or choices[0].get("message") or {}
                 if isinstance(message, dict):
                     _, reasoning = _extract_reasoning(message)
                     if reasoning:
                         on_output({"kind": "thinking", "text": reasoning})
-            content_delta = _extract_chat_content(data)
-            if content_delta:
-                on_output({"kind": "content", "text": content_delta})
+            if delta:
+                on_output({"kind": "content", "text": delta})
 
+        previous_chunks = diagnostics.content_chunks + diagnostics.reasoning_chunks
         diagnostics.observe(data, raw=line)
+        if diagnostics.content_chunks + diagnostics.reasoning_chunks > previous_chunks:
+            record_model_progress()
         phase = (
             "output"
             if diagnostics.content_chunks
@@ -1594,7 +1577,6 @@ def _read_stream_lines(
                 _chat_frame_trace(data),
                 _short_text(line, 600),
             )
-        delta = _extract_chat_content(data)
         if not delta:
             continue
         content_chars += len(delta)
@@ -2011,28 +1993,6 @@ def _close_response(response):
     close = getattr(response, "close", None)
     if close:
         close()
-
-
-def _interrupt_response(response):
-    """先中断底层读取，再关闭响应并释放连接。"""
-    raw = getattr(response, "raw", None)
-    connection = getattr(raw, "_connection", None)
-    connection_socket = getattr(connection, "sock", None)
-    if connection_socket is None:
-        reader = getattr(getattr(raw, "_fp", None), "fp", None)
-        connection_socket = getattr(getattr(reader, "raw", None), "_sock", None)
-    if isinstance(connection_socket, socket.socket):
-        try:
-            connection_socket.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
-        try:
-            descriptor = connection_socket.detach()
-            if descriptor >= 0:
-                socket.close(descriptor)
-        except OSError:
-            pass
-    _close_response(response)
 
 
 class _OpenAIChatDiagnostics:

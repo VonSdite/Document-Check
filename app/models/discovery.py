@@ -4,6 +4,7 @@ from urllib.parse import urlparse
 import requests
 
 from app.models.timeouts import model_request_timeout
+from app.models.transport import configure_model_session, watch_transfer
 
 
 class ModelDiscoveryError(Exception):
@@ -26,25 +27,24 @@ def fetch_models(
     candidates = _build_model_endpoint_candidates(api_base)
     errors = []
     with requests.Session() as session:
-        session.trust_env = proxy_mode == "system"
+        configure_model_session(session, proxy_mode)
+        read_timeout = _fetch_timeout(request_timeout)
         request_kwargs = {
             "headers": headers,
-            "timeout": model_request_timeout(_fetch_timeout(request_timeout)),
+            "timeout": model_request_timeout(read_timeout),
             "verify": ssl_verify,
             "allow_redirects": False,
         }
         if proxy_mode == "custom":
             if not proxy:
                 raise ModelDiscoveryError("自定义代理模式需要填写代理地址")
-            session.trust_env = False
             request_kwargs["proxies"] = {"http": proxy, "https": proxy}
-        elif proxy_mode != "system":
-            session.trust_env = False
 
         for url in candidates:
             response = None
             try:
-                response = session.get(url, **request_kwargs)
+                with watch_transfer(read_timeout):
+                    response = session.get(url, **request_kwargs)
                 if response.status_code >= 400:
                     errors.append(f"{url} 返回 {response.status_code}")
                     continue
@@ -66,7 +66,7 @@ def fetch_models(
 def _fetch_timeout(request_timeout: int) -> int:
     try:
         value = int(request_timeout)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         value = 30
     return max(5, min(value, 60))
 

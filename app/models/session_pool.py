@@ -11,31 +11,18 @@ from urllib.parse import urlsplit
 import requests
 
 from app.models.errors import LLMError, raise_if_request_canceled
+from app.models.transport import configure_model_session
 
 logger = logging.getLogger(__name__)
 
 _HTTP_SESSION_POOL_SIZE = 16
-_HTTP_CONNECTION_POOL_SIZE = 16
 _MAX_IDLE_POOLS = 64
 _CANCEL_POLL_SECONDS = 0.1
 
 
 def _create_http_session(proxy_mode: str):
     session = requests.Session()
-    session.trust_env = proxy_mode == "system"
-    mount = getattr(session, "mount", None)
-    if callable(mount):
-        for prefix in ("http://", "https://"):
-            mount(
-                prefix,
-                requests.adapters.HTTPAdapter(
-                    pool_connections=_HTTP_CONNECTION_POOL_SIZE,
-                    pool_maxsize=_HTTP_CONNECTION_POOL_SIZE,
-                    max_retries=0,
-                    pool_block=True,
-                ),
-            )
-    return session
+    return configure_model_session(session, proxy_mode)
 
 
 class SessionPool:

@@ -1,6 +1,10 @@
+from functools import wraps
+from threading import BoundedSemaphore
+
 from flask import flash, redirect, render_template, request, url_for
 
 from app.identity.service import UserIdentity
+from app.infrastructure.config import DEFAULT_WEB_THREADS
 from app.infrastructure.network import outbound_network_config
 from app.models.client import (
     LLMError,
@@ -30,12 +34,33 @@ from app.web.constants import MODEL_TEST_TIMEOUT_MAX
 
 def register_models_routes(app):
     admin_prefix = app.config["ADMIN_URL"]
+    # 连接测试和拉取列表共享额度，为任务页面和取消请求保留处理线程。
+    probe_slots = BoundedSemaphore(
+        max(1, app.config.get("WEB_THREADS", DEFAULT_WEB_THREADS) - 1)
+    )
+
+    def limit_probes(view):
+        @wraps(view)
+        def limited():
+            if not probe_slots.acquire(blocking=False):
+                return (
+                    {"ok": False, "error": "模型连接测试繁忙，请稍后重试。"},
+                    429,
+                    {"Retry-After": "2"},
+                )
+            try:
+                return view()
+            finally:
+                probe_slots.release()
+
+        return limited
 
     @app.route("/models", methods=["GET", "POST"])
     def user_models():
         return _model_management_response(_current_user_identity(), "user_models")
 
     @app.post("/models/fetch")
+    @limit_probes
     def user_fetch_models():
         _current_user_identity()
         data = request.get_json(silent=True) or {}
@@ -59,6 +84,7 @@ def register_models_routes(app):
         return {"fetched_models": models, "fetched_count": len(models)}
 
     @app.post("/models/test")
+    @limit_probes
     def user_test_model():
         _current_user_identity()
         data = request.get_json(silent=True) or {}

@@ -759,6 +759,16 @@ class LLMResponseParsingTest(unittest.TestCase):
 
         self.assertEqual(result, "检查完成")
 
+    def test_invalid_choice_shape_is_a_protocol_error_with_or_without_recording(self):
+        for choices in ({"unexpected": "value"}, [None], "text", True):
+            for recording in (None, lambda event: None):
+                with self.subTest(choices=choices, record=bool(recording)):
+                    response = FakeResponse(
+                        lines=["data: " + json.dumps({"choices": choices})]
+                    )
+                    with self.assertRaisesRegex(llm.LLMError, "choices"):
+                        llm._read_stream_response(response, None, on_output=recording)
+
     def test_cancel_closes_streaming_response_and_stops_retry(self):
         class BlockingResponse(FakeResponse):
             def __init__(self):
