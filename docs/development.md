@@ -146,7 +146,7 @@ HTTP 请求、会话、页面渲染和跳转由 `web` 与认证适配器负责�
 
 ## 日志约定
 
-各模块使用 `logging.getLogger(__name__)` 记录日志。`app.infrastructure.logging` 集中配置模块名、进程 ID、控制台过滤及多进程安全文件轮转。`app.tasks` 及其子模块写入 `task.log`，`app.models` 及其子模块写入 `llm.log`，其余 `app` 模块、Werkzeug 和 Uvicorn 写入 `app.log`。文件固定记录 INFO 及以上日志；`logging.console_level` 控制终端输出，默认 WARNING。启动入口使用 `app.run` logger，启动摘要和访问地址通过 `console_notice` 标记显示。
+各模块使用 `logging.getLogger(__name__)` 记录日志。`app.infrastructure.logging` 集中配置模块名、进程 ID、控制台过滤及多进程安全文件轮转。Windows 写入采用非阻塞文件锁，冲突时每隔 1 毫秒重试。同一处理器的连续争用共享 5 秒等待上限，超出后逐条尝试，失败记录交给标准日志错误处理，成功即恢复正常等待。`app.tasks` 及其子模块写入 `task.log`，`app.models` 及其子模块写入 `llm.log`，其余 `app` 模块、Werkzeug 和 Uvicorn 写入 `app.log`。文件固定记录 INFO 及以上日志；`logging.console_level` 控制终端输出，默认 WARNING。启动入口使用 `app.run` logger，启动摘要和访问地址通过 `console_notice` 标记显示。
 
 `app.web.observability` 独立维护 `access.log`，记录 HTTP 请求生命周期。业务日志中的 `task_id` 用于关联任务过程和模型请求，模型 `request_id` 标识单次模型调用；访问日志中的 `request_id` 来自 HTTP 请求头或自动生成，标识一次 Web 请求。
 

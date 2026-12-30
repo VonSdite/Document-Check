@@ -1,14 +1,20 @@
 import io
 import logging
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest.mock import patch
 
+import portalocker
 from flask import Flask
 
-from app.infrastructure.logging import _configure_logging
+from app.infrastructure.logging import _configure_logging, _WindowsRotatingFileHandler
+from app.infrastructure.subprocesses import PROJECT_ROOT
 from app.web.observability import configure_access_logging
 
 
@@ -177,6 +183,75 @@ class LoggingTest(unittest.TestCase):
             logging.getLogger(name).warning(marker)
             self.assertEqual(self._read_log(filename).count(marker), 1)
             self.assertEqual(self.console.getvalue().count(marker), 1)
+
+    def test_windows_log_file_lock_retries_without_blocking_and_recovers_after_timeout(
+        self,
+    ):
+        handler = _WindowsRotatingFileHandler(
+            self.logs_dir / "probe.log", encoding="utf-8"
+        )
+        self.addCleanup(handler.close)
+        record = logging.makeLogRecord({"msg": "日志锁恢复"})
+        handler.handle(record)
+        with Path(handler.lockFilename).open("a+b") as other:
+            portalocker.lock(other, portalocker.LOCK_EX | portalocker.LOCK_NB)
+            with (
+                patch("app.infrastructure.logging.LOG_LOCK_TIMEOUT_SECONDS", 0),
+                patch.object(handler, "handleError") as failed,
+            ):
+                handler.handle(record)
+            failed.assert_called_once_with(record)
+            self.assertIsNotNone(handler._waiting_since)
+            self.assertFalse(handler.is_locked)
+            with patch(
+                "app.infrastructure.logging.time.sleep",
+                side_effect=lambda _: portalocker.unlock(other),
+            ) as pause:
+                handler.handle(record)
+            pause.assert_called_once()
+            self.assertIsNone(handler._waiting_since)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(handler.handle, record).result(timeout=2)
+        self.assertEqual(self._read_log("probe.log").count("日志锁恢复"), 3)
+
+    def test_concurrent_processes_preserve_each_event_across_rotation(self):
+        script = """
+import logging, sys
+from app.infrastructure.logging import configure_loggers
+configure_loggers(("test.rotating",),sys.argv[1],console_level="ERROR",max_bytes=2048,backups=48)
+for i in range(100):
+    logging.getLogger("test.rotating").info("轮转记录 %s-%s", sys.argv[2], i)
+"""
+
+        def write(index):
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-X",
+                    "utf8",
+                    "-c",
+                    script,
+                    str(self.logs_dir / "shared.log"),
+                    str(index),
+                ],
+                cwd=PROJECT_ROOT,
+                check=True,
+                timeout=25,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(write, range(4)))
+        files = list(self.logs_dir.glob("shared.log*"))
+        self.assertGreater(len(files), 1)
+        messages = [
+            line.split("轮转记录 ")[-1]
+            for path in files
+            for line in path.read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertCountEqual(
+            messages, [f"{p}-{i}" for p in range(4) for i in range(100)]
+        )
 
     def test_debug_messages_are_filtered(self):
         for name in ("app.web.auth", "app.tasks.runner", "app.models.client"):

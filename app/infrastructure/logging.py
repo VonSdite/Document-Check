@@ -1,7 +1,10 @@
 import logging
+import os
 import threading
+import time
 from pathlib import Path
 
+import portalocker
 from concurrent_log_handler import ConcurrentRotatingFileHandler
 
 from app.infrastructure.config import DEFAULT_CONSOLE_LOG_LEVEL
@@ -9,6 +12,46 @@ from app.infrastructure.config import DEFAULT_CONSOLE_LOG_LEVEL
 logger = logging.getLogger(__name__)
 _CONFIGURATION_LOCK = threading.Lock()
 LOG_FORMAT = "%(asctime)s %(levelname)s [%(name)s] pid=%(process)d %(message)s"
+LOG_LOCK_TIMEOUT_SECONDS = 5.0
+
+
+class _WindowsRotatingFileHandler(ConcurrentRotatingFileHandler):
+    """Windows 进程间短间隔争用日志锁，持锁范围覆盖本条写入和轮转。"""
+
+    _lock_depth = 0
+    _waiting_since = None
+
+    def _do_lock(self):
+        # 基类 emit 在 finally 中配对调用 _do_unlock，含超时和写入失败。
+        self._thread_lock.acquire()
+        self._lock_depth += 1
+        if self._lock_depth > 1:
+            return
+        if self.stream_lock is None or self.stream_lock.closed:
+            self._open_lockfile()
+        while True:
+            try:
+                portalocker.lock(
+                    self.stream_lock, portalocker.LOCK_EX | portalocker.LOCK_NB
+                )
+                self._waiting_since = None
+                self.is_locked = True
+                return
+            except portalocker.exceptions.AlreadyLocked:
+                # 同一处理器的持续争用共用期限，排队线程逐条尝试，成功后重置。
+                now = time.monotonic()
+                if self._waiting_since is None:
+                    self._waiting_since = now
+                if now - self._waiting_since >= LOG_LOCK_TIMEOUT_SECONDS:
+                    raise TimeoutError("等待日志文件锁超时") from None
+                time.sleep(0.001)
+
+    def _do_unlock(self):
+        self._lock_depth -= 1
+        if self._lock_depth or not self.is_locked:
+            self._thread_lock.release()
+            return
+        super()._do_unlock()
 
 
 def _configure_logging(app):
@@ -69,7 +112,12 @@ def configure_loggers(
             None,
         )
         if file_handler is None:
-            file_handler = ConcurrentRotatingFileHandler(
+            handler_type = (
+                _WindowsRotatingFileHandler
+                if os.name == "nt"
+                else ConcurrentRotatingFileHandler
+            )
+            file_handler = handler_type(
                 log_file, maxBytes=max_bytes, backupCount=backups, encoding="utf-8"
             )
             file_handler.setLevel(logging.INFO)
