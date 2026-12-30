@@ -715,11 +715,13 @@
 }
 
 .report-status-cell {
+  --column-min-width: 70px;
   width: 76px;
   white-space: nowrap;
 }
 
 .report-acceptance-cell {
+  --column-min-width: 128px;
   width: 138px;
 }
 
@@ -969,6 +971,7 @@
 }
 
 .report-field-confidence_label {
+  --column-min-width: 70px;
   width: 76px;
 }
 

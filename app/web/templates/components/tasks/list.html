@@ -101,7 +101,7 @@
             {% if owner_meta_text %}<div class="subline">{{ owner_meta_text }}</div>{% endif %}
           </td>
           {% endif %}
-          <td class="task-model-cell">{{ task.model_name }}{% if task.provider_name %}<div class="subline">{{ task.provider_name }}</div>{% endif %}</td>
+          <td class="task-model-cell">{{ task.model_name }}{% if task.provider_name %}<div class="subline" title="{{ task.provider_name }}">{{ task.provider_name }}</div>{% endif %}</td>
           <td class="task-status-cell">
             <span class="status-pill status-{{ task.status }}">{{ task.status_label or status_labels[task.status] }}</span>
             {% if task.status in ["running", "canceling"] %}<div class="progress mini"><span style="width: {{ task.progress }}%"></span></div>{% endif %}

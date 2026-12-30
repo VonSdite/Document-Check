@@ -181,6 +181,14 @@ table.table-columns-resized {
   table-layout: fixed;
 }
 
+table.table-columns-resized > thead > tr > th {
+  width: auto !important;
+}
+
+table.table-block-resized > :is(thead, tbody, tfoot) > tr > :is(th, td) {
+  min-width: 0;
+}
+
 body.table-column-resize-active,
 body.table-column-resize-active * {
   cursor: col-resize !important;

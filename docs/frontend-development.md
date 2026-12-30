@@ -24,7 +24,7 @@ app/web/
 
 页面引用业务组件和基础控件，业务请求统一经过 `api/client.ts`。接口地址由服务端生成，支持应用路径前缀。导航从服务端按权限输出的链接读取，前端保留其地址、标题和当前页面状态；服务端对每次操作继续执行授权校验。
 
-`TaskComposer` 从服务端原生表单读取上传字段、模型、方案目录、检查项、检查轮数和提交令牌，并保留挂载前的文件与选择。五类任务的用户端和管理端共用表单组件及两种列表组件。`ModelEditor` 使用稳定行标识，通过隐藏字段提交模型配置，拉取与测试结果关联当前连接草稿。
+`TaskComposer` 从服务端原生表单读取上传字段、模型、方案目录、检查项、检查轮数和提交令牌，并保留挂载前的文件与选择。五类任务的用户端和管理端共用表单及列表组件，管理列表按权限补充归属信息和操作入口。`ModelEditor` 使用稳定行标识，通过隐藏字段提交模型配置，拉取与测试结果关联当前连接草稿。
 
 `UserDomainEditor` 与 `UserDomainBulkEditor` 共用 `UserDomainDialog` 编辑领域标签，复用公共弹窗和同源请求。`UserDomainSelection` 管理本页多选与全选；筛选器和各行编辑器共享领域目录与保存结果，批量更新后可继续单人编辑。标签保存与权限自动保存分别提交，保存失败保留选择和草稿。
 
@@ -52,15 +52,15 @@ Windows PowerShell 7 可使用 `npm.cmd` 调用相同命令。生产资源随源
 
 单文档报告通过 `features/reports/SourceReview.vue` 提供原文核实侧栏，复用 `UiDialog` 的右侧布局。点击“查看原文”后按需读取匹配片段，多处匹配或部分摘录由用户选择候选；PDF 原页另行按需加载。侧栏挂载在轮询片段之外，页面更新保持当前核实内容。关闭侧栏、切换条目及切换候选时取消对应请求，过期响应独立丢弃；页面图片通过受权限控制的请求读取，并在关闭时释放临时地址。正文与高亮使用 Vue 文本插值显示。
 
-桌面工作台使用固定侧栏，支持展开、折叠和键盘导航。默认浅色，手动选择的深浅主题通过 `localStorage.theme` 保存并优先使用；浏览器存储不可用时使用浅色。侧栏偏好单独保存。配置凭据只保留在表单与当前组件状态中。
+桌面工作台最小宽度为 1024 像素，使用固定侧栏，支持展开、折叠和键盘导航。默认浅色，手动选择的深浅主题通过 `localStorage.theme` 保存并优先使用；浏览器存储不可用时使用浅色。侧栏偏好单独保存。配置凭据只保留在表单与当前组件状态中。
 
 基础控件使用 `styles/tokens.css` 中的语义颜色、间距和焦点变量。表格在自身容器内横向滚动，文件选择支持累加、去重、移除和数量限制。弹窗通过原生 dialog 提供焦点约束、Escape 关闭和焦点恢复。
 
-报告表格在桌面端按容器宽度分配列宽，初审控件与正文同时显示。条目序号保持可见，有轮次或重复组信息时显示“来源”入口，默认折叠详情；展开时列宽保持稳定。在线页面与离线 HTML 共用状态、统计、条目和已忽略误报模板。表格区域宽度小于等于 935 像素时，按条目纵向展示问题、证据和建议，初审选项并排显示。多个条目同时保存时，逐条更新操作结果，汇总和终审进度只采用最近的审核记录版本。
+报告表格在桌面端按容器宽度分配列宽，初审控件与正文同时显示。条目序号保持可见，有轮次或重复组信息时显示“来源”入口，默认折叠详情；展开时列宽保持稳定。在线页面与离线 HTML 共用状态、统计、条目和已忽略误报模板。拖动列分隔线或聚焦后按左右方向键调整列宽，双击分隔线或按 Enter 恢复整表默认列宽。审核和操作列保留最小宽度，超宽内容在表格内横向滚动。多个条目同时保存时，逐条更新操作结果，汇总和终审进度只采用最近的审核记录版本。
 
 `features/reports/filters.ts` 按条目已保存的确认状态筛选在线报告，筛选值保存在当前地址的 `report_acceptance` 参数中。初审保存和报告片段更新后重新应用筛选，显示匹配数量及各检查项的空结果提示；原条目编号、全报告统计和导出范围保持完整。跨检查项概览链接指向被筛选隐藏的条目时，自动切换为全部条目并定位。
 
-新页面在 `app/pages.ts` 注册匹配标记与异步入口。新增 Vue 控件在 `components/ui/index.ts` 导出，业务组件放入对应 `features` 目录。SSR 片段控制器使用模块导入共享能力。用户输入作为组件 props、文本或原生字段传递；Vue 模板来自仓库源码。
+新页面在 `frontend/src/app/pages.ts` 注册匹配标记与异步入口。新增 Vue 控件在 `components/ui/index.ts` 导出，业务组件放入对应 `features` 目录。SSR 片段控制器使用模块导入共享能力。用户输入作为组件 props、文本或原生字段传递；Vue 模板来自仓库源码。
 
 ## 验证
 
@@ -70,7 +70,7 @@ npm --prefix frontend run typecheck
 npm --prefix frontend run test:unit
 npm --prefix frontend run build
 npm --prefix frontend run test:e2e
-node --test tests/test_task_form_ui.js tests/test_task_list_ui.js tests/test_permissions_ui.js
+node --test tests/*.js
 uv run python -m unittest tests.test_routes tests.test_user_domains tests.test_permissions tests.test_cookie_session_routes tests.test_config tests.test_architecture tests.test_frontend
 ```
 

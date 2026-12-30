@@ -2,15 +2,8 @@
   box-sizing: border-box;
 }
 
-html {
-  min-width: 320px;
-}
-
 body {
   margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family: Inter, 'PingFang SC', 'Microsoft YaHei', Arial, sans-serif;
   line-height: 1.5;
 }
 
@@ -39,6 +32,9 @@ td {
 }
 
 @media print {
+  colgroup[data-table-resize-columns] col {
+    width: auto !important;
+  }
   .table-column-resizer {
     display: none !important;
   }

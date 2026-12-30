@@ -146,6 +146,10 @@ test('导出的 HTML 报告离线打开时保留样式和列宽调整', async ({
   await expect
     .poll(() => header.evaluate((node) => node.getBoundingClientRect().width))
     .toBeGreaterThan(before + 5)
+  await page.keyboard.press('Enter')
+  await expect
+    .poll(() => header.evaluate((node) => node.getBoundingClientRect().width))
+    .toBeCloseTo(before, 0)
 })
 
 test('公共规则分页、提示词切换和权限保存可操作', async ({ page }) => {

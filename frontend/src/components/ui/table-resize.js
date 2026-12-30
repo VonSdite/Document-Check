@@ -44,51 +44,52 @@
     }
 
     const blockLayout = getComputedStyle(table).display === 'block'
+    // 可滚动的业务表格保留手动设定的像素宽度，窗口改变时审核和操作列仍可用。
+    const pixels = blockLayout || table.matches('.report-table, .task-table, .admin-task-table')
+    const minimums = headerCells.map((cell, index) => minimumWidth(cell, widths[index]))
     const colgroup = resizeColgroup(table, widths.length)
     Array.from(colgroup.children).forEach((column, index) => {
-      column.style.width = blockLayout
-        ? `${widths[index]}px`
-        : `${(widths[index] / totalWidth) * 100}%`
+      column.style.width = pixels ? `${widths[index]}px` : `${(widths[index] / totalWidth) * 100}%`
     })
-    if (blockLayout) {
-      Array.from(table.rows).forEach((row) => {
-        Array.from(row.cells).forEach((cell) => {
-          cell.style.minWidth = '0px'
-        })
-      })
-    } else {
-      headerCells.forEach((cell) => {
-        cell.style.width = 'auto'
-      })
-      table.classList.add('table-columns-resized')
-    }
+    table.classList.add(blockLayout ? 'table-block-resized' : 'table-columns-resized')
     return {
-      blockLayout,
+      minimums,
+      pixels,
       columns: Array.from(colgroup.children),
       totalWidth,
       widths,
     }
   }
 
+  function minimumWidth(cell, width) {
+    const limit = Number.parseFloat(getComputedStyle(cell).getPropertyValue('--column-min-width'))
+    return Math.min(limit || MIN_COLUMN_WIDTH, width)
+  }
+
+  function resetTable(table) {
+    table.querySelector(':scope > colgroup[data-table-resize-columns]')?.remove()
+    table.classList.remove('table-columns-resized', 'table-block-resized')
+  }
+
   function applyResize(state, boundaryIndex, delta) {
     const startLeftWidth = state.widths[boundaryIndex]
     const startRightWidth = state.widths[boundaryIndex + 1]
     const pairWidth = startLeftWidth + startRightWidth
-    const minLeftWidth = Math.min(MIN_COLUMN_WIDTH, startLeftWidth)
-    const minRightWidth = Math.min(MIN_COLUMN_WIDTH, startRightWidth)
+    const minLeftWidth = state.minimums[boundaryIndex]
+    const minRightWidth = state.minimums[boundaryIndex + 1]
     const leftWidth = Math.min(
       Math.max(startLeftWidth + delta, minLeftWidth),
       pairWidth - minRightWidth,
     )
     const rightWidth = pairWidth - leftWidth
 
-    state.columns[boundaryIndex].style.width = state.blockLayout
+    state.columns[boundaryIndex].style.width = state.pixels
       ? `${leftWidth}px`
       : `${(leftWidth / state.totalWidth) * 100}%`
-    state.columns[boundaryIndex + 1].style.width = state.blockLayout
+    state.columns[boundaryIndex + 1].style.width = state.pixels
       ? `${rightWidth}px`
       : `${(rightWidth / state.totalWidth) * 100}%`
-    return { leftWidth, minLeftWidth, rightWidth }
+    return { value: leftWidth, min: minLeftWidth, max: pairWidth - minRightWidth }
   }
 
   function headerLabel(cell, index) {
@@ -99,12 +100,20 @@
     return copy.textContent.trim() || `第 ${index + 1} 列`
   }
 
-  function updateSeparatorValue(separator, state, boundaryIndex, resized) {
-    const pairWidth = state.widths[boundaryIndex] + state.widths[boundaryIndex + 1]
-    const minRightWidth = Math.min(MIN_COLUMN_WIDTH, state.widths[boundaryIndex + 1])
-    separator.setAttribute('aria-valuemin', String(Math.round(resized.minLeftWidth)))
-    separator.setAttribute('aria-valuemax', String(Math.round(pairWidth - minRightWidth)))
-    separator.setAttribute('aria-valuenow', String(Math.round(resized.leftWidth)))
+  function updateSeparatorValue(separator, { value, min, max }) {
+    separator.setAttribute('aria-valuemin', String(Math.round(min)))
+    separator.setAttribute('aria-valuemax', String(Math.round(max)))
+    separator.setAttribute('aria-valuenow', String(Math.round(value)))
+  }
+
+  function readSeparator(separator, left, right) {
+    const value = left.getBoundingClientRect().width
+    const next = right.getBoundingClientRect().width
+    updateSeparatorValue(separator, {
+      value,
+      min: minimumWidth(left, value),
+      max: value + next - minimumWidth(right, next),
+    })
   }
 
   function beginPointerResize(event, table, headerCells, separator, boundaryIndex) {
@@ -125,7 +134,7 @@
 
     const move = (moveEvent) => {
       const resized = applyResize(state, boundaryIndex, moveEvent.clientX - startX)
-      updateSeparatorValue(separator, state, boundaryIndex, resized)
+      updateSeparatorValue(separator, resized)
     }
     const finish = () => {
       separator.classList.remove('is-active')
@@ -153,7 +162,7 @@
     event.preventDefault()
     const direction = event.key === 'ArrowLeft' ? -1 : 1
     const resized = applyResize(state, boundaryIndex, direction * KEYBOARD_RESIZE_STEP)
-    updateSeparatorValue(separator, state, boundaryIndex, resized)
+    updateSeparatorValue(separator, resized)
   }
 
   function enhanceTable(table) {
@@ -166,21 +175,33 @@
     }
 
     table.dataset.tableResizeReady = 'true'
+    const labels = headerCells.map(headerLabel)
     headerCells.slice(0, -1).forEach((cell, boundaryIndex) => {
       const separator = document.createElement('span')
       separator.className = 'table-column-resizer'
       separator.dataset.tableColumnResizer = String(boundaryIndex)
       separator.tabIndex = 0
+      separator.title = '拖动或按左右方向键调整列宽，双击或按 Enter 恢复整表默认列宽'
       separator.setAttribute('role', 'separator')
       separator.setAttribute('aria-orientation', 'vertical')
       separator.setAttribute(
         'aria-label',
-        `调整${headerLabel(cell, boundaryIndex)}与${headerLabel(headerCells[boundaryIndex + 1], boundaryIndex + 1)}的列宽`,
+        `调整${labels[boundaryIndex]}与${labels[boundaryIndex + 1]}的列宽`,
       )
+      const readValue = () => readSeparator(separator, cell, headerCells[boundaryIndex + 1])
+      const reset = (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        resetTable(table)
+        readValue()
+      }
+      separator.addEventListener('focus', readValue)
+      separator.addEventListener('dblclick', reset)
       separator.addEventListener('pointerdown', (event) => {
         beginPointerResize(event, table, headerCells, separator, boundaryIndex)
       })
       separator.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') return reset(event)
         resizeWithKeyboard(event, table, headerCells, separator, boundaryIndex)
       })
       cell.classList.add('table-column-resizable')

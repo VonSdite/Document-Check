@@ -243,3 +243,45 @@ test('前端脚本尚未就绪时，管理导航及终审列表也保持在视�
   }
   await expect(page.locator('.app-sidebar')).toBeAttached()
 })
+
+test('调整表格列宽保留操作空间，键盘和鼠标均可恢复整表默认宽度', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await page.goto('/tasks/1')
+  const table = page.locator('.report-table').first()
+  const acceptance = table.locator('th.report-acceptance-cell')
+  const edge = table.locator('th.report-status-cell').getByRole('separator')
+  const width = async () => (await acceptance.boundingBox())!.width
+  const initial = await width()
+  await edge.focus()
+  await expect(edge).toHaveAttribute('aria-valuenow', /^\d+$/)
+  for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowRight')
+  expect(await width()).toBeGreaterThanOrEqual(127)
+  await page.setViewportSize({ width: 1024, height: 800 })
+  expect(await width()).toBeGreaterThanOrEqual(127)
+  await page.keyboard.press('Enter')
+  await expect(table.locator('colgroup[data-table-resize-columns]')).toHaveCount(0)
+  expect(await width()).toBeCloseTo(initial, 0)
+
+  await page.setViewportSize({ width: 1440, height: 960 })
+  const description = table.locator('th.report-field-description')
+  const handle = description.getByRole('separator')
+  const before = (await description.boundingBox())!.width
+  await handle.scrollIntoViewIfNeeded()
+  const box = (await handle.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + 10)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2 + 18, box.y + 10, { steps: 4 })
+  await page.mouse.up()
+  expect((await description.boundingBox())!.width).toBeGreaterThan(before + 12)
+  await handle.dblclick()
+  await expect(table.locator('colgroup[data-table-resize-columns]')).toHaveCount(0)
+  expect((await description.boundingBox())!.width).toBeCloseTo(before, 0)
+
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await page.goto('/')
+  const line = page.locator('.task-file-line').filter({ hasText: 'VX120' }).first()
+  const name = await line.locator('.task-report-link').boundingBox()
+  const icon = await line.locator('.task-download-link').boundingBox()
+  expect(icon!.y).toBeLessThan(name!.y + name!.height)
+  expect(icon!.x).toBeGreaterThanOrEqual(name!.x + name!.width - 1)
+})
