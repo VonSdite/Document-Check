@@ -75,7 +75,10 @@ def register_task_cache_routes(app):
         if request.args.get("background") == "1":
             snapshot, ready = task_file_cache_snapshot_async(app)
         else:
-            snapshot = task_file_cache_snapshot(app)
+            try:
+                snapshot = task_file_cache_snapshot(app)
+            except TimeoutError:
+                return {"ready": False, "items": []}, 202
             ready = True
         items = []
         for item in snapshot["items"]:

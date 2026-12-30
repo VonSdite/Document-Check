@@ -2,7 +2,8 @@ import logging
 import os
 import threading
 import time
-from copy import deepcopy
+from concurrent.futures import Future
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from app.infrastructure.files import describe_failures, remove_file
 from app.infrastructure.files import (
     remove_empty_directory as cleanup_remove_empty_directory,
 )
-from app.persistence.connection import get_db, now_text
+from app.persistence.connection import close_db, get_db, now_text
 from app.persistence.settings import get_int_setting
 from app.tasks.files import TaskFilesBusy, task_file_guard
 from app.tasks.model_output import model_output_path
@@ -27,6 +28,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_TASK_FILE_RETENTION_DAYS = 0
 TASK_FILE_CLEANUP_BATCH_SIZE = 100
 TASK_FILE_CACHE_SNAPSHOT_TTL_SECONDS = 15
+TASK_FILE_CACHE_WAIT_SECONDS = 5
 _TASK_FILE_CACHE_STATE_INIT_LOCK = threading.Lock()
 
 
@@ -76,91 +78,103 @@ def cleanup_expired_task_files(app) -> int:
     return len(_cleanup_tasks(app, ids, cutoff=cutoff)["cleaned_ids"])
 
 
-def task_file_cache_snapshot(app, *, force: bool = False) -> dict:
-    """返回任务文件缓存快照，并在短时间内复用已计算结果。
-
-    该页面每分钟会刷新一次。快照计算涉及大量文件 stat 和元数据解析，
-    因此使用进程内短缓存，避免同一进程内的重复扫描。
-    """
-
-    state = _task_file_cache_state(app)
-    now = time.monotonic()
-    with state["lock"]:
-        if (
-            not force
-            and state["snapshot"] is not None
-            and now - state["cached_at"] < TASK_FILE_CACHE_SNAPSHOT_TTL_SECONDS
-        ):
-            return deepcopy(state["snapshot"])
-        snapshot = _build_task_file_cache_snapshot(app)
-        state["snapshot"] = snapshot
-        state["cached_at"] = time.monotonic()
-        return deepcopy(snapshot)
+@dataclass
+class _SnapshotCache:
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    snapshot: dict | None = None
+    cached_at: float = 0.0
+    generation: int = 0
+    building: Future | None = None
 
 
-def task_file_cache_snapshot_async(app) -> tuple[dict, bool]:
-    """非阻塞地获取快照；首次计算由后台线程完成。"""
-
-    state = _task_file_cache_state(app)
-    now = time.monotonic()
-    with state["lock"]:
-        if (
-            state["snapshot"] is not None
-            and now - state["cached_at"] < TASK_FILE_CACHE_SNAPSHOT_TTL_SECONDS
-        ):
-            return deepcopy(state["snapshot"]), True
-        if not state["building"]:
-            state["building"] = True
-            generation = state["generation"]
-            threading.Thread(
-                target=_build_task_file_cache_snapshot_background,
-                args=(app, generation),
-                daemon=True,
-                name="task-file-cache-snapshot",
-            ).start()
-        return _empty_task_file_cache_snapshot(), False
-
-
-def _task_file_cache_state(app) -> dict:
-    state = app.extensions.get("task_file_cache_snapshot")
-    if state is not None:
-        return state
+def _task_file_cache_state(app) -> _SnapshotCache:
     with _TASK_FILE_CACHE_STATE_INIT_LOCK:
         state = app.extensions.get("task_file_cache_snapshot")
         if state is None:
-            state = {
-                "lock": threading.RLock(),
-                "snapshot": None,
-                "cached_at": 0.0,
-                "building": False,
-                "generation": 0,
-            }
-            app.extensions["task_file_cache_snapshot"] = state
-    return state
+            state = app.extensions["task_file_cache_snapshot"] = _SnapshotCache()
+        return state
 
 
 def _invalidate_task_file_cache_snapshot(app) -> None:
     state = _task_file_cache_state(app)
-    with state["lock"]:
-        state["snapshot"] = None
-        state["cached_at"] = 0.0
-        state["generation"] += 1
+    with state.lock:
+        state.snapshot = None
+        state.generation += 1
 
 
-def _build_task_file_cache_snapshot_background(app, generation: int) -> None:
+def _copy_snapshot(snapshot: dict) -> dict:
+    return {**snapshot, "items": [dict(row) for row in snapshot["items"]]}
+
+
+def task_file_cache_snapshot(app, *, force: bool = False) -> dict:
+    """同步调用加入同一轮后台统计，等待超时时交给页面轮询。"""
+    deadline = time.monotonic() + TASK_FILE_CACHE_WAIT_SECONDS
+    while True:
+        snapshot, pending = _snapshot_or_refresh(app, force=force)
+        if snapshot is None:
+            snapshot = pending.result(timeout=max(0.0, deadline - time.monotonic()))
+        if snapshot is not None:
+            return _copy_snapshot(snapshot)
+        if time.monotonic() >= deadline:
+            raise TimeoutError("文件统计正在刷新")
+        force = False
+
+
+def task_file_cache_snapshot_async(app) -> tuple[dict, bool]:
+    """后台查询只读取已发布的快照。"""
+    snapshot, _ = _snapshot_or_refresh(app)
+    if snapshot is None:
+        return _empty_task_file_cache_snapshot(), False
+    return _copy_snapshot(snapshot), True
+
+
+def _snapshot_or_refresh(app, *, force=False):
     state = _task_file_cache_state(app)
+    with state.lock:
+        if (
+            not force
+            and state.snapshot is not None
+            and time.monotonic() - state.cached_at
+            < TASK_FILE_CACHE_SNAPSHOT_TTL_SECONDS
+        ):
+            return state.snapshot, None
+        if state.building is not None:
+            return None, state.building
+        generation = state.generation
+        pending = state.building = Future()
+
+    def refresh():
+        try:
+            with app.app_context():
+                try:
+                    snapshot = _build_task_file_cache_snapshot(app)
+                finally:
+                    close_db()
+        except Exception as exc:
+            with state.lock:
+                state.building = None
+            pending.set_exception(exc)
+            logger.exception("后台生成任务文件缓存快照失败")
+            return
+        with state.lock:
+            state.building = None
+            if state.generation == generation:
+                state.snapshot = snapshot
+                state.cached_at = time.monotonic()
+            else:
+                snapshot = None
+        pending.set_result(snapshot)
+
     try:
-        with app.app_context():
-            snapshot = _build_task_file_cache_snapshot(app)
-        with state["lock"]:
-            if state["generation"] == generation:
-                state["snapshot"] = snapshot
-                state["cached_at"] = time.monotonic()
-    except Exception:
-        logger.exception("后台生成任务文件缓存快照失败")
-    finally:
-        with state["lock"]:
-            state["building"] = False
+        threading.Thread(
+            target=refresh, daemon=True, name="task-file-cache-snapshot"
+        ).start()
+    except Exception as exc:
+        with state.lock:
+            state.building = None
+        pending.set_exception(exc)
+        raise
+    return None, pending
 
 
 def _empty_task_file_cache_snapshot() -> dict:
