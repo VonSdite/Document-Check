@@ -38,8 +38,8 @@ test('多选和全选后打包下载，刷新保留选择，取消任务仅参�
   await expect(page.locator('[data-bulk-delete-button]')).toBeEnabled()
 })
 
-test('下载错误可见且可重试，移动端工具栏保持可操作', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
+test('下载错误可见且可重试，下载按钮恢复可用状态', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/?keyword=批量报告验证')
   const button = page.locator('[data-bulk-download-button]')
   await page.locator('[data-bulk-task][data-task-status="completed"]').check()
@@ -56,7 +56,7 @@ test('下载错误可见且可重试，移动端工具栏保持可操作', async
   await expect(button).toBeEnabled()
   const box = await button.boundingBox()
   expect(box).not.toBeNull()
-  expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+  expect(box!.x + box!.width).toBeLessThanOrEqual(1280)
   await page.unroute('**/tasks/bulk-export')
   const downloaded = page.waitForEvent('download')
   await button.click()

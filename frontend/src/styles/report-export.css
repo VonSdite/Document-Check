@@ -19,6 +19,28 @@
   padding: 24px 0;
 }
 @media print {
+  html,
+  .report-table,
+  .report-table-media {
+    min-width: 0;
+  }
+  .report-table-wrap {
+    overflow: visible;
+  }
+  .report-table th,
+  .report-table td {
+    white-space: normal;
+  }
+  .report-table th {
+    width: auto;
+  }
+  .report-table .report-index-cell {
+    width: 6%;
+  }
+  .report-table .report-acceptance-cell {
+    width: 15%;
+  }
+
   body {
     background: #fff;
   }

@@ -5,7 +5,7 @@ import UiIcon from './UiIcon.vue'
 const props = defineProps<{
   open: boolean
   title: string
-  placement?: 'left' | 'center' | 'right'
+  placement?: 'center' | 'right'
   busy?: boolean
 }>()
 const emit = defineEmits<{ 'update:open': [value: boolean] }>()
@@ -38,7 +38,7 @@ onBeforeUnmount(() => dialog.value?.close())
   <dialog
     ref="dialog"
     class="ui-dialog"
-    :class="{ 'ui-dialog--left': placement === 'left', 'ui-dialog--right': placement === 'right' }"
+    :class="{ 'ui-dialog--right': placement === 'right' }"
     :aria-label="title"
     @cancel.prevent="close"
     @close="closed"

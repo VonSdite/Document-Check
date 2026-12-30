@@ -6,7 +6,7 @@
         <tr>
           <th class="report-index-cell">条目</th>
           {% for field, label in report_item_fields %}<th class="report-field-{{ field }}">{{ label }}</th>{% endfor %}
-          <th>忽略规则</th>
+          <th class="report-acceptance-cell">忽略规则</th>
         </tr>
       </thead>
       <tbody>
@@ -15,9 +15,9 @@
           <td class="report-index-cell"><span class="report-item-title">{{ item.index }}</span></td>
           {% for field, label in report_item_fields %}
           {% set field_value = item[field] %}
-          <td class="report-field report-field-{{ field }}" data-label="{{ label }}">{% include "_report_field_content.html" %}</td>
+          <td class="report-field report-field-{{ field }}">{% include "_report_field_content.html" %}</td>
           {% endfor %}
-          <td class="report-status-cell">规则 #{{ item.suppression_rule_id }}{% if item.suppression_similarity is defined %}<div class="subline">描述相似度 {{ (item.suppression_similarity * 100)|round(0)|int }}%</div>{% endif %}</td>
+          <td class="report-acceptance-cell">规则 #{{ item.suppression_rule_id }}{% if item.suppression_similarity is defined %}<div class="subline">描述相似度 {{ (item.suppression_similarity * 100)|round(0)|int }}%</div>{% endif %}</td>
         </tr>
         {% endfor %}
       </tbody>

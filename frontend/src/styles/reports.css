@@ -47,17 +47,6 @@
   min-width: 0;
 }
 
-@media (max-width: 900px) {
-  .filter-bar.final-review-queue-filter {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .final-review-queue-filter > label:last-of-type,
-  .final-review-queue-filter > button {
-    grid-column: 1 / -1;
-  }
-}
-
 .report-toolbar {
   display: flex;
   align-items: center;
@@ -130,38 +119,6 @@
 .report-export-actions:empty {
   display: none;
 }
-@media (max-width: 720px) {
-  .report-toolbar {
-    margin-bottom: var(--space-3);
-    gap: 6px;
-  }
-  .report-toolbar .report-back-button,
-  .report-toolbar .report-export-button,
-  .report-toolbar .secondary-button {
-    padding: 6px;
-    font-size: var(--text-xs);
-    min-height: 40px;
-    gap: 4px;
-    flex: 1 0 auto;
-  }
-  .report-export-actions {
-    flex-basis: 100%;
-    justify-content: stretch;
-    gap: 6px;
-  }
-  .report-import-form {
-    flex: 1 0 auto;
-  }
-  .report-toolbar .report-action-icon {
-    width: 14px;
-    height: 14px;
-  }
-}
-@media (max-width: 365px) {
-  .report-toolbar .report-action-icon {
-    display: none;
-  }
-}
 
 .report-action-icon {
   width: 16px;
@@ -174,9 +131,6 @@
   stroke-width: 1.8;
 }
 
-.report-status-panel {
-  container: report-status / inline-size;
-}
 .report-status-panel .panel-head {
   align-items: center;
   margin-bottom: 0;
@@ -276,6 +230,9 @@
   width: 126px;
 }
 
+.report-suppression-table .task-actions {
+  flex-wrap: wrap;
+}
 .report-suppression-table td {
   overflow-wrap: anywhere;
 }
@@ -398,33 +355,8 @@
 .report-document-groups-meta {
   grid-column: 1/-1;
 }
-@container report-status (min-width: 710px) {
-  .report-file-meta {
-    grid-column: span 2;
-  }
-}
-@container report-status (max-width:500px) {
-  .report-meta-list {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
-    padding-top: var(--space-3);
-  }
-  .report-meta-list .subline {
-    display: inline;
-    margin-left: 6px;
-  }
-  .report-meta-list .report-document-groups-meta {
-    display: block;
-  }
-  .report-file-meta {
-    order: -1;
-  }
-  .report-file-access {
-    order: -1;
-  }
-  .report-meta-list .source-file-download-link {
-    min-height: 34px;
-  }
+.report-file-meta {
+  grid-column: span 2;
 }
 .report-document-groups {
   display: grid;
@@ -701,25 +633,6 @@
   }
 }
 
-@container report-summary (max-width: 599px) {
-  .report-counts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .report-counts span {
-    padding: 6px 8px;
-  }
-  .report-filter-field {
-    flex: 1 1 160px;
-  }
-
-  .report-filters select {
-    flex: 1;
-    width: auto;
-    min-width: 0;
-  }
-}
-
 .report-limit-notice {
   margin: 0 0 14px;
   padding: 10px 12px;
@@ -737,23 +650,23 @@
 }
 
 .report-table-wrap {
+  scroll-padding-right: 138px;
   width: 100%;
   overflow-x: auto;
-  container: report-list / inline-size;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
 }
 
 .report-table {
-  min-width: 0;
+  min-width: 1090px;
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
 }
 
 .report-table-media {
-  min-width: 0;
+  min-width: 708px;
 }
 
 .report-video-panel {
@@ -802,12 +715,12 @@
 }
 
 .report-status-cell {
-  width: 7%;
+  width: 76px;
   white-space: nowrap;
 }
 
 .report-acceptance-cell {
-  width: 15%;
+  width: 138px;
 }
 
 .report-item-title {
@@ -1052,15 +965,15 @@
 }
 
 .report-field-severity_label {
-  width: 4.5%;
+  width: 62px;
 }
 
 .report-field-confidence_label {
-  width: 4.5%;
+  width: 76px;
 }
 
 .report-field-category {
-  width: 6%;
+  width: 74px;
 }
 
 .report-table .report-field-severity_label,
@@ -1070,7 +983,7 @@
 }
 
 .report-field-location {
-  width: 11%;
+  width: 9%;
 }
 
 .report-field-excerpt {
@@ -1078,7 +991,7 @@
 }
 
 .report-field-description {
-  width: 14%;
+  width: auto;
 }
 
 .report-field-suggestion {
@@ -1086,11 +999,11 @@
 }
 
 .report-field-impact {
-  width: 9%;
+  width: 8%;
 }
 
 .report-field-media_summary {
-  width: 74%;
+  width: auto;
 }
 
 .report-cell-text {
@@ -1225,7 +1138,6 @@
 }
 
 .report-review-entry {
-  container-type: inline-size;
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-group);
@@ -1442,211 +1354,6 @@
   margin-left: var(--space-2);
 }
 
-@container (max-width: 920px) {
-  .report-entry-body {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .report-entry-evidence {
-    grid-column: 1 / -1;
-  }
-
-  .report-entry-body-media {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@container (max-width: 700px) {
-  .report-entry-reviews {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .report-review-stage + .report-review-stage {
-    padding-top: var(--space-5);
-    border-top: 1px solid var(--divider);
-  }
-}
-
-@container (max-width: 520px) {
-  .report-entry-body,
-  .report-review-stage .stack-form {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .report-entry-header,
-  .report-entry-body,
-  .report-entry-reviews,
-  .report-history-row {
-    padding: var(--space-4);
-  }
-}
 .source-review-trigger {
   margin-top: var(--space-2);
-}
-
-/* 窄屏阅读保持同一条目的上下文、证据和初审控件相邻。 */
-@container report-list (max-width: 935px) {
-  .report-table,
-  .report-table > tbody {
-    display: block;
-    width: 100%;
-    min-width: 0;
-  }
-  .report-table > :is(colgroup, thead) {
-    display: none;
-  }
-  .report-table > tbody > .report-item {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: start;
-    gap: 12px 16px;
-    padding: var(--space-4);
-    border-bottom: 1px solid var(--divider);
-    background: var(--surface);
-    scroll-margin-top: 72px;
-  }
-  .report-table > tbody > .report-item:last-child {
-    border-bottom: 0;
-  }
-  .report-table > tbody > .report-item > td {
-    display: block;
-    grid-column: 1/-1;
-    text-align: left;
-    min-width: 0;
-    width: auto;
-    padding: 0;
-    border: none;
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
-  .report-table > tbody > .report-item > .report-index-cell {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    grid-area: 1/1;
-  }
-  .report-table .report-item-title::before {
-    content: '条目 ';
-  }
-  .report-table .report-item-source {
-    margin-top: 0;
-  }
-  .report-table .report-item-source-content {
-    position: static;
-    max-width: 100%;
-  }
-  .report-table > tbody > .report-item > .report-index-cell:has(details[open]) {
-    grid-column: 1/-1;
-    display: grid;
-  }
-  .report-table > tbody > .report-item > .report-status-cell {
-    grid-area: 1/2;
-    justify-self: end;
-    text-align: right;
-  }
-  .report-table .report-item-type-badge {
-    width: auto;
-    padding: 4px 12px;
-    font-size: var(--text-xs);
-    border-radius: var(--radius-pill);
-  }
-  .report-table > tbody > .report-item > .report-field {
-    display: grid;
-    gap: var(--space-1);
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: start;
-  }
-  .report-table > tbody > .report-item > .report-field:has(> .report-empty-cell:only-child) {
-    display: none;
-  }
-  .report-table
-    > tbody
-    > .report-item
-    > :is(
-      .report-field-severity_label,
-      .report-field-confidence_label,
-      .report-field-category,
-      .report-field-location
-    ) {
-    grid-column: span 1;
-  }
-  .report-table .report-field > * {
-    min-width: 0;
-    max-width: 100%;
-  }
-  .report-table td[data-label]::before {
-    content: attr(data-label);
-    display: block;
-    font-size: var(--text-xs);
-    color: var(--muted);
-    line-height: 1.55;
-  }
-  .report-table > tbody > .report-item > .report-field-description {
-    order: -1;
-  }
-  .report-table > tbody > .report-item > .report-field-excerpt .report-cell-text {
-    padding: 8px 10px;
-    border-left: 3px solid var(--border);
-    background: var(--surface-soft);
-    width: 100%;
-  }
-  .report-table > tbody > .report-item > .report-acceptance-cell {
-    border-top: 1px solid var(--divider);
-    padding-top: var(--space-3);
-  }
-  .report-acceptance-cell .report-radio-group {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    margin-top: 6px;
-  }
-  .report-acceptance-cell .rejection-controls {
-    grid-column: 1/-1;
-  }
-  .report-table .report-radio-option {
-    justify-content: center;
-    gap: 4px;
-    min-height: max(var(--control-sm), 40px);
-    padding: 4px 2px;
-    border-color: var(--border);
-  }
-  .report-table .report-radio-option:has(input:checked) {
-    border-color: var(--link);
-  }
-}
-@container report-list (max-width:370px) {
-  .report-table > tbody > .report-item {
-    padding: var(--space-3);
-    gap: var(--space-2);
-  }
-  .report-table .report-radio-option {
-    font-size: var(--text-xs);
-  }
-}
-@media (max-width: 720px) {
-  .report-status-panel.panel,
-  .report-classification-summary.panel,
-  .result-panel.panel,
-  [data-report-audit] > .panel {
-    padding: var(--space-4);
-    margin-bottom: var(--space-3);
-  }
-  [data-report-audit] h1 {
-    font-size: 19px;
-    overflow-wrap: anywhere;
-    margin: 0 0 var(--space-3);
-  }
-  .report-status-panel .panel-head > div {
-    display: grid;
-  }
-  .report-status-panel .panel-head p {
-    font-size: var(--text-xs);
-  }
-  .result-panel .check-title {
-    overflow-wrap: anywhere;
-  }
-  .report-table .report-cell-text {
-    font-size: var(--text-base);
-  }
-  .report-toolbar .secondary-button {
-    min-width: 0;
-  }
 }

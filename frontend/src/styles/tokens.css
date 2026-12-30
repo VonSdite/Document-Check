@@ -116,14 +116,6 @@
   --shadow-dialog: 0 24px 80px rgb(20 20 25 / 24%);
 }
 
-@media (pointer: coarse) {
-  :root {
-    --control: 44px;
-    --control-sm: 44px;
-    --control-xs: 44px;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion: 0ms;

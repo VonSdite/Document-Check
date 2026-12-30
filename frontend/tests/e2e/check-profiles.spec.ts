@@ -108,17 +108,17 @@ test('方案从检查项池勾选组合，池中提示词集中维护', async ({
   await expect(page).toHaveURL(/profile_id=default/)
   await page.locator('[data-profile-switch]').selectOption('software')
   await expect(page).toHaveURL(/profile_id=software/)
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 1280, height: 800 })
   await page.getByRole('button', { name: '切换主题' }).click()
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     .toBe(true)
-  await page.screenshot({ path: testInfo.outputPath('check-profiles-mobile.png'), fullPage: true })
+  await page.screenshot({ path: testInfo.outputPath('check-profiles-1280.png'), fullPage: true })
   await page.getByRole('link', { name: '检查项池', exact: true }).click()
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     .toBe(true)
-  await page.screenshot({ path: testInfo.outputPath('check-pool-mobile.png'), fullPage: true })
+  await page.screenshot({ path: testInfo.outputPath('check-pool-1280.png'), fullPage: true })
 })
 
 test('其他检查页面使用系统检查项且不展示方案选择', async ({ page }, testInfo) => {
@@ -140,17 +140,17 @@ test('其他检查页面使用系统检查项且不展示方案选择', async ({
     await page.locator(`[data-prompt-tab=${type}]`).click()
     await expect(page.locator(`[data-prompt-panel=${type}]`)).toBeVisible()
   }
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 1280, height: 800 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.screenshot({
-    path: testInfo.outputPath('system-check-settings-mobile.png'),
+    path: testInfo.outputPath('system-check-settings-1280.png'),
     fullPage: true,
   })
 })
 
 test('排序保存冲突保留未提交的提示词，按钮和快捷键移动同一条目', async ({ page }) => {
   await page.goto('/__frontend__/admin')
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/admin/rules?tab=items')
   const table = page.locator('[data-check-item-table]')
   const order = () =>

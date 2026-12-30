@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useId } from 'vue'
+import { computed, ref, useId } from 'vue'
 import UiIcon from './UiIcon.vue'
 const props = defineProps<{
   modelValue: string[]
@@ -10,16 +10,9 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string[]] }>()
 const group = useId()
-const narrow = window.matchMedia?.('(max-width: 640px)')
-const compact = ref(narrow?.matches ?? false)
-const expanded = ref<boolean>()
+const expanded = ref(true)
 const collapsible = computed(() => props.readonly && props.options.length > 0)
-const showChecks = computed(() => !collapsible.value || (expanded.value ?? !compact.value))
-function resize() {
-  compact.value = Boolean(narrow?.matches)
-}
-narrow?.addEventListener('change', resize)
-onBeforeUnmount(() => narrow?.removeEventListener('change', resize))
+const showChecks = computed(() => !collapsible.value || expanded.value)
 function change(values: string[], value: string, checked: boolean) {
   emit('update:modelValue', checked ? [...values, value] : values.filter((item) => item !== value))
 }

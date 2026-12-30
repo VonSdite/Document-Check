@@ -113,26 +113,3 @@
   flex-shrink: 0;
   font-size: var(--text-sm);
 }
-@media (max-width: 760px) {
-  .guide-layout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-4);
-  }
-  .guide-index {
-    margin: 0;
-    display: flex;
-    gap: var(--space-1);
-    flex-wrap: wrap;
-    padding: var(--space-3);
-  }
-  .guide-index div {
-    display: contents;
-  }
-  .guide-index h2 {
-    display: none;
-  }
-  .guide-index a {
-    padding: var(--space-2);
-    font-size: var(--text-sm);
-  }
-}

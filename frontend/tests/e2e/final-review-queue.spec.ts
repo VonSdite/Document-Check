@@ -51,19 +51,15 @@ test('报告终审按任务类型组合筛选，分页保留条件并兼容普�
     await expect(page.getByRole('combobox', { name: '每页条数' })).toHaveValue('50')
     await page.screenshot({ path: testInfo.outputPath('final-review-filter-desktop.png') })
 
-    await page.setViewportSize({ width: 768, height: 900 })
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    await form.screenshot({ path: testInfo.outputPath('final-review-filter-tablet.png') })
-
     await page.getByRole('button', { name: '切换主题' }).click()
-    await page.setViewportSize({ width: 390, height: 844 })
+    await page.setViewportSize({ width: 1280, height: 800 })
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await type.selectOption('video_check')
     await form.getByRole('button', { name: '筛选', exact: true }).click()
     await expect(rows).toHaveCount(1)
     await expect(type).toHaveValue('video_check')
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    await page.screenshot({ path: testInfo.outputPath('final-review-filter-mobile-dark.png') })
+    await page.screenshot({ path: testInfo.outputPath('final-review-filter-dark.png') })
 
     expect((await page.request.post('/__frontend__/review-fixture')).ok()).toBe(true)
     await page.goto('/__frontend__/review-identity/final-reviewer')

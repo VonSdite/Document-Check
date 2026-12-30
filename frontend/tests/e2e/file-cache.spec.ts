@@ -1,8 +1,7 @@
-import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 
 test('文件清理按需加载，后台刷新不覆盖新选择，跨页确认只提交一次', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 1280, height: 800 })
   const items = Array.from({ length: 101 }, (_, i) => ({
     id: i + 1,
     title: '检查文件 ' + (i + 1),
@@ -60,17 +59,7 @@ test('文件清理按需加载，后台刷新不覆盖新选择，跨页确认�
   await expect(rows).toHaveCount(50)
   const wrap = modal.locator('[data-task-cache-table-wrap]')
   expect(await wrap.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
-  await page.setViewportSize({ width: 320, height: 844 })
-  expect(await wrap.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
-  if (process.env.REVIEW_LAYOUT && /^[\w-]+$/.test(process.env.REVIEW_LAYOUT)) {
-    await page.screenshot({
-      path: join(
-        process.env.DOCUMENTCHECK_TEST_DIR || '../tmp',
-        `layout-review/${process.env.REVIEW_LAYOUT}/cache-320.png`,
-      ),
-      animations: 'disabled',
-    })
-  }
+  await expect(modal.locator('.task-cache-table thead')).toBeVisible()
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await expect.poll(() => detailsCount).toBe(2)
   await rows.first().check()

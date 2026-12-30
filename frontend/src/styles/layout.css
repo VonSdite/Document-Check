@@ -15,11 +15,8 @@
 html[data-sidebar='collapsed'] {
   --app-sidebar-width: 72px;
 }
-html[data-sidebar='mobile'] {
-  --app-sidebar-width: 0px;
-}
 html {
-  min-width: 320px;
+  min-width: 1024px;
   background: var(--background);
 }
 body {
@@ -59,28 +56,6 @@ textarea {
   max-width: 100%;
   min-width: 0;
   overflow-x: auto;
-}
-@media (max-width: 900px) {
-  #app-navigation .topbar-inner {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-  #app-navigation .topbar-account {
-    grid-column: 2;
-  }
-  #app-navigation .topbar .nav {
-    grid-row: 2;
-    grid-column: 1 / -1;
-    justify-self: stretch;
-  }
-}
-@media (max-width: 520px) {
-  #app-navigation .topbar .admin-tag,
-  #app-navigation .topbar .nav-avatar {
-    display: none;
-  }
-  #app-navigation .topbar-account {
-    gap: 2px;
-  }
 }
 .page-title {
   margin: 0 0 20px;
@@ -303,27 +278,6 @@ html[data-sidebar='collapsed'] .logout-form .ui-button {
 .app-skip-link:focus {
   top: 8px;
 }
-.app-mobile-header {
-  position: sticky;
-  top: 0;
-  z-index: var(--z-header);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  height: 58px;
-  padding: 8px 12px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--divider);
-}
-.app-mobile-account {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  border-top: 1px solid var(--divider);
-  padding-top: 16px;
-  margin-top: 20px;
-}
 .ui-button,
 .primary-button,
 .secondary-button,
@@ -462,6 +416,26 @@ tbody tr:nth-child(even):hover {
 tbody tr:nth-child(even) {
   background: var(--surface);
 }
+@media screen {
+  .task-table-wrap tr > .right:last-child,
+  .provider-table tr > .right:last-child,
+  .report-table tr > .report-acceptance-cell {
+    position: sticky;
+    right: 0;
+    z-index: 5;
+    box-shadow:
+      -1px 0 var(--divider),
+      -5px 0 7px -5px color-mix(in srgb, var(--text) 28%, transparent);
+  }
+  :is(.task-table-wrap, .provider-table) tr > td.right:last-child,
+  .report-table tr > td.report-acceptance-cell {
+    background: var(--surface);
+  }
+  :is(.task-table-wrap, .provider-table) tr:hover > td.right:last-child,
+  .report-table tr:hover > td.report-acceptance-cell {
+    background: var(--hover);
+  }
+}
 .strong-link {
   color: var(--text);
   font-weight: 500;
@@ -551,22 +525,6 @@ tbody tr:nth-child(even) {
   justify-content: flex-end;
   border-top: 1px solid var(--divider);
 }
-.ui-dialog--left {
-  margin: 0;
-  height: 100dvh;
-  max-height: 100dvh;
-  width: min(310px, calc(100vw - 40px));
-  border-radius: 0;
-}
-.ui-dialog--left .ui-dialog-card {
-  max-height: 100dvh;
-  min-height: 100dvh;
-}
-.ui-dialog--left .ui-dialog-content {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-}
 .ui-dialog--right {
   margin: 0 0 0 auto;
   height: 100dvh;
@@ -651,54 +609,6 @@ tbody tr:nth-child(even) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@media (max-width: 900px) {
-  :root {
-    --app-sidebar-width: 0px;
-  }
-  .page {
-    margin-left: 0;
-    padding: 20px 16px;
-  }
-  .page-title {
-    flex-wrap: wrap;
-  }
-  .form-grid,
-  .settings-concurrency-fields,
-  .settings-network-form {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .modal {
-    width: calc(100vw - 24px);
-  }
-}
-@media (max-width: 600px) {
-  .page {
-    padding: 18px 12px;
-  }
-  .page-title h1 {
-    font-size: 22px;
-  }
-  .form-grid,
-  .settings-concurrency-fields,
-  .settings-network-form {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .metric {
-    padding: 14px;
-  }
-  .settings-concurrency-form,
-  .settings-section {
-    min-width: 0;
-  }
-  .flash-stack {
-    left: 12px;
-    right: 12px;
-    max-width: none;
-  }
-  .ui-dialog-content {
-    padding: 16px;
-  }
-}
 .app-nav.nav {
   border: 0;
   border-radius: 0;
@@ -709,44 +619,4 @@ tbody tr:nth-child(even) {
 .check-chip,
 label {
   font-weight: var(--weight-label);
-}
-@media (max-width: 900px) {
-  .filter-bar label {
-    min-width: 0;
-  }
-  .report-suppression-toolbar,
-  .settings-ip-username-form,
-  .overview-filter {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .report-suppression-toolbar > label,
-  .settings-ip-username-form > label,
-  .overview-filter > label {
-    min-width: 0;
-  }
-  .overview-filter-actions {
-    grid-column: 1 / -1;
-    flex-wrap: wrap;
-  }
-  .settings-network-form > .settings-network-mode-field,
-  .settings-network-form > .settings-network-proxy-field,
-  .settings-network-form[data-network-proxy-mode] > .settings-network-toggle,
-  .settings-network-form > .settings-network-save-button {
-    grid-column: auto;
-    min-width: 0;
-  }
-}
-@media (max-width: 600px) {
-  .report-suppression-toolbar,
-  .settings-ip-username-form,
-  .overview-filter {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .report-suppression-summary {
-    justify-content: flex-start;
-  }
-  .settings-task-cache-details,
-  .settings-task-cache-actions {
-    flex-wrap: wrap;
-  }
 }

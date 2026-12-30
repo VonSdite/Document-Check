@@ -95,7 +95,7 @@ console 和普通用户的页面及接口响应使用 `Cache-Control: no-store`�
 
 `tests/test_permissions_ui.js` 使用 Node.js 验证勾选联动、自动保存、连续点击、失败恢复与多用户独立保存。`tests/test_task_list_ui.js` 验证权限变化后的手动刷新与页面同步。
 
-`tests/test_user_domains.py` 验证领域复用、输入约束、身份隔离、独立保存、事务回滚、筛选分页及数据库初始化。前端组件与浏览器测试覆盖标签编辑、失败重试、取消请求、刷新保留和移动端操作。
+`tests/test_user_domains.py` 验证领域复用、输入约束、身份隔离、独立保存、事务回滚、筛选分页及数据库初始化。前端组件与浏览器测试覆盖标签编辑、失败重试、取消请求、刷新保留和键盘操作。
 
 ```bash
 uv run python -m unittest tests.test_user_domains tests.test_permissions tests.test_cookie_session_routes tests.test_routes tests.test_architecture

@@ -149,7 +149,6 @@ table {
   outline: 0;
   background: transparent;
   cursor: col-resize;
-  touch-action: none;
 }
 
 .table-column-resizer::before {

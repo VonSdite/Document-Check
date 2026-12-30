@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 
-test('各工作区在桌面和窄屏下把滚动限制在内容容器中', async ({ page }) => {
+test('各工作区在桌面窗口下使用统一侧栏并把表格滚动限制在容器内', async ({ page }) => {
   test.setTimeout(90_000)
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -27,13 +27,12 @@ test('各工作区在桌面和窄屏下把滚动限制在内容容器中', async
   for (const [name, path] of pages) {
     await page.setViewportSize({ width: 1440, height: 960 })
     await page.goto(path)
-    if (name !== 'login')
-      await expect(page.locator('.app-sidebar, .app-mobile-header')).toBeAttached()
+    if (name !== 'login') await expect(page.locator('.app-sidebar')).toBeAttached()
     if (['tasks', 'comparison', 'language', 'images', 'videos', 'admin'].includes(name)) {
       await expect(page.locator('.ui-task-composer')).toBeVisible()
     }
-    for (const width of [1440, 1024, 390, 320]) {
-      await page.setViewportSize({ width, height: width > 900 ? 960 : 844 })
+    for (const width of [1440, 1024, 1280, 1920]) {
+      await page.setViewportSize({ width, height: width === 1024 ? 768 : 960 })
       await page.evaluate(async () => {
         await document.fonts.ready
         await new Promise(requestAnimationFrame)
@@ -41,41 +40,49 @@ test('各工作区在桌面和窄屏下把滚动限制在内容容器中', async
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       )
-      if (width <= 390) {
-        for (const list of await page.locator('.record-list').all()) {
-          expect
-            .soft(await list.evaluate((el) => el.scrollWidth - el.clientWidth), name + ' ' + width)
-            .toBeLessThanOrEqual(1)
-        }
-      }
-      if (name === 'report' && width <= 390) {
-        const table = page.locator('.report-table-wrap').first()
+      if (name !== 'login') {
+        await expect(page.locator('.app-sidebar')).toBeVisible()
         expect(
-          await table.evaluate((node) => node.scrollWidth - node.clientWidth),
-        ).toBeLessThanOrEqual(1)
-        const download = page.locator('.source-file-download-link')
-        expect(
-          await download.evaluate((node) => node.scrollWidth - node.clientWidth),
-        ).toBeLessThanOrEqual(1)
-        const choice = table.getByRole('radio', { name: '不认可', exact: true }).first()
-        const rect = await choice.boundingBox()
-        expect(rect).not.toBeNull()
-        expect(rect!.x + rect!.width).toBeLessThanOrEqual(width)
+          await page.locator('main.page').evaluate((el) => el.getBoundingClientRect().left),
+        ).toBeGreaterThanOrEqual(70)
       }
-      if (width <= 390 && (name === 'tasks' || name === 'admin')) {
+      if (name === 'report') {
+        const table = page.locator('.report-table').first()
+        await expect(table.locator('thead')).toBeVisible()
+        const head = table.locator('th.report-field-confidence_label')
+        expect((await head.boundingBox())!.width).toBeGreaterThanOrEqual(70)
+        const acceptance = table.locator('td.report-acceptance-cell').first()
+        const bounds = await acceptance.boundingBox()
+        expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width)
+        await expect(table.locator('tbody tr').first()).toHaveCSS('display', 'table-row')
+        await expect(
+          table.getByRole('radio', { name: '不认可', exact: true }).first(),
+        ).toBeVisible()
+      }
+      if (name === 'tasks' || name === 'admin') {
         await expect(page.getByRole('button', { name: '提交检查', exact: true })).toBeInViewport({
           ratio: 1,
         })
-        const table = page.locator('.task-table-wrap')
-        expect(await table.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
         const row = page.locator('[data-task-id]').first()
+        await expect(row).toHaveCSS('display', 'table-row')
         await expect(row.locator('.task-status-cell')).toBeVisible()
-        await expect(row.locator('.task-view-action')).toBeVisible()
-        await expect(row.locator('.task-download-link')).toHaveCSS('opacity', '1')
+        if (name === 'tasks') {
+          const list = page.locator('.task-table-wrap')
+          expect(
+            await list.evaluate((node) => node.scrollWidth - node.clientWidth),
+          ).toBeLessThanOrEqual(1)
+        }
+        const view = row.locator('.task-view-action')
+        await expect(view).toBeVisible()
+        expect((await row.locator('.task-file-cell').boundingBox())!.width).toBeGreaterThanOrEqual(
+          180,
+        )
+        const box = await view.boundingBox()
+        expect(box!.x + box!.width).toBeLessThanOrEqual(width)
       }
       expect.soft(overflow, '/' + name + ' ' + width + 'px').toBeLessThanOrEqual(1)
       if (process.env.REVIEW_LAYOUT && /^[\w-]+$/.test(process.env.REVIEW_LAYOUT)) {
-        if (width === 1440 || width === 390)
+        if (width === 1440 || width === 1024)
           await page.screenshot({
             path: join(
               process.env.DOCUMENTCHECK_TEST_DIR || '../tmp',
@@ -90,19 +97,22 @@ test('各工作区在桌面和窄屏下把滚动限制在内容容器中', async
   expect(errors).toEqual([])
 })
 
-test('移动端切换方案、跳过无效文件和清空筛选时保留有效草稿', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
+test('切换方案、跳过无效文件和清空筛选时保留有效草稿', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/')
   const form = page.locator('.ui-task-composer')
   const profile = form.locator('select[name=profile_id]')
   await profile.selectOption('software')
   await page.goto('/?profile_id=default')
   await expect(profile).toHaveValue('default')
+  const first = form.locator('.check-chip').first()
+  await expect(first).toBeVisible()
+  await form.getByRole('button', { name: '收起检查项' }).click()
+  await expect(first).not.toBeVisible()
   const toggle = form.getByRole('button', { name: '展开检查项' })
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await toggle.click()
-  await expect(form.locator('.check-chip').first()).toBeVisible()
-  await form.getByRole('button', { name: '收起检查项' }).click()
+  await expect(first).toBeVisible()
   const upload = form.locator('[type=file]')
   await upload.setInputFiles({
     name: '待核实.PDF',
@@ -128,8 +138,8 @@ test('移动端切换方案、跳过无效文件和清空筛选时保留有效�
   expect(await upload.evaluate((el: HTMLInputElement) => el.validationMessage)).toBe('请选择文档。')
 })
 
-test('管理表单在窄屏可直接操作，确认删除默认聚焦取消并恢复焦点', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
+test('管理表单支持键盘操作，确认删除默认聚焦取消并恢复焦点', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/models')
   const row = page.locator('.provider-table tbody tr').first()
   const remove = row.getByRole('button', { name: '删除' })
@@ -145,8 +155,8 @@ test('管理表单在窄屏可直接操作，确认删除默认聚焦取消并�
   await expect(page.locator('#provider-modal-new [data-model-editor]')).not.toHaveAttribute(
     'data-component-ready',
   )
-  for (const width of [1440, 390, 320]) {
-    await page.setViewportSize({ width, height: width > 900 ? 960 : 844 })
+  for (const width of [1440, 1024, 1280]) {
+    await page.setViewportSize({ width, height: width === 1024 ? 768 : 960 })
     await page.evaluate(() => new Promise(requestAnimationFrame))
     for (const node of [
       dialog.locator('.modal-card'),
@@ -175,7 +185,7 @@ test('管理表单在窄屏可直接操作，确认删除默认聚焦取消并�
   await page.goto('/admin/permissions')
   const first = page.locator('[data-permission-user]').first()
   await expect(first.locator('input[name="permissions"]').last()).toBeVisible()
-  await expect(first.locator('.permission-choice label span').last()).toBeVisible()
+  await expect(page.locator('.permission-table thead')).toBeVisible()
   await page.getByLabel('选择本页全部用户').check()
   await expect(first.locator('[data-user-domain-select] input')).toBeChecked()
 })
@@ -201,9 +211,9 @@ test('管理设置收到无效响应时恢复上一次保存值并提示失败',
   await expect(editor).toHaveValue(value)
 })
 
-test('前端脚本尚未就绪时，移动端管理导航及终审列表也保持在视口内', async ({ page }) => {
+test('前端脚本尚未就绪时，管理导航及终审列表也保持在视口内', async ({ page }) => {
   await page.goto('/__frontend__/admin')
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 1280, height: 800 })
   let resume!: () => void
   const ready = new Promise<void>((resolve) => {
     resume = resolve
@@ -216,9 +226,9 @@ test('前端脚本尚未就绪时，移动端管理导航及终审列表也保�
     await page.goto('/admin/final-reviews', { waitUntil: 'commit' })
     await expect(page.locator('#app-navigation .topbar')).toBeVisible()
     await expect(page.locator('.final-review-queue-table')).toBeVisible()
-    await expect(page.locator('.record-list')).toHaveCSS('container-type', 'inline-size')
-    for (const width of [390, 320, 768, 1280]) {
-      await page.setViewportSize({ width, height: 844 })
+    await expect(page.locator('.table-wrap').first()).toHaveCSS('overflow-x', 'auto')
+    for (const width of [1024, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 800 })
       expect
         .soft(
           await page.evaluate(
@@ -231,5 +241,5 @@ test('前端脚本尚未就绪时，移动端管理导航及终审列表也保�
   } finally {
     resume()
   }
-  await expect(page.locator('.app-sidebar, .app-mobile-header')).toBeAttached()
+  await expect(page.locator('.app-sidebar')).toBeAttached()
 })

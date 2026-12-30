@@ -14,7 +14,7 @@
 </section>
 
 <section class="panel">
-  <div class="table-wrap record-list">
+  <div class="table-wrap">
     <table class="provider-table">
       <thead>
         <tr>
@@ -39,8 +39,8 @@
             <strong>{{ provider.name }}</strong>
             <div class="subline">更新 {{ provider.updated_at }}</div>
           </td>
-          <td class="provider-api-cell" data-label="API 地址">{{ provider.api_base }}</td>
-          <td data-label="模型 ID">
+          <td class="provider-api-cell">{{ provider.api_base }}</td>
+          <td>
             {% set provider_models = models_by_provider[provider.id] %}
             <div class="provider-model-group" data-provider-model-group>
               <div class="model-chips" id="provider-model-list-{{ provider.id }}" data-provider-model-list>
@@ -70,7 +70,7 @@
               {% endif %}
             </div>
           </td>
-          <td class="provider-limits">
+          <td>
             读取 {{ provider.request_timeout or 600 }} 秒
             <div class="subline">连接 {{ model_connect_timeout }} 秒</div>
             <div class="subline">{{ provider.max_input_chars or 500000 }} 字</div>

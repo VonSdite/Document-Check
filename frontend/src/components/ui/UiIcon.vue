@@ -18,7 +18,6 @@ const paths: Record<string, string> = {
   users:
     'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M16 3a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-4 M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
   shield: 'M12 2l8 4v6c0 5-8 10-8 10S4 17 4 12V6z M8 12l3 3 5-6',
-  menu: 'M4 6h16 M4 12h16 M4 18h16',
   collapse: 'M4 3h16v18H4z M9 3v18 M16 9l-3 3 3 3',
   expand: 'M4 3h16v18H4z M9 3v18 M13 9l3 3-3 3',
   sun: 'M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1 1 M18 18l1 1 M5 19l1-1 M18 6l1-1 M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0',

@@ -43,7 +43,7 @@ test('上传 Skill、查看参考资料、更新版本并加入方案提交', as
   expect(await editor.locator('.skill-package-summary').textContent()).not.toBe(originalVersion)
   await editor.getByText('文件清单与检查内容', { exact: true }).click()
   await expect(editor.locator('[data-skill-preview]')).toHaveValue(/更新后的接口标准/)
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 1280, height: 800 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   for (const control of [
     editor.locator('[data-skill-file]'),
@@ -53,9 +53,9 @@ test('上传 Skill、查看参考资料、更新版本并加入方案提交', as
     const bounds = await control.boundingBox()
     expect(bounds).not.toBeNull()
     expect(bounds!.x).toBeGreaterThanOrEqual(0)
-    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390)
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(1280)
   }
-  await page.screenshot({ path: testInfo.outputPath('skill-package-mobile.png'), fullPage: true })
+  await page.screenshot({ path: testInfo.outputPath('skill-package-1280.png'), fullPage: true })
 
   await page.goto('/admin/rules?profile_id=software')
   const configured = page.locator(`[name=profile_checks][value="${id}"]`)

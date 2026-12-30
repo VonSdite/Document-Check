@@ -52,7 +52,7 @@ Windows PowerShell 7 可使用 `npm.cmd` 调用相同命令。生产资源随源
 
 单文档报告通过 `features/reports/SourceReview.vue` 提供原文核实侧栏，复用 `UiDialog` 的右侧布局。点击“查看原文”后按需读取匹配片段，多处匹配或部分摘录由用户选择候选；PDF 原页另行按需加载。侧栏挂载在轮询片段之外，页面更新保持当前核实内容。关闭侧栏、切换条目及切换候选时取消对应请求，过期响应独立丢弃；页面图片通过受权限控制的请求读取，并在关闭时释放临时地址。正文与高亮使用 Vue 文本插值显示。
 
-侧栏支持折叠，900px 以下使用移动端导航弹窗。默认浅色，手动选择的深浅主题通过 `localStorage.theme` 保存并优先使用；浏览器存储不可用时使用浅色。侧栏偏好单独保存。配置凭据只保留在表单与当前组件状态中。
+桌面工作台使用固定侧栏，支持展开、折叠和键盘导航。默认浅色，手动选择的深浅主题通过 `localStorage.theme` 保存并优先使用；浏览器存储不可用时使用浅色。侧栏偏好单独保存。配置凭据只保留在表单与当前组件状态中。
 
 基础控件使用 `styles/tokens.css` 中的语义颜色、间距和焦点变量。表格在自身容器内横向滚动，文件选择支持累加、去重、移除和数量限制。弹窗通过原生 dialog 提供焦点约束、Escape 关闭和焦点恢复。
 
@@ -74,20 +74,20 @@ node --test tests/test_task_form_ui.js tests/test_task_list_ui.js tests/test_per
 uv run python -m unittest tests.test_routes tests.test_user_domains tests.test_permissions tests.test_cookie_session_routes tests.test_config tests.test_architecture tests.test_frontend
 ```
 
-浏览器验证使用本机 Chrome 和 `frontend/tests/server.py` 提供的隔离工作区，示例模型请求由测试拦截。测试服务监听 `127.0.0.1:8768`，端口用于测试配置；实际工具的监听地址与端口由本地 `config.yaml` 控制。截图与 trace 默认按运行标识分开保存到根目录的 `tmp/frontend-test-results/`。使用 `DOCUMENTCHECK_TEST_DIR` 可指定 `tmp/` 内的任务子目录。组件测试覆盖文件合并、模型配置边界、草稿关联、请求取消、同源限制及用户资料版本；浏览器测试覆盖任务提交、筛选保留草稿、模型保存、报告标注、规则分页、权限、主题、移动端导航与 HTML 报告离线使用。
+浏览器验证使用本机 Chrome 和 `frontend/tests/server.py` 提供的隔离工作区，示例模型请求由测试拦截。测试服务监听 `127.0.0.1:8768`，端口用于测试配置；实际工具的监听地址与端口由本地 `config.yaml` 控制。截图与 trace 默认按运行标识分开保存到根目录的 `tmp/frontend-test-results/`。使用 `DOCUMENTCHECK_TEST_DIR` 可指定 `tmp/` 内的任务子目录。组件测试覆盖文件合并、模型配置边界、草稿关联、请求取消、同源限制及用户资料版本；浏览器测试覆盖任务提交、筛选保留草稿、模型保存、报告标注、规则分页、权限、主题、侧栏导航与 HTML 报告离线使用。
 
 ## 任务创建与记录
 
 `components/tasks/form.html` 提供五类检查共用的表单，各入口声明文件、数量和检查项说明。`TaskComposer` 保留初始输入，优先采用链接指定的方案。文件选择器按扩展名筛选、合并并显示有效文件，提交时校验各栏合计大小。单文档检查项可折叠查看，隐藏字段随方案完整提交。清空筛选、翻页与手动刷新保留草稿。
 
-`styles/composer.css` 和 `styles/task-records.css` 以容器宽度适应侧栏与窄屏。任务表格在窄屏上按任务分组，显示文件、状态、模型、标注、时间和操作。桌面表格保留列宽拖动和键盘调整。
+`styles/composer.css` 和 `styles/task-records.css` 按桌面工作区组织上传表单、任务统计和任务表格。表格支持列宽拖动、键盘调整和容器内横向滚动。布局回归覆盖 1024、1280、1440 和 1920 像素宽的桌面窗口。
 
 ## 检查方案页面
 
-`admin_rules.html` 提供“检查方案”和“检查项池”两个页签。方案页通过下拉框切换方案，在可搜索的检查项列表中勾选组合，保存名称、说明和启停状态。下方误报规则区域向超级管理员展示五类功能，向公共规则管理用户展示当前单文档方案的规则；单文档按所选方案隔离，其他功能使用默认范围。池页集中编辑检查项及提示词。`admin_settings.html` 展示其他四类检查项、误报规则及运行参数；两页复用 `_settings_check_items.html` 和 `_settings_report_suppression.html`，各自只传入本页管理范围的数据。误报规则通过原生 GET 表单组合筛选检查功能、关键词和状态，分页与管理操作保留条件。`frontend/tests/e2e/suppression-rules.spec.ts` 验证五类功能筛选、分页、启停回跳及移动端深色布局。
+`admin_rules.html` 提供“检查方案”和“检查项池”两个页签。方案页通过下拉框切换方案，在可搜索的检查项列表中勾选组合，保存名称、说明和启停状态。下方误报规则区域向超级管理员展示五类功能，向公共规则管理用户展示当前单文档方案的规则；单文档按所选方案隔离，其他功能使用默认范围。池页集中编辑检查项及提示词。`admin_settings.html` 展示其他四类检查项、误报规则及运行参数；两页复用 `_settings_check_items.html` 和 `_settings_report_suppression.html`，各自只传入本页管理范围的数据。误报规则通过原生 GET 表单组合筛选检查功能、关键词和状态，分页与管理操作保留条件。`frontend/tests/e2e/suppression-rules.spec.ts` 验证五类功能筛选、分页、启停回跳及桌面深色主题。
 
 单文档原生表单通过 `_task_profile_picker.html` 提供方案选择及 JSON 目录，目录包含配置的可用检查项名称和说明。`TaskComposer` 切换方案后全选配置项，`UiCheckPicker` 以只读复选框展示并通过隐藏字段完整提交。原生表单挂载时仅从复选框读取检查项，检查项隐藏字段由组件维护，避免重复值。切换方案保留文件和模型，浏览器记住最近选择。其他检查页面使用可编辑的系统检查项选择器。后端校验方案启用状态、检查方式和提交集合与方案配置一致。
 
-`frontend/tests/e2e/check-profiles.spec.ts` 覆盖方案组合保存、搜索、切换、只读提交、文件保留、快照展示和池中提示词编辑，以及其他检查页面和系统设置页签。检查方案和检查项池验证桌面及移动端布局，移动端同时验证深色主题。
+`frontend/tests/e2e/check-profiles.spec.ts` 覆盖方案组合保存、搜索、切换、只读提交、文件保留、快照展示和池中提示词编辑，以及其他检查页面和系统设置页签。检查方案和检查项池验证桌面布局、深色主题、排序冲突和键盘调整。
 
-`_check_item_content.html` 提供提示词与 Skill 包编辑区域。检查方式切换同步输入框的可见性、启用状态和必填校验，Skill 检查内容通过只读预览展示。创建和编辑使用 multipart 表单；新增片段插入后初始化相同的字段规则，新增表单重置后恢复提示词方式。`frontend/tests/e2e/skill-packages.spec.ts` 验证上传、预览、下载、替换包版本、方案勾选和提交，并检查移动端布局。
+`_check_item_content.html` 提供提示词与 Skill 包编辑区域。检查方式切换同步输入框的可见性、启用状态和必填校验，Skill 检查内容通过只读预览展示。创建和编辑使用 multipart 表单；新增片段插入后初始化相同的字段规则，新增表单重置后恢复提示词方式。`frontend/tests/e2e/skill-packages.spec.ts` 验证上传、预览、下载、替换包版本、方案勾选和提交，并检查编辑区的控件布局。

@@ -1,27 +1,19 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watchEffect } from 'vue'
-import { UiButton, UiDialog, UiIcon } from '@/components/ui'
+import { onBeforeUnmount, ref, watchEffect } from 'vue'
+import { UiButton, UiIcon } from '@/components/ui'
 import type { UserProfile } from '@/api/client'
 import type { NavigationProps } from './navigation'
 import AppNavigation from './AppNavigation.vue'
 import { theme, toggleTheme } from './theme'
 const props = defineProps<NavigationProps>()
-const query = window.matchMedia('(max-width: 900px)')
-const mobile = ref(query.matches)
 const collapsed = ref(false)
-const menuOpen = ref(false)
 const identity = ref(props.identity)
 const avatar = ref(props.avatar)
 const version = ref(props.version)
-const current = computed(() => props.items.find((item) => item.active)?.title || '文档检查')
 try {
   collapsed.value = localStorage.getItem('document-check:sidebar-collapsed') === '1'
 } catch {
   /* 使用默认布局。 */
-}
-function resize() {
-  mobile.value = query.matches
-  menuOpen.value = false
 }
 function collapse() {
   collapsed.value = !collapsed.value
@@ -38,23 +30,17 @@ function profile(event: Event) {
   avatar.value = data.avatar
   version.value = data.version
 }
-query.addEventListener('change', resize)
 window.addEventListener('document-check:profile', profile)
 watchEffect(() => {
-  document.documentElement.dataset.sidebar = mobile.value
-    ? 'mobile'
-    : collapsed.value
-      ? 'collapsed'
-      : 'expanded'
+  document.documentElement.dataset.sidebar = collapsed.value ? 'collapsed' : 'expanded'
 })
 onBeforeUnmount(() => {
-  query.removeEventListener('change', resize)
   window.removeEventListener('document-check:profile', profile)
 })
 </script>
 <template>
   <a href="#main-content" class="app-skip-link">跳转到内容</a>
-  <aside v-if="!mobile" class="app-sidebar">
+  <aside class="app-sidebar">
     <div class="app-sidebar-header">
       <a v-if="!collapsed" :href="home" class="app-brand">
         <span class="app-brand-mark"><UiIcon name="brand" :size="22" /></span>
@@ -112,34 +98,4 @@ onBeforeUnmount(() => {
       </div>
     </footer>
   </aside>
-  <header v-else class="app-mobile-header">
-    <UiButton
-      variant="ghost"
-      aria-label="打开导航"
-      :aria-expanded="menuOpen"
-      @click="menuOpen = true"
-    >
-      <UiIcon name="menu" />
-    </UiButton>
-    <span>{{ current }}</span>
-    <UiButton variant="ghost" aria-label="切换主题" @click="toggleTheme">
-      <UiIcon :name="theme === 'dark' ? 'sun' : 'moon'" />
-    </UiButton>
-  </header>
-  <UiDialog v-if="mobile" v-model:open="menuOpen" title="文档智能门禁" placement="left">
-    <AppNavigation :items="items" />
-    <div class="app-mobile-account">
-      <span
-        class="nav-identity"
-        :title="identity"
-        :data-subject="subject"
-        :data-profile-version="version"
-      >
-        {{ identity }}
-      </span>
-      <form v-if="logout" method="post" :action="logout">
-        <UiButton type="submit">退出</UiButton>
-      </form>
-    </div>
-  </UiDialog>
 </template>

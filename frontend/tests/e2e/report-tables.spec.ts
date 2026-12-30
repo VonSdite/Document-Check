@@ -113,22 +113,21 @@ for (const [taskType, label] of taskTypes) {
       })
       await page.getByRole('button', { name: '切换主题' }).click()
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
-      await page.setViewportSize({ width: 390, height: 844 })
+      await page.setViewportSize({ width: 1280, height: 800 })
       await filter.selectOption('pending')
       await expect(visibleRows).toHaveCount(0)
       await page.locator('[data-report-summary]').screenshot({
-        path: testInfo.outputPath(`${taskType}-filters-mobile.png`),
+        path: testInfo.outputPath(`${taskType}-filters-1280.png`),
       })
       await filter.selectOption('all')
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-        390,
+        1280,
       )
       await rows.last().locator('input[value=rejected]').scrollIntoViewIfNeeded()
       await expect(rows.last().locator('input[value=rejected]')).toBeVisible()
-      expect(
-        await table.locator('..').evaluate((node) => node.scrollWidth - node.clientWidth),
-      ).toBeLessThanOrEqual(1)
-      await table.locator('..').screenshot({ path: testInfo.outputPath(`${taskType}-mobile.png`) })
+      await expect(table.locator('thead')).toBeVisible()
+      await expect(rows.last()).toHaveCSS('display', 'table-row')
+      await table.locator('..').screenshot({ path: testInfo.outputPath(`${taskType}-1280.png`) })
 
       const exported = await page.request.get(`/admin/tasks/${taskId}/export`)
       expect(exported.ok()).toBe(true)
@@ -138,13 +137,12 @@ for (const [taskType, label] of taskTypes) {
         await expect(exportPage.locator('.report-table tbody tr')).toHaveCount(2)
         await expect(exportPage.locator('.report-review-card')).toHaveCount(0)
         await expect(exportPage.locator('.report-table th').first()).toHaveText('条目')
-        await exportPage.setViewportSize({ width: 390, height: 844 })
-        expect(
-          await exportPage
-            .locator('.report-table-wrap')
-            .first()
-            .evaluate((node) => node.scrollWidth - node.clientWidth),
-        ).toBeLessThanOrEqual(1)
+        await exportPage.setViewportSize({ width: 1280, height: 800 })
+        await expect(exportPage.locator('.report-table thead').first()).toBeVisible()
+        await expect(exportPage.locator('.report-table-wrap').first()).toHaveCSS(
+          'overflow-x',
+          'auto',
+        )
       } finally {
         await exportPage.close()
       }

@@ -36,7 +36,7 @@
 ## 文件与验证
 
 - `app/web/static/rule-library-prototype/index.html`：独立页面入口。
-- `prototype.css`：桌面与移动端布局。
+- `prototype.css`：桌面布局。
 - `model.js`：规则生命周期和模拟判定。
 - `automation.js`：批量示例反馈、去重归类、自动验证、批量审核和增量归档。
 - `workbench.js`：待办工作台、主题详情、分页归档、浏览器存储与记录导出。

@@ -82,17 +82,14 @@ function renderTaskCacheItems(resetScroll = false) {
     titleCell.append(link, meta)
 
     const timeCell = document.createElement('td')
-    timeCell.dataset.label = '结束时间'
     timeCell.textContent = item.finished_at || '-'
 
     const sizeCell = document.createElement('td')
     sizeCell.className = 'task-cache-size'
-    sizeCell.dataset.label = '大小'
     sizeCell.textContent = formatStorageSize(item.size_bytes)
 
     const countCell = document.createElement('td')
     countCell.className = 'task-cache-count'
-    countCell.dataset.label = '文件数'
     countCell.textContent = String(item.file_count || 0)
 
     row.append(selectCell, titleCell, timeCell, sizeCell, countCell)

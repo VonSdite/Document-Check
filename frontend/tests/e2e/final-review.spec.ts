@@ -82,13 +82,13 @@ test('单文档报告使用表格初审，管理员在独立终审页保存并�
     await expect(adminPage).toHaveURL(/\/admin\/rules\?rule_status=candidate$/)
     await candidate.screenshot({ path: testInfo.outputPath('suppression-source-desktop.png') })
     await adminPage.getByRole('button', { name: '切换主题' }).click()
-    await adminPage.setViewportSize({ width: 390, height: 844 })
+    await adminPage.setViewportSize({ width: 1280, height: 800 })
     await reportLink.scrollIntoViewIfNeeded()
     await expect(reportLink).toBeVisible()
     expect(await adminPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     )
-    await adminPage.screenshot({ path: testInfo.outputPath('suppression-source-mobile-dark.png') })
+    await adminPage.screenshot({ path: testInfo.outputPath('suppression-source-dark.png') })
     await adminPage.setViewportSize({ width: 1440, height: 1000 })
     await adminPage.getByRole('button', { name: '切换主题' }).click()
     await candidate.locator('.report-suppression-evidence summary').click()
@@ -237,10 +237,10 @@ test('独立审核页区分初审和终审权限，初审修改后重新终审',
     await expect(history).toContainText('review-author')
     await expect(history).toContainText('final-reviewer')
     await expect(history).toContainText(returnedNote)
-    await reviewPage.setViewportSize({ width: 390, height: 844 })
+    await reviewPage.setViewportSize({ width: 1440, height: 960 })
     const finalBounds = await reviewItems.first().locator('[data-final-review-cell]').boundingBox()
     expect(finalBounds!.x).toBeGreaterThanOrEqual(0)
-    expect(finalBounds!.x + finalBounds!.width).toBeLessThanOrEqual(390)
+    expect(finalBounds!.x + finalBounds!.width).toBeLessThanOrEqual(1440)
     await reviewItems.first().locator('select[name=decision]').scrollIntoViewIfNeeded()
     const noteWidth = await reviewItems
       .first()
@@ -252,11 +252,11 @@ test('独立审核页区分初审和终审权限，初审修改后重新终审',
       .locator('.report-review-entry')
       .first()
       .screenshot({
-        path: testInfo.outputPath('review-layout-mobile.png'),
+        path: testInfo.outputPath('review-layout-1280.png'),
       })
     expect(
       await reviewPage.evaluate(() => document.documentElement.scrollWidth),
-    ).toBeLessThanOrEqual(390)
+    ).toBeLessThanOrEqual(1440)
     await page.getByRole('link', { name: '检查报告', exact: true }).click()
     await page.waitForLoadState('load')
     for (const [index, status] of ['accepted', 'pending'].entries()) {

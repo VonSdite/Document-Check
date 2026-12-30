@@ -67,7 +67,7 @@ test('领域支持多选、新建、复用、筛选和清空，并在刷新后�
   await page.locator('.permission-filter-bar input[name=keyword]').fill('')
   await page.getByRole('button', { name: '查询', exact: true }).click()
 
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 1280, height: 800 })
   await edit()
   await expect(dialog).toBeVisible()
   expect(await dialog.evaluate((node) => node.getBoundingClientRect().width <= innerWidth)).toBe(
@@ -151,7 +151,7 @@ test('勾选多名用户批量添加领域，保留个人标签并同步单人�
   await expect(bulk).toBeDisabled()
   await all.check()
   await expect(page.locator('.domain-bulk-bar')).toContainText('已选 2 人')
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 1280, height: 800 })
   await bulk.click()
   await expect(dialog).toBeVisible()
   expect(await dialog.evaluate((node) => node.getBoundingClientRect().width <= innerWidth)).toBe(

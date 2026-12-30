@@ -550,9 +550,4 @@ fieldset {
   background: var(--danger-surface);
   color: var(--danger);
 }
-@media (max-width: 600px) {
-  .comparison {
-    grid-template-columns: 1fr;
-  }
-}
 </style>

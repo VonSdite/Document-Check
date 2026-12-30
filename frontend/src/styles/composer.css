@@ -1,6 +1,3 @@
-[data-component='task-composer'] {
-  container: composer / inline-size;
-}
 .ui-task-composer {
   padding: 18px 22px;
 }
@@ -293,66 +290,4 @@
   width: 16px;
   height: 16px;
   font-size: 11px;
-}
-
-@container composer (max-width: 760px) {
-  .ui-composer-fields--multiple {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .ui-composer-fields--multiple .ui-composer-model {
-    grid-column: 1 / -1;
-  }
-  .ui-composer-fields--rounds {
-    grid-template-columns: minmax(0, 1fr) minmax(96px, 0.4fr);
-    gap: var(--space-3);
-  }
-  .ui-composer-fields--rounds .ui-file-picker,
-  .ui-composer-fields--rounds .task-profile-field {
-    grid-column: 1 / -1;
-    grid-row: auto;
-  }
-  .ui-composer-fields--rounds .ui-file-drop:not(.has-files) .ui-file-trigger {
-    flex-direction: row;
-    min-height: 64px;
-  }
-}
-@container composer (max-width: 560px) {
-  .ui-task-composer {
-    padding: var(--space-4);
-  }
-  .ui-composer-head {
-    margin-bottom: var(--space-2);
-  }
-  .ui-composer-fields:not(.ui-composer-fields--rounds) {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-3);
-  }
-  .ui-composer-fields select,
-  .ui-file-trigger {
-    min-height: 42px;
-  }
-  .ui-composer-footer {
-    margin-top: var(--space-2);
-    flex-wrap: wrap;
-  }
-  .ui-composer-footer .submit-slot,
-  .ui-composer-footer .ui-button {
-    width: 100%;
-    min-height: 44px;
-  }
-  .check-chip-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
-  }
-  .check-chip {
-    min-height: 38px;
-    padding: 6px 8px;
-  }
-  .check-chip .help-tip {
-    margin-left: auto;
-  }
-  .check-expander {
-    min-height: 34px;
-  }
 }

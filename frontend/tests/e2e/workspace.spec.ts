@@ -173,7 +173,7 @@ test('公共规则分页、提示词切换和权限保存可操作', async ({ pa
   await page.locator('input[name=permissions][value="rules.manage"]').first().setChecked(original)
 })
 
-test('侧栏折叠、主题记忆和移动端导航支持键盘', async ({ page }) => {
+test('侧栏折叠和主题偏好持久化，键盘可切换导航', async ({ page }) => {
   await page.goto('/')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await page.getByRole('button', { name: '收起侧栏' }).click()
@@ -183,12 +183,9 @@ test('侧栏折叠、主题记忆和移动端导航支持键盘', async ({ page 
   await page.reload()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await expect(page.locator('html')).toHaveAttribute('data-sidebar', 'collapsed')
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.getByRole('button', { name: '打开导航' }).click()
-  const menu = page.getByRole('dialog', { name: '文档智能门禁', exact: true })
-  await expect(menu).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(menu).not.toBeVisible()
-  await expect(page.getByRole('button', { name: '打开导航' })).toBeFocused()
+  await page.getByRole('button', { name: '展开侧栏' }).press('Enter')
+  await expect(page.locator('html')).toHaveAttribute('data-sidebar', 'expanded')
+  await page.locator('.app-sidebar').getByRole('link', { name: '图片', exact: true }).press('Enter')
+  await expect(page).toHaveURL(/\/images$/)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })

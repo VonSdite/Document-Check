@@ -312,22 +312,6 @@ td {
   margin-bottom: 16px;
 }
 
-@media (max-width: 1000px) {
-  .settings-concurrency-fields {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 720px) {
-  .settings-concurrency-fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .settings-concurrency-actions .settings-save-button {
-    width: 100%;
-  }
-}
-
 .drag-handle {
   width: 42px;
   height: 42px;
@@ -369,18 +353,6 @@ td {
 
 .identity-line strong {
   color: var(--text);
-}
-
-@media (max-width: 1000px) {
-  .quick-form-grid.document-check-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 720px) {
-  .quick-form-grid.document-check-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 .model-thinking-badge {
@@ -899,21 +871,6 @@ td {
   background: var(--primary);
   color: var(--on-primary);
   box-shadow: 0 3px 8px rgba(70, 111, 169, 0.2);
-}
-
-@media (max-width: 720px) {
-  .task-cache-modal-actions {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .task-cache-modal-actions .modal-action-buttons {
-    justify-content: stretch;
-  }
-
-  .task-cache-modal-actions .modal-action-buttons > * {
-    flex: 1 1 0;
-  }
 }
 
 @keyframes toast-in {

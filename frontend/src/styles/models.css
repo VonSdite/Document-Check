@@ -1,5 +1,5 @@
 .provider-table {
-  min-width: 320px;
+  min-width: 880px;
   table-layout: fixed;
 }
 
@@ -216,7 +216,6 @@
 .provider-modal-form {
   padding: 20px;
   min-width: 0;
-  container: provider / inline-size;
 }
 .provider-modal-form .form-grid > :nth-child(3) {
   grid-column: 1 / -1;
@@ -236,66 +235,4 @@
 .model-editor-table .ui-checkbox-label {
   justify-content: center;
   white-space: nowrap;
-}
-@container provider (max-width: 610px) {
-  .model-editor-head {
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .model-editor-actions {
-    flex-wrap: nowrap;
-  }
-  .model-editor-table-wrap {
-    max-height: min(48dvh, 420px);
-  }
-  .model-editor-table,
-  .model-editor-table tbody {
-    display: block;
-  }
-  .model-editor-table thead,
-  .model-editor-table colgroup {
-    display: none;
-  }
-  .model-editor-table [data-model-row] {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-    padding: 12px;
-    align-items: center;
-  }
-  .model-editor-table [data-model-row] + tr {
-    border-top: 1px solid var(--divider);
-  }
-  .model-editor-table [data-model-row] > td {
-    min-width: 0;
-    width: auto;
-    padding: 0;
-    border: 0;
-  }
-  .model-editor-table [data-model-row] > td:first-child,
-  .model-editor-table [data-model-row] > td:last-child {
-    grid-column: 1 / -1;
-  }
-  .model-editor-table .task-actions > button {
-    flex: 1;
-    min-height: 36px;
-  }
-}
-@media (max-width: 600px) {
-  .provider-modal-form {
-    padding: 14px;
-  }
-  .provider-modal-form .modal-actions {
-    margin: 0 -14px -14px;
-    padding: 10px 14px;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .provider-modal-form .form-grid {
-    gap: 10px;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .provider-modal-form .form-grid > :nth-child(-n + 3) {
-    grid-column: 1 / -1;
-  }
 }

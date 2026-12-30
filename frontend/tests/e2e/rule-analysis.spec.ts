@@ -99,6 +99,6 @@ test('误报分析支持勾选、版本对比、人工核对和导出', async ({
   await section.getByRole('button', { name: '分析记录' }).click()
   await dialog.getByRole('button', { name: /接口检查/ }).click()
   await expect(dialog).toContainText('references/checklist.md')
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 1280, height: 800 })
   await expect.poll(() => dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
 })
