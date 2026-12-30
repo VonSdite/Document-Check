@@ -148,6 +148,21 @@ class LoggingTest(unittest.TestCase):
         self.assertNotIn("任务异常验证", self._read_log("app.log"))
         self.assertNotIn("任务异常验证", self._read_log("llm.log"))
 
+    def test_equivalent_paths_share_one_file_handler(self):
+        for key in ("LOG_FILE", "TASK_LOG_FILE", "LLM_LOG_FILE", "ACCESS_LOG_FILE"):
+            path = Path(self.app.config[key])
+            self.app.config[key] = str(path.parent / ".." / "logs" / path.name)
+        _configure_logging(self.app)
+        configure_access_logging(self.app)
+        for name, filename in (
+            ("app.web.auth", "app.log"),
+            ("uvicorn.error", "app.log"),
+            (self.access_logger.name, "access.log"),
+        ):
+            marker = f"文件路径复用-{name}"
+            logging.getLogger(name).info(marker)
+            self.assertEqual(self._read_log(filename).count(marker), 1)
+
     def test_repeated_configuration_does_not_duplicate_events(self):
         with redirect_stderr(self.console):
             _configure_logging(self.app)

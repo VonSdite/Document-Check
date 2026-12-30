@@ -1,4 +1,5 @@
 import logging
+import threading
 from pathlib import Path
 
 from concurrent_log_handler import ConcurrentRotatingFileHandler
@@ -6,6 +7,7 @@ from concurrent_log_handler import ConcurrentRotatingFileHandler
 from app.infrastructure.config import DEFAULT_CONSOLE_LOG_LEVEL
 
 logger = logging.getLogger(__name__)
+_CONFIGURATION_LOCK = threading.Lock()
 LOG_FORMAT = "%(asctime)s %(levelname)s [%(name)s] pid=%(process)d %(message)s"
 
 
@@ -32,25 +34,7 @@ def configure_process_logging(log_files, *, console_level=DEFAULT_CONSOLE_LOG_LE
         (("app.tasks",), "task.log"),
         (("app.models",), "llm.log"),
     ):
-        log_file = Path(log_files[filename])
-        log_file.parent.mkdir(parents=True, exist_ok=True)
-        file_handler = None
-        for name in names:
-            target_logger = logging.getLogger(name)
-            target_logger.setLevel(logging.INFO)
-            if not _has_log_file_handler(target_logger, log_file):
-                if file_handler is None:
-                    file_handler = ConcurrentRotatingFileHandler(
-                        log_file,
-                        maxBytes=5 * 1024 * 1024,
-                        backupCount=2,
-                        encoding="utf-8",
-                    )
-                    file_handler.setLevel(logging.INFO)
-                    file_handler.setFormatter(logging.Formatter(LOG_FORMAT))
-                target_logger.addHandler(file_handler)
-            _ensure_console_handler(target_logger, level=console_level)
-            target_logger.propagate = False
+        configure_loggers(names, log_files[filename], console_level=console_level)
 
     # Uvicorn 的运行事件统一交给父 logger，访问日志由 Web 层记录。
     for name in ("uvicorn.error", "uvicorn.asgi"):
@@ -60,12 +44,41 @@ def configure_process_logging(log_files, *, console_level=DEFAULT_CONSOLE_LOG_LE
         target_logger.propagate = True
 
 
-def _has_log_file_handler(target_logger, log_file: Path) -> bool:
-    return any(
-        isinstance(handler, ConcurrentRotatingFileHandler)
-        and Path(handler.baseFilename) == log_file
-        for handler in target_logger.handlers
-    )
+def configure_loggers(
+    names,
+    log_file,
+    *,
+    console_level,
+    log_format=LOG_FORMAT,
+    max_bytes=5 * 1024 * 1024,
+    backups=2,
+):
+    """同一组日志通道共享一个轮转文件处理器，重复初始化时复用。"""
+    log_file = Path(log_file).resolve()
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    targets = [logging.getLogger(name) for name in names]
+    with _CONFIGURATION_LOCK:
+        file_handler = next(
+            (
+                handler
+                for target in targets
+                for handler in target.handlers
+                if isinstance(handler, ConcurrentRotatingFileHandler)
+                and Path(handler.baseFilename) == log_file
+            ),
+            None,
+        )
+        if file_handler is None:
+            file_handler = ConcurrentRotatingFileHandler(
+                log_file, maxBytes=max_bytes, backupCount=backups, encoding="utf-8"
+            )
+            file_handler.setLevel(logging.INFO)
+            file_handler.setFormatter(logging.Formatter(log_format))
+        for target in targets:
+            target.setLevel(logging.INFO)
+            target.addHandler(file_handler)
+            _ensure_console_handler(target, level=console_level, log_format=log_format)
+            target.propagate = False
 
 
 class ConsoleLogFilter(logging.Filter):

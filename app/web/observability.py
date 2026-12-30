@@ -4,15 +4,15 @@ import logging
 import os
 import re
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
 
-from concurrent_log_handler import ConcurrentRotatingFileHandler
 from flask import current_app, g, jsonify, request
 
 from app.infrastructure.config import DEFAULT_CONSOLE_LOG_LEVEL
-from app.infrastructure.logging import _ensure_console_handler
+from app.infrastructure.logging import configure_loggers
 from app.persistence.connection import get_db
 
 logger = logging.getLogger(__name__)
@@ -25,36 +25,26 @@ _HEALTH_ENDPOINTS = {"health_live", "health_ready"}
 
 
 def configure_access_logging(app) -> None:
-    access_log_file = Path(app.config["ACCESS_LOG_FILE"])
-    access_log_file.parent.mkdir(parents=True, exist_ok=True)
-    logger_suffix = hashlib.sha256(
-        str(access_log_file.resolve()).encode("utf-8")
-    ).hexdigest()[:12]
-    access_logger = logging.getLogger(f"document_check.access.{logger_suffix}")
-    access_logger.setLevel(logging.INFO)
-
-    if not _has_file_handler(access_logger, access_log_file):
-        file_handler = ConcurrentRotatingFileHandler(
-            access_log_file,
-            maxBytes=ACCESS_LOG_MAX_BYTES,
-            backupCount=ACCESS_LOG_BACKUP_COUNT,
-            encoding="utf-8",
-        )
-        file_handler.setLevel(logging.INFO)
-        file_handler.setFormatter(logging.Formatter(ACCESS_LOG_FORMAT))
-        access_logger.addHandler(file_handler)
-
-    _ensure_console_handler(
-        access_logger,
-        level=app.config.get("CONSOLE_LOG_LEVEL", DEFAULT_CONSOLE_LOG_LEVEL),
+    access_log_file = Path(app.config["ACCESS_LOG_FILE"]).resolve()
+    logger_suffix = hashlib.sha256(str(access_log_file).encode("utf-8")).hexdigest()[
+        :12
+    ]
+    name = f"document_check.access.{logger_suffix}"
+    configure_loggers(
+        (name,),
+        access_log_file,
+        console_level=app.config.get("CONSOLE_LOG_LEVEL", DEFAULT_CONSOLE_LOG_LEVEL),
         log_format=ACCESS_LOG_FORMAT,
+        max_bytes=ACCESS_LOG_MAX_BYTES,
+        backups=ACCESS_LOG_BACKUP_COUNT,
     )
-    access_logger.propagate = False
-    app.extensions["access_logger"] = access_logger
+    app.extensions["access_logger"] = logging.getLogger(name)
     logger.info("访问日志已启用：%s", access_log_file)
 
 
 def register_observability(app) -> None:
+    app.extensions["readiness_lock"] = threading.Lock()
+
     @app.before_request
     def log_request_start():
         request_id = _request_id_from_header(request.headers.get(REQUEST_ID_HEADER))
@@ -190,10 +180,10 @@ def _scheduler_status(app) -> str:
 
 
 def _log_readiness_transition(app, ready: bool, checks: dict[str, str]) -> None:
-    previous = app.extensions.get("readiness_status")
-    app.extensions["readiness_status"] = ready
-    if previous is ready:
-        return
+    with app.extensions["readiness_lock"]:
+        if app.extensions.get("readiness_status") is ready:
+            return
+        app.extensions["readiness_status"] = ready
     level = logging.INFO if ready else logging.WARNING
     logger.log(
         level,
@@ -227,12 +217,4 @@ def _log_access_event(event: str, *, level: int = logging.INFO, **fields) -> Non
     access_logger.log(
         level,
         json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-    )
-
-
-def _has_file_handler(target_logger, log_file: Path) -> bool:
-    return any(
-        isinstance(handler, ConcurrentRotatingFileHandler)
-        and Path(handler.baseFilename) == log_file
-        for handler in target_logger.handlers
     )

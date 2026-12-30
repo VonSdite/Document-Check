@@ -1,10 +1,12 @@
 import logging
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from flask import Flask
 
+from app.persistence.connection import close_db
 from app.persistence.schema import init_db
 from app.web.observability import (
     configure_access_logging,
@@ -46,6 +48,7 @@ class ObservabilityTest(unittest.TestCase):
             APPLICATION_ROOT="/infoCheck",
             PROXY_FIX=True,
         )
+        self.app.teardown_appcontext(close_db)
         with self.app.app_context():
             init_db()
         self.supervisor_probe = _FakeSupervisorProbe()
@@ -127,6 +130,23 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(response.get_json()["status"], "not_ready")
         self.assertEqual(response.get_json()["checks"]["scheduler"], "error")
         self.assertIn("就绪状态变化 status=not_ready", "\n".join(captured.output))
+
+    def test_concurrent_readiness_probes_only_record_transitions(self):
+        def probe(_):
+            with self.app.test_client() as client:
+                return client.get("/health/ready").status_code
+
+        with (
+            self.assertLogs("app.web.observability", level="INFO") as captured,
+            ThreadPoolExecutor(max_workers=8) as executor,
+        ):
+            for alive, expected in ((True, 200), (False, 503), (True, 200)):
+                self.supervisor_probe.alive = alive
+                self.assertEqual(list(executor.map(probe, range(12))), [expected] * 12)
+        self.assertEqual(
+            [record.levelname for record in captured.records],
+            ["INFO", "WARNING", "INFO"],
+        )
 
     def test_startup_self_check_records_runtime_configuration(self):
         with self.assertLogs("app.web.observability", level="INFO") as captured:
