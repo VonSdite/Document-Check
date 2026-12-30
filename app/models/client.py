@@ -1,12 +1,10 @@
 import json
 import logging
-import queue
 import re
 import socket
 import threading
 import time
 import uuid
-from contextlib import contextmanager
 from typing import Callable, Optional
 from urllib.parse import urlsplit
 
@@ -23,6 +21,16 @@ from app.models.document_input import (
     compact_model_document_text,
 )
 from app.models.endpoints import normalize_chat_completions_endpoint
+from app.models.errors import (
+    LLMError,
+    LLMIncompleteResponseError,
+    LLMRequestCanceled,
+    raise_if_request_canceled,
+)
+from app.models.session_pool import (
+    _reset_http_session_pools as _reset_http_session_pools,
+)
+from app.models.session_pool import pooled_http_session
 from app.models.timeouts import model_request_timeout
 
 logger = logging.getLogger(__name__)
@@ -49,8 +57,6 @@ _REPEAT_WINDOW_SIZES = (16, 32, 64, 128, 256)
 _REPEAT_WINDOW_COUNT = 3
 _MAX_RETRIES = 2
 _CONTENT_CALLBACK_INTERVAL = 0.25
-_HTTP_SESSION_POOL_SIZE = 16
-_HTTP_CONNECTION_POOL_SIZE = 16
 _JSON_OBJECT_RESPONSE_FORMAT = {"type": "json_object"}
 REASONING_EFFORT_VALUES = ("low", "medium", "high", "xhigh", "max")
 MULTIMODAL_OUTPUT_CONTRACT_STRUCTURED_REPORT = "structured_report_json"
@@ -206,44 +212,6 @@ _IMAGE_EXECUTION_BOUNDARY = _image_execution_boundary()
 _MULTIMODAL_DOCUMENT_EXECUTION_BOUNDARY = _multimodal_document_execution_boundary()
 
 
-class LLMError(Exception):
-    def __init__(
-        self,
-        message: str,
-        *,
-        retryable: bool = True,
-        status_code: int | None = None,
-        authentication_failed: bool = False,
-    ):
-        super().__init__(message)
-        self.status_code = status_code
-        self.authentication_failed = authentication_failed or status_code in (401, 403)
-        self.retryable = retryable and not self.authentication_failed
-
-
-class LLMRequestCanceled(LLMError):
-    pass
-
-
-class LLMIncompleteResponseError(LLMError):
-    def __init__(
-        self,
-        message: str,
-        partial_content: str = "",
-        *,
-        retryable: bool = True,
-        status_code: int | None = None,
-        authentication_failed: bool = False,
-    ):
-        super().__init__(
-            message,
-            retryable=retryable,
-            status_code=status_code,
-            authentication_failed=authentication_failed,
-        )
-        self.partial_content = partial_content
-
-
 class _EmptyContentError(LLMError):
     pass
 
@@ -260,120 +228,6 @@ class _StreamOutputLimitError(LLMError):
     pass
 
 
-class _HTTPSessionPool:
-    def __init__(self, proxy_mode: str, max_size: int = _HTTP_SESSION_POOL_SIZE):
-        self.proxy_mode = proxy_mode
-        self.max_size = max(1, int(max_size))
-        self.sessions: queue.LifoQueue = queue.LifoQueue(maxsize=self.max_size)
-        self.lock = threading.Lock()
-        self.created = 0
-
-    def acquire(self):
-        try:
-            return self.sessions.get_nowait()
-        except queue.Empty:
-            with self.lock:
-                if self.created < self.max_size:
-                    self.created += 1
-                    try:
-                        return _create_http_session(self.proxy_mode)
-                    except Exception:
-                        self.created -= 1
-                        raise
-            return self.sessions.get()
-
-    def release(self, session):
-        cookies = getattr(session, "cookies", None)
-        clear_cookies = getattr(cookies, "clear", None)
-        if callable(clear_cookies):
-            clear_cookies()
-        self.sessions.put(session)
-
-    def close(self):
-        while True:
-            try:
-                session = self.sessions.get_nowait()
-            except queue.Empty:
-                return
-            close = getattr(session, "close", None)
-            if callable(close):
-                close()
-
-
-_http_session_pools: dict[tuple[str, str, str], _HTTPSessionPool] = {}
-_http_session_pools_lock = threading.Lock()
-
-
-def _create_http_session(proxy_mode: str):
-    session = requests.Session()
-    session.trust_env = proxy_mode == "system"
-    mount = getattr(session, "mount", None)
-    if callable(mount):
-        for prefix in ("http://", "https://"):
-            mount(
-                prefix,
-                requests.adapters.HTTPAdapter(
-                    pool_connections=_HTTP_CONNECTION_POOL_SIZE,
-                    pool_maxsize=_HTTP_CONNECTION_POOL_SIZE,
-                    max_retries=0,
-                    pool_block=True,
-                ),
-            )
-    return session
-
-
-def _http_session_pool(
-    endpoint: str, proxy_mode: str, proxy: Optional[str]
-) -> _HTTPSessionPool:
-    normalized_mode = str(proxy_mode or "direct").strip().lower() or "direct"
-    normalized_proxy = str(proxy or "").strip() if normalized_mode == "custom" else ""
-    parsed_endpoint = urlsplit(str(endpoint or ""))
-    endpoint_origin = (
-        f"{parsed_endpoint.scheme.lower()}://{parsed_endpoint.netloc.lower()}"
-    )
-    key = (endpoint_origin, normalized_mode, normalized_proxy)
-    with _http_session_pools_lock:
-        pool = _http_session_pools.get(key)
-        if pool is None:
-            pool = _HTTPSessionPool(normalized_mode)
-            _http_session_pools[key] = pool
-        return pool
-
-
-@contextmanager
-def _pooled_http_session(endpoint: str, proxy_mode: str, proxy: Optional[str]):
-    pool = _http_session_pool(endpoint, proxy_mode, proxy)
-    session = pool.acquire()
-    try:
-        yield session
-    finally:
-        pool.release(session)
-
-
-def _reset_http_session_pools():
-    with _http_session_pools_lock:
-        pools = list(_http_session_pools.values())
-        _http_session_pools.clear()
-    for pool in pools:
-        pool.close()
-
-
-def _raise_if_request_canceled(
-    cancel_event: threading.Event | None,
-    check_canceled: Optional[Callable[[], None]],
-    *,
-    poll: bool = False,
-):
-    if poll and check_canceled is not None:
-        check_canceled()
-    if cancel_event is not None and not cancel_event.is_set():
-        return
-    if not poll and check_canceled is not None:
-        check_canceled()
-    if cancel_event is not None and cancel_event.is_set():
-        raise LLMRequestCanceled("模型请求已取消")
-
-
 def _wait_before_retry(
     delay_seconds: float,
     cancel_event: threading.Event | None,
@@ -383,7 +237,7 @@ def _wait_before_retry(
         time.sleep(delay_seconds)
     else:
         cancel_event.wait(delay_seconds)
-    _raise_if_request_canceled(cancel_event, check_canceled, poll=True)
+    raise_if_request_canceled(cancel_event, check_canceled, poll=True)
 
 
 def run_rule_analysis(
@@ -449,7 +303,7 @@ def run_check(
     on_activity: Optional[Callable[[str, int | None], None]] = None,
     on_output: Optional[Callable[[dict], None]] = None,
 ) -> str:
-    _raise_if_request_canceled(cancel_event, check_canceled, poll=True)
+    raise_if_request_canceled(cancel_event, check_canceled, poll=True)
     document_text = compact_model_document_text(document_text)
     request_id = uuid.uuid4().hex[:12]
     endpoint = _chat_completions_endpoint(api_base)
@@ -556,7 +410,7 @@ def run_image_check(
     on_activity: Optional[Callable[[str, int | None], None]] = None,
     on_output: Optional[Callable[[dict], None]] = None,
 ) -> str:
-    _raise_if_request_canceled(cancel_event, check_canceled, poll=True)
+    raise_if_request_canceled(cancel_event, check_canceled, poll=True)
     request_id = uuid.uuid4().hex[:12]
     endpoint = _chat_completions_endpoint(api_base)
 
@@ -676,7 +530,7 @@ def run_multimodal_document_check(
     on_activity: Optional[Callable[[str, int | None], None]] = None,
     on_output: Optional[Callable[[dict], None]] = None,
 ) -> str:
-    _raise_if_request_canceled(cancel_event, check_canceled, poll=True)
+    raise_if_request_canceled(cancel_event, check_canceled, poll=True)
     document_text = compact_model_document_text(document_text)
     request_id = uuid.uuid4().hex[:12]
     endpoint = _chat_completions_endpoint(api_base)
@@ -856,7 +710,7 @@ def _run_payload_with_retries(
     output_token_fallback_used = False
     attempt = 1
     while attempt <= _MAX_RETRIES + 1:
-        _raise_if_request_canceled(cancel_event, check_canceled, poll=True)
+        raise_if_request_canceled(cancel_event, check_canceled, poll=True)
         attempt_parts = []
         last_content_callback = 0.0
         last_content_snapshot = ""
@@ -917,7 +771,7 @@ def _run_payload_with_retries(
                 on_delta(content)
             return content
         except LLMError as exc:
-            _raise_if_request_canceled(cancel_event, check_canceled, poll=True)
+            raise_if_request_canceled(cancel_event, check_canceled, poll=True)
             last_error = exc
             if isinstance(exc, LLMIncompleteResponseError) and exc.partial_content:
                 last_incomplete_response = exc
@@ -1062,7 +916,9 @@ def test_model_connection(
         _disable_thinking_in_payload(payload, api_base=api_base, model_name=model_name)
 
     try:
-        with _pooled_http_session(endpoint, proxy_mode, proxy) as session:
+        with pooled_http_session(
+            endpoint, proxy_mode, proxy, ssl_verify, timeout=connect_timeout
+        ) as session:
             request_kwargs = {
                 "headers": headers,
                 "timeout": (connect_timeout, read_timeout),
@@ -1126,8 +982,16 @@ def _run_check_attempt(
 ) -> str:
     connect_timeout, read_timeout = model_request_timeout(request_timeout)
     try:
-        _raise_if_request_canceled(cancel_event, check_canceled, poll=True)
-        with _pooled_http_session(endpoint, proxy_mode, proxy) as session:
+        raise_if_request_canceled(cancel_event, check_canceled, poll=True)
+        with pooled_http_session(
+            endpoint,
+            proxy_mode,
+            proxy,
+            ssl_verify,
+            timeout=read_timeout,
+            cancel_event=cancel_event,
+            check_canceled=check_canceled,
+        ) as session:
             request_kwargs = {
                 "headers": headers,
                 "timeout": (connect_timeout, read_timeout),
@@ -1158,11 +1022,11 @@ def _run_check_attempt(
                         ssl_verify,
                     )
                 started_at = time.monotonic()
-                _raise_if_request_canceled(cancel_event, check_canceled, poll=True)
+                raise_if_request_canceled(cancel_event, check_canceled, poll=True)
                 response = session.post(
                     endpoint, json=stream_payload, stream=True, **request_kwargs
                 )
-                _raise_if_request_canceled(cancel_event, check_canceled, poll=True)
+                raise_if_request_canceled(cancel_event, check_canceled, poll=True)
                 response_done, cancel_watcher = _start_response_cancel_watcher(
                     response,
                     cancel_event,
@@ -1209,7 +1073,7 @@ def _run_check_attempt(
                 if cancel_watcher is not None:
                     cancel_watcher.join(timeout=0.2)
     except requests.ConnectTimeout as exc:
-        _raise_if_request_canceled(cancel_event, check_canceled, poll=True)
+        raise_if_request_canceled(cancel_event, check_canceled, poll=True)
         logger.warning(
             "LLM 连接超时 request_id=%s task_id=%s attempt=%s connect_timeout=%s",
             request_id,
@@ -1219,7 +1083,7 @@ def _run_check_attempt(
         )
         raise LLMError(f"模型服务连接超时：{connect_timeout} 秒内未建立连接") from exc
     except requests.ReadTimeout as exc:
-        _raise_if_request_canceled(cancel_event, check_canceled, poll=True)
+        raise_if_request_canceled(cancel_event, check_canceled, poll=True)
         logger.warning(
             "LLM 读取超时 request_id=%s task_id=%s attempt=%s read_timeout=%s",
             request_id,
@@ -1231,7 +1095,7 @@ def _run_check_attempt(
             f"模型服务读取超时：连续 {read_timeout} 秒未收到响应数据"
         ) from exc
     except requests.RequestException as exc:
-        _raise_if_request_canceled(cancel_event, check_canceled, poll=True)
+        raise_if_request_canceled(cancel_event, check_canceled, poll=True)
         logger.warning(
             "LLM 请求失败 request_id=%s task_id=%s attempt=%s error=%s",
             request_id,
@@ -1243,7 +1107,7 @@ def _run_check_attempt(
             f"模型服务请求失败：{exc}", retryable=_is_retryable_request_error(exc)
         ) from exc
     except Exception:
-        _raise_if_request_canceled(cancel_event, check_canceled, poll=True)
+        raise_if_request_canceled(cancel_event, check_canceled, poll=True)
         raise
 
 
@@ -1576,7 +1440,7 @@ def _read_stream_response(
     on_activity: Optional[Callable[[str, int | None], None]] = None,
     on_output: Optional[Callable[[dict], None]] = None,
 ) -> str:
-    _raise_if_request_canceled(cancel_event, check_canceled, poll=True)
+    raise_if_request_canceled(cancel_event, check_canceled, poll=True)
     _force_utf8_response(response)
     _raise_for_http_error(response, request_id=request_id, task_id=task_id)
     if stream_trace_enabled:
@@ -1616,7 +1480,7 @@ def _read_stream_lines(
     on_activity: Optional[Callable[[str, int | None], None]] = None,
     on_output: Optional[Callable[[dict], None]] = None,
 ) -> str:
-    _raise_if_request_canceled(cancel_event, check_canceled)
+    raise_if_request_canceled(cancel_event, check_canceled)
     parts = []
     content_chars = 0
     content_tail = ""
@@ -1626,7 +1490,7 @@ def _read_stream_lines(
     )
     last_activity = None
     for raw_line in lines:
-        _raise_if_request_canceled(cancel_event, check_canceled)
+        raise_if_request_canceled(cancel_event, check_canceled)
         if not raw_line:
             continue
         if isinstance(raw_line, bytes):
@@ -1766,7 +1630,7 @@ def _read_stream_lines(
         if on_delta:
             on_delta(delta)
 
-    _raise_if_request_canceled(cancel_event, check_canceled)
+    raise_if_request_canceled(cancel_event, check_canceled)
     content = "".join(parts).strip()
     logger.info(
         "LLM 流式响应结束 request_id=%s task_id=%s %s",
