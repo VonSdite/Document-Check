@@ -20,7 +20,6 @@ from app.contracts.task_types import (
     LANGUAGE_CONSISTENCY_TASK_TYPE,
     VIDEO_TASK_TYPE,
 )
-from app.persistence.connection import get_db
 from app.reporting.constants import (
     REPORT_EXPORT_MIMETYPE,
     REPORT_IMPORT_MAX_BYTES,
@@ -41,6 +40,7 @@ from app.tasks.submission import _consistency_task_title
 from app.web.auth import _current_user_identity, can_manage_task, is_superadmin
 from app.web.constants import MAX_BULK_EXPORT_TASKS
 from app.web.image_review import image_coverage
+from app.web.task_queries import TaskView, load_task, selected_tasks
 
 
 def review_actor():
@@ -156,7 +156,7 @@ def _export_task_report(task):
     )
 
 
-def _bulk_export_task_reports(task_loader):
+def _bulk_export_task_reports():
     raw_ids = request.form.getlist("task_ids")
     if not raw_ids or len(raw_ids) > MAX_BULK_EXPORT_TASKS:
         return {"error": f"请选择 1～{MAX_BULK_EXPORT_TASKS} 个任务。"}, 400
@@ -165,25 +165,31 @@ def _bulk_export_task_reports(task_loader):
     ):
         return {"error": "任务编号无效，请刷新列表后重试。"}, 400
     # 先校验全部任务的查看权限，再生成下载内容。
-    tasks = [task_loader(task_id) for task_id in dict.fromkeys(map(int, raw_ids))]
-    available = [
-        task
-        for task in tasks
-        if task["status"] in {"completed", "partial"}
-        and task["result_json"]
-        and task["result_json"] != "[]"
-    ]
-    if not available:
-        return {"error": "所选任务暂无可下载报告，请选择已完成或部分完成的任务。"}, 409
-
+    tasks = selected_tasks(map(int, raw_ids))
+    count = 0
     archive_file = SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
     try:
         with ZipFile(archive_file, "w", compression=ZIP_DEFLATED) as archive:
-            for task in available:
+            for row in tasks:
+                if row["status"] not in {"completed", "partial"}:
+                    continue
+                task = load_task(row["id"], TaskView.REPORT)
+                if (
+                    task["status"] not in {"completed", "partial"}
+                    or not task["result_json"]
+                    or task["result_json"] == "[]"
+                ):
+                    continue
+                count += 1
                 with build_report_workbook(task) as workbook:
                     archive.writestr(
                         _report_download_name(task, "xlsx"), workbook.read()
                     )
+        if not count:
+            archive_file.close()
+            return {
+                "error": "所选任务暂无可下载报告，请选择已完成或部分完成的任务。"
+            }, 409
         archive_file.seek(0)
         response = send_file(
             archive_file,
@@ -192,8 +198,8 @@ def _bulk_export_task_reports(task_loader):
             mimetype="application/zip",
         )
         response.headers["Cache-Control"] = "private, no-store"
-        response.headers["X-Report-Count"] = str(len(available))
-        response.headers["X-Skipped-Count"] = str(len(tasks) - len(available))
+        response.headers["X-Report-Count"] = str(count)
+        response.headers["X-Skipped-Count"] = str(len(tasks) - count)
         response.call_on_close(archive_file.close)
         return response
     except BaseException:
@@ -212,7 +218,7 @@ def _update_report_item_type(task):
 
 
 def report_review_fragments(task_id, data):
-    task = get_db().execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+    task = load_task(task_id, TaskView.REPORT)
     context = review_report(task)
     result = next(
         result for result in context["results"] if result["code"] == data["result_code"]

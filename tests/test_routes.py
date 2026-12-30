@@ -1655,9 +1655,9 @@ class AdminSettingsRouteTest(unittest.TestCase):
         )
         self.assertEqual(download_link.get_text(" ", strip=True), "下载原文件")
 
-        restored_download = self.client.get(f"/admin/tasks/{task_id}/document")
-        self.assertEqual(restored_download.status_code, 200)
-        self.assertEqual(restored_download.data, b"restored")
+        with self.client.get(f"/admin/tasks/{task_id}/document") as restored_download:
+            self.assertEqual(restored_download.status_code, 200)
+            self.assertEqual(restored_download.data, b"restored")
 
     def test_multi_document_download_requires_every_source_file(self):
         task_id = self._insert_task(task_type=CONSISTENCY_TASK_TYPE)
@@ -2902,10 +2902,10 @@ class AdminSettingsRouteTest(unittest.TestCase):
 
         with patch("app.identity.service.resolve_userinfo", return_value=(None, None)):
             response = self.client.get("/admin/settings")
-        blocked = self.client.post(
-            "/admin/settings",
-            data={"action": "ip_username", "ip": "10.0.0.8", "username": "张三"},
-        )
+            blocked = self.client.post(
+                "/admin/settings",
+                data={"action": "ip_username", "ip": "10.0.0.8", "username": "张三"},
+            )
 
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("IP 用户标记", response.get_data(as_text=True))

@@ -101,7 +101,7 @@ def record_confirmed_suppression(task, result, item, state):
 
 def refresh_suppression_reviews():
     """补齐当前有效的终审依据，按变更来源校验样本并停用失效规则。"""
-    from app.reporting.reviews import review_context
+    from app.reporting.reviews import REVIEW_TASK_COLUMNS, review_context
 
     db = get_db()
     migrated = db.execute(
@@ -116,14 +116,16 @@ def refresh_suppression_reviews():
         if not db.execute(
             "SELECT 1 FROM settings WHERE key = ?", (REVIEW_MIGRATION_KEY,)
         ).fetchone():
-            tasks = db.execute(
-                "SELECT * FROM tasks WHERE id IN (SELECT task_id FROM report_review_events "
-                "WHERE stage = 'final' AND decision = 'confirmed')"
-            ).fetchall()
-            for task in tasks:
-                for result in review_context(task)["results"]:
-                    for item in result["report_items"]:
-                        record_confirmed_suppression(task, result, item, item["review"])
+            confirmed = "FROM report_review_events WHERE stage = 'final' AND decision = 'confirmed'"
+            if db.execute(f"SELECT 1 {confirmed} LIMIT 1").fetchone():
+                for task in db.execute(
+                    f"SELECT {REVIEW_TASK_COLUMNS} FROM tasks WHERE id IN (SELECT task_id {confirmed})"
+                ):
+                    for result in review_context(task)["results"]:
+                        for item in result["report_items"]:
+                            record_confirmed_suppression(
+                                task, result, item, item["review"]
+                            )
             db.execute(
                 "INSERT INTO settings(key, value, updated_at) VALUES (?, 'true', ?)",
                 (REVIEW_MIGRATION_KEY, now_text()),
@@ -135,7 +137,10 @@ def refresh_suppression_reviews():
             )
         ]
         for task_id in task_ids:
-            task = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            task = db.execute(
+                "SELECT id, task_type, status, result_json FROM tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
             current_ids = set()
             if task is not None:
                 for result in review_context(task)["results"]:

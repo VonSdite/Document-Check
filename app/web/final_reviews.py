@@ -23,9 +23,9 @@ from app.web.auth import (
 )
 from app.web.common import _task_endpoint
 from app.web.reports import report_review_fragments, review_actor
-from app.web.task_actions import _get_task_or_404, _get_user_task
 from app.web.task_lists import _bounded_page, _page_arg, _pagination, _per_page_arg
 from app.web.task_media import _attach_report_media_urls, _task_video_stream_url
+from app.web.task_queries import TaskView, load_task
 
 
 def register_final_review_routes(app):
@@ -91,9 +91,9 @@ def register_final_review_routes(app):
         )
 
     def detail(task_id):
-        from app.web.auth import is_superadmin
-
-        task = _get_task_or_404(task_id) if is_superadmin() else _get_user_task(task_id)
+        task = load_task(
+            task_id, TaskView.STATE if request.method == "POST" else TaskView.REPORT
+        )
         if request.method == "POST":
             actor = review_actor()
             data = request.get_json(silent=True) if request.is_json else request.form

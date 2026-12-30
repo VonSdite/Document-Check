@@ -42,6 +42,10 @@ FINAL_STATUSES = {
     "completed": "终审完成",
 }
 ACTIVE_STATUSES = {"queued", "running", "canceling"}
+REVIEW_TASK_COLUMNS = (
+    "id, task_type, status, result_json, original_filename, model_name, "
+    "check_profile_id, check_profile_snapshot_json"
+)
 
 
 class ReviewConflict(ValueError):
@@ -350,7 +354,9 @@ def review_transaction(task_id):
     db = get_db()
     with db:
         db.execute("BEGIN IMMEDIATE")
-        task = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        task = db.execute(
+            f"SELECT {REVIEW_TASK_COLUMNS} FROM tasks WHERE id = ?", (task_id,)
+        ).fetchone()
         if task is None:
             raise ReviewConflict("任务已删除，请返回任务列表。")
         if task["status"] in ACTIVE_STATUSES:

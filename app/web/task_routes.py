@@ -35,8 +35,6 @@ from app.web.task_actions import (
     _bulk_delete_tasks,
     _cancel_task,
     _delete_task,
-    _get_manageable_task,
-    _get_user_task,
     _retry_task,
     _task_action_redirect,
 )
@@ -59,6 +57,7 @@ from app.web.task_media import (
     _stream_task_video,
     _task_video_stream_url,
 )
+from app.web.task_queries import TaskView, load_task
 
 
 def register_task_routes(app):
@@ -119,12 +118,13 @@ def register_task_routes(app):
     @route("/tasks/<int:task_id>")
     def task_detail(task_id):
         polling = request.args.get("_poll") == "1"
-        task = _get_user_task(task_id, lightweight=polling)
+        task = load_task(task_id, TaskView.PROGRESS if polling else TaskView.DETAIL)
         progress = detail_progress(task)
         if polling and request.args.get("revision") == progress["revision"]:
             return progress
         if polling:
-            task = _get_user_task(task_id)
+            task = load_task(task_id)
+            progress = detail_progress(task)
         review = task_report_context(task)
         results = present_check_activity(task, review["results"], progress)
         cross_check_group_context = _cross_check_group_context(results)
@@ -171,69 +171,69 @@ def register_task_routes(app):
 
     @route("/tasks/<int:task_id>/model-output")
     def model_output(task_id):
-        task = _get_user_task(task_id, lightweight=True, include_revision=False)
+        task = load_task(task_id, TaskView.STATE)
         return model_output_response(task)
 
     @route("/tasks/<int:task_id>/retry-check", methods=["POST"])
     def retry_check(task_id):
-        task = _get_manageable_task(task_id, lightweight=True)
+        task = load_task(task_id, TaskView.STATE, manage=True)
         return retry_check_request(task)
 
     @route("/tasks/<int:task_id>/cancel-check", methods=["POST"])
     def cancel_check(task_id):
-        task = _get_manageable_task(task_id, lightweight=True)
+        task = load_task(task_id, TaskView.STATE, manage=True)
         return cancel_check_request(task)
 
     @route("/tasks/<int:task_id>/report-items", methods=["POST"])
     def update_report_item_type(task_id):
-        task = _get_manageable_task(task_id)
+        task = load_task(task_id, TaskView.STATE, manage=True)
         return _update_report_item_type(task)
 
     @route("/tasks/<int:task_id>/export")
     def export_task(task_id):
-        task = _get_user_task(task_id)
+        task = load_task(task_id)
         return _export_task_report(task)
 
     @route("/tasks/<int:task_id>/export.xlsx")
     def export_task_excel(task_id):
-        task = _get_user_task(task_id)
+        task = load_task(task_id, TaskView.REPORT)
         return _export_task_report_excel(task)
 
     @route("/tasks/<int:task_id>/import.xlsx", methods=["POST"])
     def import_task_excel(task_id):
-        task = _get_manageable_task(task_id)
+        task = load_task(task_id, TaskView.STATE, manage=True)
         return _import_task_report_excel(task, _task_endpoint("task_detail"))
 
     @route("/tasks/<int:task_id>/document")
     def download_task_document(task_id):
-        task = _get_user_task(task_id)
+        task = load_task(task_id, TaskView.FILES)
         return _download_task_document(task, _task_endpoint("task_detail"))
 
     @route("/tasks/<int:task_id>/source-review")
     def source_review(task_id):
         return source_review_response(
-            _get_user_task(task_id),
+            load_task(task_id, TaskView.SOURCE),
             _task_endpoint("source_pdf_page"),
             _task_endpoint("download_task_document"),
         )
 
     @route("/tasks/<int:task_id>/source-pages/<int:page_number>")
     def source_pdf_page(task_id, page_number):
-        return source_pdf_page_response(_get_user_task(task_id), page_number)
+        return source_pdf_page_response(load_task(task_id, TaskView.FILES), page_number)
 
     @route("/tasks/<int:task_id>/media/<media_id>")
     def task_media(task_id, media_id):
-        task = _get_user_task(task_id)
+        task = load_task(task_id, TaskView.FILES)
         return _send_task_media(task, media_id)
 
     @route("/tasks/<int:task_id>/video")
     def task_video(task_id):
-        task = _get_user_task(task_id)
+        task = load_task(task_id, TaskView.FILES)
         return _stream_task_video(task)
 
     @route("/tasks/<int:task_id>/cancel", methods=["POST"])
     def cancel_task(task_id):
-        task = _get_manageable_task(task_id)
+        task = load_task(task_id, TaskView.STATE, manage=True)
         if _cancel_task(task):
             flash("已提交取消请求。", "success")
         else:
@@ -242,21 +242,21 @@ def register_task_routes(app):
 
     @route("/tasks/<int:task_id>/retry", methods=["POST"])
     def retry_task(task_id):
-        task = _get_manageable_task(task_id)
+        task = load_task(task_id, TaskView.STATE, manage=True)
         _retry_task(task)
         return redirect(_task_action_redirect(_task_list_endpoint(task["task_type"])))
 
     @route("/tasks/<int:task_id>/delete", methods=["POST"])
     def delete_task(task_id):
-        task = _get_manageable_task(task_id)
+        task = load_task(task_id, TaskView.STATE, manage=True)
         if _delete_task(task):
             flash("任务已删除。", "success")
         return redirect(_task_action_redirect(_task_list_endpoint(task["task_type"])))
 
     @route("/tasks/bulk-delete", methods=["POST"])
     def bulk_delete_tasks():
-        return _bulk_delete_tasks(_get_manageable_task)
+        return _bulk_delete_tasks()
 
     @route("/tasks/bulk-export", methods=["POST"])
     def bulk_export_tasks():
-        return _bulk_export_task_reports(_get_user_task)
+        return _bulk_export_task_reports()

@@ -24,6 +24,7 @@ from app.web.task_lists import (
     _task_status_payload,
     _user_task_list_data,
 )
+from app.web.task_queries import TaskView, load_task, selected_tasks
 
 
 class InternalPerformanceTest(unittest.TestCase):
@@ -103,6 +104,41 @@ class InternalPerformanceTest(unittest.TestCase):
             )
             self.assertIn("COVERING INDEX idx_tasks_type_owner_status", plan)
             self.assertNotIn("USE TEMP B-TREE", plan)
+
+    def test_task_views_limit_large_columns_and_batch_access_checks(self):
+        self.insert_tasks(12, owner="ip:127.0.0.1", result='[{"code":"a"}]')
+        db = get_db()
+        with db:
+            db.execute(
+                "UPDATE tasks SET document_text=?, api_key='fixture', checks_snapshot_json='[]'",
+                ("检查正文" * 5000,),
+            )
+        with self.app.test_request_context(
+            "/", environ_base={"REMOTE_ADDR": "127.0.0.1"}
+        ):
+            statements = []
+            db.set_trace_callback(statements.append)
+            try:
+                tasks = selected_tasks([2, 1, 2, 12], manage=True)
+                self.assertEqual([t["id"] for t in tasks], [2, 1, 12])
+                self.assertEqual(sum("FROM tasks t" in sql for sql in statements), 1)
+                for view in TaskView:
+                    with self.subTest(view=view):
+                        task = load_task(1, view)
+                        self.assertNotIn("api_key", task)
+                        self.assertEqual(
+                            "document_text" in task, view is TaskView.SOURCE
+                        )
+                        self.assertEqual(
+                            "result_json" in task,
+                            view in {TaskView.DETAIL, TaskView.SOURCE, TaskView.REPORT},
+                        )
+                        self.assertFalse(task.get("checks_snapshot_json"))
+                        if view in {TaskView.STATE, TaskView.PROGRESS}:
+                            self.assertNotIn("result_json", statements[-1])
+                            self.assertNotIn("document_meta_json", statements[-1])
+            finally:
+                db.set_trace_callback(None)
 
     def test_user_filter_cost_is_bounded_by_own_tasks(self):
         self.insert_tasks(20)

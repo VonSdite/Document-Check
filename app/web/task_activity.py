@@ -53,9 +53,9 @@ def detail_progress(task):
             for key in (
                 "status",
                 "live_updated_at",
-                "live_result_size",
+                "source_files_cleaned_at",
                 "finished_at",
-                "result_size",
+                "report_updated_at",
                 "current_owner_name",
             )
         )
