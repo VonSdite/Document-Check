@@ -9,14 +9,60 @@ from a2wsgi.wsgi import Body, WSGIMiddleware, WSGIResponder, build_environ
 from werkzeug.exceptions import ClientDisconnected, RequestTimeout
 
 HTTP_IO_TIMEOUT_SECONDS = 60
+UPLOAD_QUEUE_TIMEOUT_SECONDS = 60
+
+
+def _is_upload(scope):
+    if scope["method"] not in {"POST", "PUT", "PATCH"}:
+        return False
+    for name, value in scope.get("headers", ()):
+        if name == b"transfer-encoding" and b"chunked" in value.lower():
+            return True
+        if name == b"content-type":
+            media = value.partition(b";")[0].strip().lower()
+            if media.startswith(b"multipart/") or media == b"application/octet-stream":
+                return True
+    return False
 
 
 class RequestMiddleware(WSGIMiddleware):
+    def __init__(self, app, workers=10, send_queue_size=10):
+        super().__init__(app, workers=workers, send_queue_size=send_queue_size)
+        # 上传在线程池外等待，配置多个线程时预留一个给其他请求。
+        self._uploads = asyncio.BoundedSemaphore(max(1, workers - 1))
+
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await super().__call__(scope, receive, send)
         responder = _RequestResponder(self.app, self.executor, self.send_queue_size)
-        await responder(scope, receive, send)
+        if not _is_upload(scope):
+            return await responder(scope, receive, send)
+        try:
+            async with asyncio.timeout(UPLOAD_QUEUE_TIMEOUT_SECONDS):
+                await self._uploads.acquire()
+        except TimeoutError:
+            async with asyncio.timeout(HTTP_IO_TIMEOUT_SECONDS):
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": 503,
+                        "headers": [
+                            (b"content-type", b"text/plain; charset=utf-8"),
+                            (b"retry-after", b"5"),
+                        ],
+                    }
+                )
+                await send(
+                    {
+                        "type": "http.response.body",
+                        "body": "上传繁忙，请稍后重试。".encode(),
+                    }
+                )
+            return
+        try:
+            await responder(scope, receive, send)
+        finally:
+            self._uploads.release()
 
 
 class _RequestBody(Body):
@@ -37,8 +83,9 @@ class _RequestBody(Body):
         return message.get("body", b"")
 
     def readline(self, limit=-1):
+        start = 0
         while True:
-            end = self.buffer.find(b"\n", 0, limit if limit >= 0 else None)
+            end = self.buffer.find(b"\n", start, limit if limit >= 0 else None)
             if end >= 0:
                 size = end + 1
                 break
@@ -48,6 +95,7 @@ class _RequestBody(Body):
             if not self._has_more:
                 size = len(self.buffer)
                 break
+            start = len(self.buffer)
             self.buffer.extend(self._receive_more_data())
         line = bytes(self.buffer[:size])
         del self.buffer[:size]

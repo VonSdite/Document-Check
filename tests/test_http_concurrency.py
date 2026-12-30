@@ -1,14 +1,15 @@
-"""用单工作线程验证断连后可继续处理下一个请求。"""
+"""验证慢上传、断连和传输取消时的请求线程可用性。"""
 
 import asyncio
 import threading
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from flask import Flask, Response, request, stream_with_context
 
 from app.bootstrap.asgi import create_asgi_app
-from app.bootstrap.wsgi import _RequestResponder
+from app.bootstrap.wsgi import RequestMiddleware, _RequestBody, _RequestResponder
 from app.persistence.connection import close_db, get_db
 
 
@@ -55,7 +56,11 @@ class HttpConcurrencyTest(unittest.IsolatedAsyncioTestCase):
             self.adapter = create_asgi_app()
         self.addCleanup(self.adapter.executor.shutdown, wait=False, cancel_futures=True)
 
-    async def exchange(self, path, *, receive=None, send=None):
+    def use_two_threads(self):
+        self.adapter = RequestMiddleware(self.adapter.app, workers=2)
+        self.addCleanup(self.adapter.executor.shutdown, wait=False, cancel_futures=True)
+
+    async def exchange(self, path, *, receive=None, send=None, headers=()):
         messages = []
 
         async def empty():
@@ -70,7 +75,7 @@ class HttpConcurrencyTest(unittest.IsolatedAsyncioTestCase):
             "path": path,
             "http_version": "1.1",
             "query_string": b"",
-            "headers": [(b"host", b"localhost")],
+            "headers": [(b"host", b"localhost"), *headers],
         }
         async with asyncio.timeout(3):
             await self.adapter(scope, receive or empty, send or capture)
@@ -80,6 +85,99 @@ class HttpConcurrencyTest(unittest.IsolatedAsyncioTestCase):
         messages = await self.exchange("/")
         self.assertEqual(messages[0]["status"], 200)
         self.assertEqual(messages[1]["body"], b"ready")
+
+    async def test_slow_uploads_queue_outside_workers_and_release_after_disconnect(
+        self,
+    ):
+        self.use_two_threads()
+        first = asyncio.Event()
+        second = asyncio.Event()
+        release = asyncio.Event()
+
+        async def wait_first():
+            first.set()
+            await release.wait()
+            return {"type": "http.disconnect"}
+
+        async def wait_second():
+            second.set()
+            await release.wait()
+            return {"type": "http.request", "body": b"second"}
+
+        upload1 = asyncio.create_task(
+            self.exchange(
+                "/upload",
+                receive=wait_first,
+                headers=[(b"content-type", b"Multipart/Form-Data; boundary=xyz")],
+            )
+        )
+        await asyncio.wait_for(first.wait(), timeout=2)
+        upload2 = asyncio.create_task(
+            self.exchange(
+                "/upload",
+                receive=wait_second,
+                headers=[(b"transfer-encoding", b"chunked")],
+            )
+        )
+        try:
+            await asyncio.sleep(0)
+            await asyncio.wait_for(self.assert_worker_ready(), timeout=1)
+            self.assertFalse(second.is_set())
+        finally:
+            release.set()
+            one, two = await asyncio.gather(upload1, upload2)
+        self.assertEqual(one[0]["status"], 400)
+        self.assertEqual(two[0]["status"], 200)
+        self.assertEqual(self.saved, [b"second"])
+
+    async def test_waiting_upload_can_time_out_and_cancel_without_taking_a_slot(self):
+        self.use_two_threads()
+        started = asyncio.Event()
+
+        async def block():
+            started.set()
+            await asyncio.Event().wait()
+
+        headers = [(b"content-type", b"application/octet-stream")]
+        active = asyncio.create_task(
+            self.exchange("/upload", receive=block, headers=headers)
+        )
+        await asyncio.wait_for(started.wait(), timeout=2)
+        try:
+            with patch("app.bootstrap.wsgi.UPLOAD_QUEUE_TIMEOUT_SECONDS", 0.05):
+                messages = await self.exchange("/upload", headers=headers)
+                self.assertEqual(messages[0]["status"], 503)
+            queued = asyncio.create_task(self.exchange("/upload", headers=headers))
+            await asyncio.sleep(0)
+            queued.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await queued
+            self.assertEqual(self.saved, [])
+        finally:
+            active.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await active
+        messages = await self.exchange("/upload", headers=headers)
+        self.assertEqual(messages[0]["status"], 200)
+        self.assertEqual(self.saved, [b""])
+
+    async def test_long_line_only_scans_newly_received_bytes(self):
+        class Buffer(bytearray):
+            scanned = 0
+
+            def find(self, sub, start=0, end=None):
+                self.scanned += len(self) - start
+                return super().find(sub, start, end)
+
+        body = _RequestBody(
+            SimpleNamespace(loop=asyncio.get_running_loop(), transfer=None), None
+        )
+        body.buffer = Buffer()
+        chunks = iter([b"x" * 512] * 500 + [b"\n"])
+        body._receive_more_data = lambda: next(chunks)
+        line = body.readline()
+        self.assertEqual(line, b"x" * (512 * 500) + b"\n")
+        self.assertLessEqual(body.buffer.scanned, len(line))
 
     async def test_fixed_response_needs_no_blocking_thread_transfers(self):
         with patch.object(

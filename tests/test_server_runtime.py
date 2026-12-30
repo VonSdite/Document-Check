@@ -81,6 +81,7 @@ assert 'gunicorn' not in sys.modules
             http="h11",
             ws="none",
             lifespan="off",
+            timeout_graceful_shutdown=10,
             access_log=False,
             log_config=None,
             proxy_headers=False,

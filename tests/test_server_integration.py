@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 
 import psutil
@@ -89,7 +89,9 @@ class ServerIntegrationTest(unittest.TestCase):
                     self.assertEqual(normalized["logging"]["console_level"], "WARNING")
 
                     self._exercise_workers(base_url, root, workers)
-                    if workers > 1:
+                    if workers == 1:
+                        self._exercise_slow_uploads(client, base_url, root, port)
+                    else:
                         original_pids = self._web_pids(root)
                         psutil.Process(next(iter(original_pids))).terminate()
                         self._wait_until(
@@ -195,6 +197,37 @@ class ServerIntegrationTest(unittest.TestCase):
                     except psutil.NoSuchProcess:
                         pass
                 psutil.wait_procs(descendants, timeout=5)
+
+    def _exercise_slow_uploads(self, client, base_url, root, port):
+        access = root / "instance/logs/access.log"
+
+        def events(kind):
+            return sum(
+                "slow-upload-" in line and f'"event":"{kind}"' in line
+                for line in access.read_text(encoding="utf-8").splitlines()
+            )
+
+        with ExitStack() as connections:
+            for number in range(16):
+                upload = connections.enter_context(
+                    socket.create_connection(("127.0.0.1", port), timeout=5)
+                )
+                upload.sendall(
+                    (
+                        f"POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                        f"X-Request-ID: slow-upload-{number}\r\n"
+                        "Content-Type: multipart/form-data; boundary=test\r\n"
+                        "Content-Length: 65536\r\n\r\n--test\r\n"
+                    ).encode("ascii")
+                )
+            self._wait_until(lambda: events("request_start") >= 15, timeout=8)
+            response = client.get(
+                base_url + "/task-statuses?task_type=document_check", timeout=3
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["tasks"], [])
+            self.assertEqual(events("request_start"), 15)
+        self._wait_until(lambda: events("request_end") == 16, timeout=8)
 
     def _exercise_workers(self, base_url, root, expected):
         def request_page(index):

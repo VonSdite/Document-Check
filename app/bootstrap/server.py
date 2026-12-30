@@ -96,6 +96,7 @@ def serve_application(app, host: str, port: int) -> None:
             http="h11",
             ws="none",
             lifespan="off",
+            timeout_graceful_shutdown=10,
             access_log=False,
             # 各进程的应用工厂统一初始化日志，保留文件与控制台各自的输出策略。
             log_config=None,

@@ -16,7 +16,7 @@ app = create_app()
 
 ASGI 适配器在每个 WSGI 请求线程内创建独立 Flask 应用上下文，覆盖响应正文迭代与关闭过程。数据库连接和身份缓存由本次请求持有，数据库连接在创建它的线程内关闭。`tests/test_database_runtime.py` 验证继承上下文时的并发查询、任务列表权限隔离、流式响应与异常收尾。
 
-`bootstrap/wsgi.py` 复用 a2wsgi 的请求体、环境构建与 WSGI 响应迭代。单块且长度匹配的完整响应交还事件循环发送，请求线程可直接处理后续请求。流式输出首块携带响应头，后续逐块等待 ASGI 发送完成。单次读写等待上限为 60 秒。取消请求时适配器取消当前传输，发送异常直接结束响应迭代，上传中断按请求失败处理。升级 a2wsgi 时通过 `tests/test_http_concurrency.py` 验证单线程下的分块传输、断连、超时和线程复用。
+`bootstrap/wsgi.py` 复用 a2wsgi 的请求体、环境构建与 WSGI 响应迭代。单块且长度匹配的完整响应交还事件循环发送，请求线程可直接处理后续请求。流式输出首块携带响应头，后续逐块等待 ASGI 发送完成。单次读写等待上限为 60 秒。多段表单、二进制和分块上传先在事件循环内等待名额。每进程同时处理的上传数为 `max(1, web_threads - 1)`，排队超过 60 秒返回 503 和重试提示。服务关停时 Uvicorn 等待在途请求 10 秒，随后取消仍在等待的 ASGI 请求。取消请求时适配器取消当前传输，发送异常直接结束响应迭代，上传中断按请求失败处理。升级 a2wsgi 时通过 `tests/test_http_concurrency.py` 验证单线程下的分块传输、断连、超时和线程复用。
 
 `app.infrastructure.runtime.create_task_app()` 创建后台进程使用的应用上下文，并在上下文结束时关闭数据库连接。监督器通过 `python -m app.bootstrap.supervisor` 启动，任务通过独立的 `python -m app.bootstrap.task <task_id>` 入口启动，完成应用初始化后调用 `TaskRunner.run()`。监督器向任务进程传递运行根目录，使子进程使用相同的配置和数据库。
 
