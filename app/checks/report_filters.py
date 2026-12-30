@@ -57,7 +57,6 @@ _CONDITIONAL = re.compile(
     r"(?:确认|核实)后|在[^,;。\n]{0,20}(?:前提|情况下)|\b(?:if|unless|provided)\b",
     re.I,
 )
-_NEGATED_NO_ACTION = re.compile(r"(?:并非|不是|不能|不应|不可|不得)[^,;。\n]{0,12}$")
 _DEFECT = re.compile(
     r"错别字|错字|误写|错写|误标|漏字|多字|错引|错指|跳号|编号重复|重复编号|"
     r"(?:标注|拼写|计算|接线|极性|符号|公式|数值|参数|型号|名称|用词|语法|标点|"
@@ -89,12 +88,14 @@ _CONTEXT_PATTERN = re.compile(_CONTEXT)
 
 # 引号内容作为一个整体参与分句，原文措辞不作为模型的判断。
 _CLAUSE_BOUNDARY = re.compile(
-    r"[,;。!?！？\n]+|(?<!\d)\.(?=\s|$)|但是|然而|而且|并且|同时|此外|另外|但|"
+    r"[,;。!?！？\n][,;。!?！？\n]*|\.(?<!\d\.)(?=\s|$)|但是|然而|而且|并且|同时|此外|另外|但|"
     r"(?:并|且)(?=仍|需|应|要|请|建议|补|添|改|更正|修正|纠正|替换|增加|删除|统一|将|把|第|同一|正文|名称|型号)"
 )
 _SUBJECT = r"(?:(?:此处|这里|该处|文中|原文|当前|该|两处|这两处|这些)(?:的)?)?(?:表述|表达|描述|写法|含义|规定|内容|格式|术语|词语|词|名称|用法|交叉引用|引用|条目|项)?"
-_NO_ACTION_SUBJECT = re.compile(_SUBJECT)
-_NO_ACTION_OBJECT = re.compile(r"(?:数值|电压值|参数值|参数|表述|内容|原文|格式|标点)?")
+_NO_ACTION_CLAIM = re.compile(
+    rf"{_SUBJECT}\s*(?:{_NO_ACTION.pattern})\s*(?:数值|电压值|参数值|参数|表述|内容|原文|格式|标点)?",
+    re.I,
+)
 _POSITIVE_CONCLUSION = re.compile(
     rf"{_SUBJECT}(?:结合上下文)?(?:是|为|使用|属于)?(?:正常(?:简称|缩写|用法)|正确|准确|一致|等价|等效|可(?:以)?接受|符合(?:要求|规范)|适用于当前章节)|"
     r"(?:明确)?非问题|"
@@ -185,11 +186,13 @@ def is_no_action_finding(item: dict) -> bool:
     """影响或建议明确无需处理时直接过滤，其余条目按完整结论判断。"""
     if _NO_IMPACT.fullmatch(_text(item, _IMPACT)) or _no_action_suggestion(item):
         return True
-    if _has_placeholder(item):
-        return False
-    claims = _claims(item)
-    decisions = [_no_action_claim(claim) for claim in claims]
-    return bool(decisions) and all(decisions) and "no_action" in decisions
+    has_conclusion = False
+    for claim in _claims(item):
+        decision = _no_action_claim(claim)
+        if not decision:
+            return False
+        has_conclusion |= decision == "no_action"
+    return has_conclusion and not _has_placeholder(item)
 
 
 def is_script_notation_finding(item: dict) -> bool:
@@ -203,9 +206,16 @@ def is_script_notation_finding(item: dict) -> bool:
             + ("category", "issue_type", "problem_type", "问题类型"),
         ),
     )
+    explicit = (
+        "标" in decision or "scr" in decision.casefold()
+    ) and _SCRIPT_TOPIC.search(decision)
+    if not explicit and not any(
+        _SCRIPT_FORM.search(str(item.get(field) or "")) for field in _SUGGESTION
+    ):
+        return False
     if _ARRAY_INDEX.search(decision) and not _SCRIPT_FORMATTING.search(decision):
         return False
-    if _SCRIPT_TOPIC.search(decision):
+    if explicit:
         return True
     # 修改前后的文字相同且仅上下标形式变化时，识别未写明排版名称的建议。
     suggestions = [
@@ -284,7 +294,8 @@ def _claims(
 
 
 def _no_action_suggestion(item: dict) -> bool:
-    if "?" in _QUOTED.sub("", _text(item, _SUGGESTION)):
+    text = _text(item, _SUGGESTION)
+    if not text or "?" in _QUOTED.sub("", text):
         return False
     claims = _claims(item, _SUGGESTION)
     decisions = [_no_action_claim(claim) for claim in claims]
@@ -295,18 +306,10 @@ def _no_action_suggestion(item: dict) -> bool:
 
 
 def _no_action_claim(claim: str) -> str:
-    if _CONDITIONAL.search(claim):
-        return ""
-    if _POSITIVE_CONCLUSION.fullmatch(claim):
-        return "no_action"
     if _NEUTRAL_CONCLUSION.fullmatch(claim):
         return "neutral"
-    match = _NO_ACTION.search(claim)
-    if match and not _NEGATED_NO_ACTION.search(claim[: match.start()]):
-        if _NO_ACTION_SUBJECT.fullmatch(
-            claim[: match.start()].strip()
-        ) and _NO_ACTION_OBJECT.fullmatch(claim[match.end() :].strip()):
-            return "no_action"
+    if _POSITIVE_CONCLUSION.fullmatch(claim) or _NO_ACTION_CLAIM.fullmatch(claim):
+        return "" if _CONDITIONAL.search(claim) else "no_action"
     return ""
 
 

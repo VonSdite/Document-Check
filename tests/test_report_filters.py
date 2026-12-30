@@ -53,6 +53,26 @@ def no_impact_finding(**overrides):
 
 
 class ReportFilterRuleTest(unittest.TestCase):
+    def test_no_action_requires_a_complete_claim_and_preserves_decimals(self):
+        for claim in (
+            "该术语 无需修改",
+            "原文不存在明显错误",
+            "no changes are required",
+            "这里的表述无需修改",
+        ):
+            with self.subTest(claim=claim):
+                self.assertEqual(
+                    report_filter_reason({"description": claim}), "no_action"
+                )
+        for claim in (
+            "参数值应修改为 2.3。无需修改",
+            "并非无需修改",
+            "如果现场确认则无需修改",
+            "文" * 50000 + "无需修改",
+        ):
+            with self.subTest(claim=claim[-32:]):
+                self.assertEqual(report_filter_reason({"description": claim}), "")
+
     def test_no_impact_and_empty_suggestions_hide_mislabeled_long_findings(self):
         for impact in (
             "无影响",
