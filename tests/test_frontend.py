@@ -1,4 +1,6 @@
 import json
+import os
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -46,6 +48,47 @@ class FrontendAssetsTest(unittest.TestCase):
             self.assertEqual(frontend_assets(), assets)
             self.app.extensions["frontend_manifest"] = (0, {})
             self.assertEqual(frontend_assets(), assets)
+
+    def test_manifest_refreshes_replaced_files_and_keeps_urls_scoped_to_request(self):
+        with tempfile.TemporaryDirectory(dir=tempfile.gettempdir()) as root:
+            self.app.static_folder = root
+            manifest = Path(root) / "frontend/manifest.json"
+            manifest.parent.mkdir()
+
+            def deploy(script):
+                manifest.write_text(
+                    json.dumps(
+                        {
+                            "src/main.ts": {"file": script, "imports": ["common"]},
+                            "common": {"css": ["layout.css"], "imports": ["common"]},
+                        }
+                    ),
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                os.utime(manifest, (1700000000, 1700000000))
+
+            deploy("first.js")
+            with self.app.test_request_context("/"):
+                self.assertEqual(
+                    frontend_assets()["script"], "/static/frontend/first.js"
+                )
+            with self.app.test_request_context(
+                "/", environ_overrides={"SCRIPT_NAME": "/worker"}
+            ):
+                self.assertEqual(
+                    frontend_assets()["styles"], ["/worker/static/frontend/layout.css"]
+                )
+                deploy("second.js")
+                self.assertEqual(
+                    frontend_assets()["script"], "/worker/static/frontend/second.js"
+                )
+                deploy("../outside.js")
+                with self.assertRaisesRegex(ValueError, "构建目录"):
+                    frontend_assets()
+                manifest.unlink()
+                with self.assertRaisesRegex(RuntimeError, "前端资源未构建"):
+                    frontend_assets()
 
     def test_business_network_calls_belong_to_api_layer(self):
         for path in (self.root / "frontend/src").rglob("*"):

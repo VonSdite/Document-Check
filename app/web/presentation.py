@@ -48,6 +48,7 @@ FRONTEND_INJECTION_FILENAME = "frontend-injection.html"
 def register_presentation_routes(app):
     app.add_template_global(task_check_profile, "task_check_profile")
     app.add_template_global(frontend_assets, "frontend_assets")
+    app.add_template_global(_local_frontend_injection_html, "local_frontend_injection")
     app.add_template_global(task_display_title, "task_display_title")
     app.add_template_global(
         document_check_round_settings, "document_check_round_settings"
@@ -104,7 +105,6 @@ def register_presentation_routes(app):
             "nav_avatar": getattr(identity, "avatar", "") or "",
             "nav_subject": identity.subject,
             "nav_profile_version": identity.profile_version,
-            "local_frontend_injection": _local_frontend_injection_html(),
             "task_type_label": task_type_label,
             "max_upload_mb": _max_upload_mb(),
         }
@@ -149,8 +149,8 @@ def _local_frontend_injection_html() -> Markup:
         if not path.is_file():
             return Markup("")
         return Markup(path.read_text(encoding="utf-8"))
-    except OSError as error:
-        current_app.logger.warning("读取本地前端注入片段失败: %s", error)
+    except (OSError, UnicodeError) as error:
+        current_app.logger.warning("读取本地前端注入片段失败，%s", error)
         return Markup("")
 
 

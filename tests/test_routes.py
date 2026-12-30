@@ -489,6 +489,17 @@ class AdminSettingsRouteTest(unittest.TestCase):
         self.assertIsNotNone(injected)
         self.assertIn("window.__uem_probe = true;", injected.string)
 
+    def test_unreadable_local_injection_keeps_page_available(self):
+        injection_path = (
+            self.app.config["ROOT_DIR"] / "instance" / FRONTEND_INJECTION_FILENAME
+        )
+        injection_path.parent.mkdir(parents=True, exist_ok=True)
+        injection_path.write_bytes(b"\xff\xfe")
+        with self.assertLogs(self.app.logger.name, level="WARNING") as logs:
+            response = self.client.get("/admin")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("读取本地前端注入片段失败", "\n".join(logs.output))
+
     def test_list_partials_skip_local_frontend_injection(self):
         injection_path = (
             self.app.config["ROOT_DIR"] / "instance" / FRONTEND_INJECTION_FILENAME
@@ -500,8 +511,9 @@ class AdminSettingsRouteTest(unittest.TestCase):
             newline="\n",
         )
 
-        response = self.client.get("/", query_string={"_partial": "1"})
-
+        with patch("app.web.presentation._local_frontend_injection_path") as local_path:
+            response = self.client.get("/", query_string={"_partial": "1"})
+        local_path.assert_not_called()
         self.assertEqual(response.status_code, 200)
         self.assertNotIn(
             "data-local-frontend-injection", response.get_data(as_text=True)

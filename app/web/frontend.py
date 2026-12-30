@@ -10,17 +10,29 @@ from app.contracts.task_types import CONSISTENCY_TASK_TYPE, consistency_task_tit
 
 def frontend_assets() -> dict:
     path = Path(current_app.static_folder) / "frontend" / "manifest.json"
-    signature = path.stat().st_mtime_ns if path.is_file() else None
+    try:
+        stat = path.stat()
+    except FileNotFoundError as error:
+        raise RuntimeError(
+            "前端资源未构建，请执行 npm --prefix frontend run build。"
+        ) from error
+    signature = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
     cached = current_app.extensions.get("frontend_manifest")
     if cached is None or cached[0] != signature:
-        if signature is None:
-            raise RuntimeError(
-                "前端资源未构建，请执行 npm --prefix frontend run build。"
-            )
-        manifest = json.loads(path.read_text(encoding="utf-8"))
-        current_app.extensions["frontend_manifest"] = (signature, manifest)
+        entry_files = _entry_files(json.loads(path.read_text(encoding="utf-8")))
+        current_app.extensions["frontend_manifest"] = (signature, entry_files)
     else:
-        manifest = cached[1]
+        entry_files = cached[1]
+    script, styles = entry_files
+
+    def asset(filename):
+        return url_for("static", filename=f"frontend/{filename}")
+
+    return {"script": asset(script), "styles": [asset(css) for css in styles]}
+
+
+def _entry_files(manifest: dict) -> tuple[str, tuple[str, ...]]:
+    """缓存清单中的静态文件名，访问前缀由每次请求单独生成。"""
     entry = manifest["src/main.ts"]
     styles = []
     visited = set()
@@ -35,14 +47,16 @@ def frontend_assets() -> dict:
                 collect(manifest[name])
 
     collect(entry)
-
-    def asset(filename):
+    for filename in (entry["file"], *styles):
         parts = PurePosixPath(filename)
-        if parts.is_absolute() or ".." in parts.parts or "\\" in filename:
+        if (
+            not parts.parts
+            or parts.is_absolute()
+            or ".." in parts.parts
+            or "\\" in filename
+        ):
             raise ValueError("前端资源路径必须位于构建目录。")
-        return url_for("static", filename=f"frontend/{filename}")
-
-    return {"script": asset(entry["file"]), "styles": [asset(css) for css in styles]}
+    return entry["file"], tuple(styles)
 
 
 def task_display_title(task, full=False):

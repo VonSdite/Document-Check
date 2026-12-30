@@ -6,7 +6,7 @@
   <title>{% block title %}文档智能门禁{% endblock %}</title>
   {% include "components/frontend_head.html" %}
   {% block extra_head %}{% endblock %}
-  {{ local_frontend_injection }}
+  {{ local_frontend_injection() }}
 </head>
 <body>
   {% set is_admin = (request.endpoint and request.endpoint.startswith('admin_') and request.endpoint != 'admin_login') %}
