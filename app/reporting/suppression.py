@@ -448,13 +448,12 @@ def refresh_suppression_reviews():
     """补齐当前有效的终审依据，按变更来源校验样本并停用失效规则。"""
 
     db = get_db()
-    migrated = db.execute(
-        "SELECT 1 FROM settings WHERE key = ?", (REVIEW_MIGRATION_KEY,)
-    ).fetchone()
-    dirty = db.execute(
-        "SELECT 1 FROM report_suppression_reviews WHERE needs_validation = 1 LIMIT 1"
-    ).fetchone()
-    if migrated and not dirty:
+    ready = db.execute(
+        """SELECT EXISTS(SELECT 1 FROM settings WHERE key=?)
+           AND NOT EXISTS(SELECT 1 FROM report_suppression_reviews WHERE needs_validation=1)""",
+        (REVIEW_MIGRATION_KEY,),
+    ).fetchone()[0]
+    if ready:
         return
     with _write_scope():
         if not db.execute(

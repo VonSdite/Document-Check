@@ -248,6 +248,50 @@ class InternalPerformanceTest(unittest.TestCase):
         self.assertEqual(tasks[2]["review_key"], "unavailable:0:0")
         self.assertFalse(any("result_json" in sql for sql in statements))
 
+    def test_active_retries_skip_old_review_work_and_match_poll_keys(self):
+        self.insert_tasks(
+            1, status="running", result='[{"code":"trial","result":"历史结果"}]'
+        )
+        db = get_db()
+        statements = []
+        db.set_trace_callback(statements.append)
+        try:
+            user = UserIdentity("ip:user", "本人", "ip", "127.0.0.1")
+            with self.app.test_request_context("/"):
+                *_, rows, _ = _user_task_list_data(user, "document_check")
+            status = self.poll_tasks([1])["tasks"][0]
+        finally:
+            db.set_trace_callback(None)
+        self.assertEqual(rows[0]["review_key"], status["review_key"])
+        self.assertIsNone(rows[0]["final_review"])
+        self.assertEqual(status["final_review_key"], "stale")
+        self.assertFalse(
+            any(
+                "INSERT INTO task_final_review_stats" in sql
+                or "INSERT INTO task_report_stats" in sql
+                for sql in statements
+            )
+        )
+
+    def test_cached_poll_joins_final_progress_and_skips_inactive_tasks(self):
+        self.insert_tasks(1, result="[]")
+        statistics._task_report_stat_rows_for_where("t.id = ?", (1,))
+        original = statistics.final_review_progress([1])[1]
+        db = get_db()
+        statements = []
+        db.set_trace_callback(statements.append)
+        try:
+            status = self.poll_tasks([1])["tasks"][0]
+        finally:
+            db.set_trace_callback(None)
+        self.assertEqual(status["final_review_key"], original["key"])
+        queries = [
+            sql.lstrip() for sql in statements if sql.lstrip().startswith("SELECT")
+        ]
+        self.assertFalse(any("task_activity:" in sql for sql in queries))
+        self.assertFalse(any("FROM task_final_review_stats" in sql for sql in queries))
+        self.assertLessEqual(len(queries), 4)
+
     def test_polling_tracks_report_invalidation_and_scopes_fallback_to_owner(self):
         self.insert_tasks(1, result="[]")
         self.insert_tasks(1, owner="ip:other", result="[]")

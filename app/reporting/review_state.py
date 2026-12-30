@@ -242,23 +242,23 @@ def _progress_status(task_status, counts, required_initial_count):
     return "pending" if required_initial_count else "awaiting_initial"
 
 
+FINAL_PROGRESS_FIELDS = (
+    "status",
+    "total",
+    "initial_count",
+    "required_count",
+    "confirmed",
+    "returned",
+    "deferred",
+    "pending",
+)
+
+
 def present_progress(counts):
     return {
         **counts,
         "status_label": FINAL_STATUSES[counts["status"]],
-        "key": ":".join(
-            str(counts[k])
-            for k in (
-                "status",
-                "total",
-                "initial_count",
-                "required_count",
-                "confirmed",
-                "returned",
-                "deferred",
-                "pending",
-            )
-        ),
+        "key": ":".join(str(counts[key]) for key in FINAL_PROGRESS_FIELDS),
     }
 
 

@@ -1,3 +1,4 @@
+import sqlite3
 import uuid
 
 from flask import render_template, request, url_for
@@ -18,7 +19,9 @@ from app.reporting.constants import (
     REPORT_REVIEW_FILTERS,
     REPORT_REVIEW_STATUSES,
     REPORT_STATS_INLINE_REBUILD_LIMIT,
+    REPORT_STATS_PREPARATION_VERSION,
 )
+from app.reporting.review_state import ACTIVE_STATUSES, FINAL_PROGRESS_FIELDS
 from app.reporting.reviews import final_review_progress
 from app.reporting.statistics import _task_report_stat_rows_for_where
 from app.reporting.suppression import (
@@ -35,6 +38,17 @@ from app.web.constants import (
 )
 from app.web.overview import _admin_totals
 from app.web.submission import TASK_PAGES
+
+_FINAL_REVIEW_KEY_SQL = " || ':' || ".join(
+    f"f.{name}" for name in FINAL_PROGRESS_FIELDS
+)
+# 大字段只读存储长度，短值继续区分空数组和已有报告。
+_HAS_REPORT_SQL = (
+    """CASE WHEN octet_length(t.result_json)>2 THEN 1
+            ELSE t.result_json IS NOT NULL AND t.result_json NOT IN ('','[]') END"""
+    if sqlite3.sqlite_version_info >= (3, 43, 0)
+    else "t.result_json IS NOT NULL AND t.result_json NOT IN ('','[]')"
+)
 
 
 def _task_filter_values():
@@ -215,7 +229,7 @@ def _user_task_list_data(identity: UserIdentity, task_type: str, filters=None):
         SELECT t.id, t.task_type, t.check_profile_id, t.check_profile_snapshot_json, t.ip,
                t.original_filename, t.stored_filename, t.file_type, t.file_size,
                t.provider_name, t.model_name, t.status, t.progress,
-               (t.result_json IS NOT NULL AND t.result_json NOT IN ('', '[]')) AS has_report,
+               ({_HAS_REPORT_SQL}) AS has_report,
                t.created_at,
                CASE WHEN t.task_type IN ('consistency_check', 'language_consistency_check')
                     THEN t.document_meta_json END AS document_meta_json,
@@ -264,25 +278,30 @@ def _task_status_payload(
                 s.suggestion_count AS suggestion,
                 s.non_issue_count AS non_issue,
                 s.reviewed_item_count AS reviewed,
-                s.pending_review_item_count AS pending_review
+                s.pending_review_item_count AS pending_review,
+                COALESCE({_FINAL_REVIEW_KEY_SQL},'stale') AS final_review_key
             FROM tasks t
             LEFT JOIN task_report_stats s ON s.task_id = t.id
+            LEFT JOIN task_final_review_stats f ON f.task_id=t.id AND f.preparation_version=?
+              AND t.status NOT IN ('queued','running','canceling')
             LEFT JOIN settings profile ON profile.key = 'identity_profile:' || t.owner_subject
             WHERE t.task_type = ? AND {owner_clause} AND t.id IN ({placeholders})
             """,
-                (task_type, *owner_params, *task_ids),
+                (REPORT_STATS_PREPARATION_VERSION, task_type, *owner_params, *task_ids),
             )
             .fetchall()
         )
-    suppression_version = _report_suppression_versions({task_type}).get(
-        task_type, _empty_report_suppression_version()
+    suppression_version = (
+        _report_suppression_versions({task_type})[task_type]
+        if any(row["status"] not in ACTIVE_STATUSES for row in rows)
+        else _empty_report_suppression_version()
     )
     # 有效统计直接用于轮询，仅为过期且已结束的任务检查原始报告是否存在。
     rows = [dict(row) for row in rows]
     stale_ids = [
         row["id"]
         for row in rows
-        if row["status"] not in {"queued", "running", "canceling"}
+        if row["status"] not in ACTIVE_STATUSES
         and (
             row["source_updated_at"] != row["updated_at"]
             or row["suppression_version"] != suppression_version
@@ -299,7 +318,9 @@ def _task_status_payload(
                 tuple(stale_ids),
             )
         }
-    activities = task_activities([row["id"] for row in rows])
+    activities = task_activities(
+        row["id"] for row in rows if row["status"] == "running"
+    )
     for row in rows:
         row["status_label"] = (
             activity_label(activities.get(row["id"]))
@@ -329,16 +350,7 @@ def _task_status_payload(
     else:
         counts = {}
         active = _has_active_tasks(task_type)
-    final_progress = final_review_progress([row["id"] for row in rows], refresh=False)
-    payload_rows = []
-    for row in rows:
-        payload = _task_status_payload_row(row, suppression_version)
-        final = final_progress.get(row["id"])
-        if final:
-            payload["final_review_key"] = final["key"]
-        else:
-            payload["final_review_key"] = "stale"
-        payload_rows.append(payload)
+    payload_rows = [_task_status_payload_row(row, suppression_version) for row in rows]
     return {
         "active": active,
         "counts": {key: int(counts[key] or 0) for key in counts.keys()},
@@ -356,10 +368,9 @@ def _task_status_payload_row(row, suppression_version: str) -> dict:
         ),
         "progress": int(row["progress"] or 0),
         "owner_profile_label": row_value(row, "owner_profile_label", ""),
+        "final_review_key": row["final_review_key"],
     }
-    if status in {"queued", "running", "canceling"}:
-        review = _task_review_progress(status, 0, 0, 0)
-    elif not row["has_result"]:
+    if status in ACTIVE_STATUSES or not row["has_result"]:
         review = _task_review_progress(status, 0, 0, 0)
     elif (
         row["source_updated_at"] != row["updated_at"]
@@ -380,15 +391,18 @@ def _task_status_payload_row(row, suppression_version: str) -> dict:
 def _task_rows_with_review_progress(rows: list) -> list[dict]:
     if not rows:
         return []
-    task_ids = [int(row["id"]) for row in rows]
-    placeholders = ",".join("?" for _ in task_ids)
-    stat_rows = _task_report_stat_rows_for_where(
-        f"t.id IN ({placeholders})",
-        tuple(task_ids),
-    )
+    task_ids = [int(row["id"]) for row in rows if row["status"] not in ACTIVE_STATUSES]
+    stat_rows = []
+    if task_ids:
+        placeholders = ",".join("?" for _ in task_ids)
+        stat_rows = _task_report_stat_rows_for_where(
+            f"t.id IN ({placeholders})", tuple(task_ids)
+        )
     stats_by_task = {int(row["id"]): row for row in stat_rows}
     final_progress = final_review_progress(task_ids)
-    activities = task_activities(task_ids)
+    activities = task_activities(
+        row["id"] for row in rows if row["status"] == "running"
+    )
     prepared_rows = []
     for row in rows:
         task = dict(row)
@@ -419,7 +433,7 @@ def _task_review_progress(
     total = max(0, int(total or 0))
     reviewed = min(total, max(0, int(reviewed or 0)))
     pending_review = min(total, max(0, int(pending_review or 0)))
-    if task_status in {"queued", "running", "canceling"}:
+    if task_status in ACTIVE_STATUSES:
         review_status = "unavailable"
     elif total <= 0:
         review_status = "empty"
@@ -514,7 +528,7 @@ def _admin_task_list_data(task_type, filters):
                t.owner_subject, t.owner_name_snapshot, t.owner_source,
                t.original_filename, t.stored_filename, t.file_type, t.file_size,
                t.provider_name, t.model_name, t.status, t.progress,
-               (t.result_json IS NOT NULL AND t.result_json NOT IN ('', '[]')) AS has_report,
+               ({_HAS_REPORT_SQL}) AS has_report,
                t.created_at,
                CASE WHEN t.task_type IN ('consistency_check', 'language_consistency_check')
                     THEN t.document_meta_json END AS document_meta_json,
