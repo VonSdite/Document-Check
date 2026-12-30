@@ -25,7 +25,7 @@ export async function addUserDomains(
   const response = await request(url, {
     method: 'POST',
     body: form,
-    signal,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
     headers: { Accept: 'application/json' },
   })
   const data = await response.json().catch(() => null)
@@ -34,6 +34,8 @@ export async function addUserDomains(
     response.redirected ||
     !Array.isArray(data?.users) ||
     data.users.length !== subjects.length ||
+    new Set(data.users.map((user: UserDomainAssignment) => user.subject)).size !==
+      subjects.length ||
     !data.users.every(
       (user: UserDomainAssignment) =>
         subjects.includes(user.subject) && Array.isArray(user.domains),
@@ -60,13 +62,14 @@ export async function saveUserDomains(
   const response = await request(url, {
     method: 'POST',
     body: form,
-    signal,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
     headers: { Accept: 'application/json' },
   })
   const data = await response.json().catch(() => null)
   if (
     !response.ok ||
     response.redirected ||
+    data?.subject !== subject ||
     !Array.isArray(data?.domains) ||
     !Array.isArray(data?.available_domains)
   ) {

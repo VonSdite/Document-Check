@@ -37,6 +37,8 @@ export async function request(input: string | URL | Request, options: RequestIni
     credentials: 'same-origin',
     cache: 'no-store',
     ...options,
+    signal:
+      options.signal ?? (input instanceof Request ? input.signal : AbortSignal.timeout(60_000)),
     headers,
   })
   const loginUrl = response.headers.get('X-Login-URL')

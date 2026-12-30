@@ -1,34 +1,37 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { modelsApi } from '@/api/models'
 import { UiButton, UiDialog, showToast } from '@/components/ui'
 import { completeProviderApiBase } from './provider'
 import { efforts, mergeFetched, normalizeModels, type ModelConfig } from './configuration'
 const props = defineProps<{ form: HTMLFormElement; initial: ModelConfig[] }>()
 let sequence = 0
-type Row = ModelConfig & { id: number; testing?: boolean; message?: string; failed?: boolean }
+type Row = ModelConfig & { id: number; test?: AbortController; message?: string; failed?: boolean }
 const makeRow = (model: ModelConfig): Row => ({ ...model, id: ++sequence })
 const empty = (): ModelConfig => ({
   model_name: '',
   reasoning_effort: '',
   force_disable_thinking: false,
 })
-const rows = ref<Row[]>(
-  props.initial.length ? normalizeModels(props.initial).map(makeRow) : [makeRow(empty())],
-)
+function createRows(items: ModelConfig[]) {
+  return (items.length ? items : [empty()]).map(makeRow)
+}
+const rows = ref<Row[]>(createRows(normalizeModels(props.initial)))
 const configs = computed(() => normalizeModels(rows.value))
-const fetching = ref(false)
+const discovery = shallowRef<AbortController>()
 const picker = ref(false)
 const candidates = ref<string[]>([])
-const selected = ref<string[]>([])
+const selected = ref(new Set<string>())
 const search = ref('')
-const filtered = computed(() =>
-  candidates.value.filter((name) => name.toLowerCase().includes(search.value.trim().toLowerCase())),
-)
+const filtered = computed(() => {
+  const query = search.value.trim().toLowerCase()
+  return query
+    ? candidates.value.filter((name) => name.toLowerCase().includes(query))
+    : candidates.value
+})
 const allSelected = computed(
-  () => filtered.value.length > 0 && filtered.value.every((name) => selected.value.includes(name)),
+  () => filtered.value.length > 0 && filtered.value.every((name) => selected.value.has(name)),
 )
-const pending = new Set<AbortController>()
 function connection() {
   const field = (name: string) =>
     (props.form.elements.namedItem(name) as HTMLInputElement | null)?.value?.trim() || ''
@@ -38,13 +41,17 @@ function connection() {
     request_timeout: field('request_timeout') || '600',
   }
 }
+function invalidateTest(row: Row) {
+  row.test?.abort()
+  row.test = undefined
+  row.message = ''
+  row.failed = false
+}
 function cancel() {
-  pending.forEach((controller) => controller.abort())
-  pending.clear()
-  fetching.value = false
-  rows.value.forEach((row) => {
-    row.testing = false
-  })
+  discovery.value?.abort()
+  discovery.value = undefined
+  picker.value = false
+  rows.value.forEach(invalidateTest)
 }
 function changed(event: Event) {
   const input = event.target as HTMLInputElement
@@ -62,41 +69,45 @@ async function fetchModels() {
   const body = connection()
   if (!body.api_base) return showToast('请先填写 API 地址。', 'error')
   const controller = new AbortController()
-  pending.add(controller)
-  fetching.value = true
+  discovery.value?.abort()
+  discovery.value = controller
   try {
     const data = await modelsApi.discover(
       props.form.dataset.fetchModelsUrl!,
       body,
-      controller.signal,
+      AbortSignal.any([controller.signal, AbortSignal.timeout(150_000)]),
     )
     if (controller.signal.aborted || JSON.stringify(connection()) !== JSON.stringify(body)) return
     candidates.value = [...new Set(data.fetched_models)].sort()
-    selected.value = configs.value
-      .filter((item) => !item.force_disable_thinking)
-      .map((item) => item.model_name)
+    const enabled = new Set(
+      configs.value.filter((item) => !item.force_disable_thinking).map((item) => item.model_name),
+    )
+    selected.value = new Set(candidates.value.filter((name) => enabled.has(name)))
     search.value = ''
     picker.value = true
   } catch (error) {
     if (!controller.signal.aborted)
       showToast(error instanceof Error ? error.message : '拉取模型失败。', 'error')
   } finally {
-    pending.delete(controller)
-    fetching.value = false
+    if (discovery.value === controller) discovery.value = undefined
   }
 }
 async function testModel(row: Row) {
   const body = { ...connection(), ...normalizeModels([row])[0] }
   if (!body.api_base || !body.model_name) return showToast('请先填写 API 地址和模型 ID。', 'error')
   const controller = new AbortController()
-  pending.add(controller)
-  row.testing = true
+  invalidateTest(row)
+  row.test = controller
   row.message = '正在测试模型连通性…'
   const snapshot = JSON.stringify(body)
   const current = () => JSON.stringify({ ...connection(), ...normalizeModels([row])[0] })
   try {
-    const data = await modelsApi.test(props.form.dataset.testModelUrl!, body, controller.signal)
-    if (controller.signal.aborted || current() !== snapshot || !rows.value.includes(row)) return
+    const data = await modelsApi.test(
+      props.form.dataset.testModelUrl!,
+      body,
+      AbortSignal.any([controller.signal, AbortSignal.timeout(80_000)]),
+    )
+    if (controller.signal.aborted || current() !== snapshot) return
     row.message = data.message || '模型连通性测试通过。'
     row.failed = false
   } catch (error) {
@@ -105,30 +116,46 @@ async function testModel(row: Row) {
       row.failed = true
     }
   } finally {
-    pending.delete(controller)
-    row.testing = false
+    if (row.test === controller) {
+      row.test = undefined
+      if (current() !== snapshot) row.message = ''
+    }
   }
 }
-function apply() {
-  rows.value = mergeFetched(configs.value, candidates.value, selected.value).map(makeRow)
+function replaceRows(items: ModelConfig[]) {
+  rows.value.forEach(invalidateTest)
+  rows.value = createRows(items)
+}
+function remove(row: Row) {
+  invalidateTest(row)
+  rows.value = rows.value.filter((item) => item.id !== row.id)
   if (!rows.value.length) rows.value.push(makeRow(empty()))
+}
+async function add() {
+  rows.value.push(makeRow(empty()))
+  await nextTick()
+  const inputs = props.form.querySelectorAll<HTMLInputElement>('[data-model-name]')
+  inputs[inputs.length - 1]?.focus()
+}
+function apply() {
+  replaceRows(mergeFetched(configs.value, candidates.value, [...selected.value]))
   picker.value = false
 }
 function selectAll(checked: boolean) {
-  const values = new Set(selected.value)
-  filtered.value.forEach((name) => (checked ? values.add(name) : values.delete(name)))
-  selected.value = [...values]
+  filtered.value.forEach((name) =>
+    checked ? selected.value.add(name) : selected.value.delete(name),
+  )
 }
 </script>
 <template>
   <div class="model-editor-head">
     <div>
       <span class="field-label">模型 ID 列表</span>
-      <p class="ui-section-description">每个模型可独立配置思考强度并测试连通性。</p>
+      <p class="ui-section-description">每行可设置思考强度、测试连接。</p>
     </div>
     <div class="model-editor-actions">
-      <UiButton size="small" @click="rows = configs.map(makeRow)">整理</UiButton>
-      <UiButton size="small" :loading="fetching" data-fetch-models @click="fetchModels">
+      <UiButton size="small" @click="replaceRows(configs)">整理</UiButton>
+      <UiButton size="small" :loading="!!discovery" data-fetch-models @click="fetchModels">
         拉取模型
       </UiButton>
     </div>
@@ -159,11 +186,12 @@ function selectAll(checked: boolean) {
               data-model-name
               aria-label="模型 ID"
               placeholder="输入模型 ID"
+              @input="invalidateTest(row)"
             />
             <small
               v-if="row.message"
               class="ui-model-result"
-              :class="{ 'is-error': row.failed }"
+              :class="{ 'is-error': row.failed, 'is-pending': row.test }"
               role="status"
             >
               {{ row.message }}
@@ -175,6 +203,7 @@ function selectAll(checked: boolean) {
               data-model-reasoning-effort
               aria-label="思考强度"
               :disabled="row.force_disable_thinking"
+              @change="invalidateTest(row)"
             >
               <option v-for="effort in efforts" :key="effort" :value="effort">
                 {{ effort || '不设置' }}
@@ -188,32 +217,32 @@ function selectAll(checked: boolean) {
                 type="checkbox"
                 data-model-thinking
                 aria-label="强制关闭思考"
+                @change="invalidateTest(row)"
               />
               <span>关闭思考</span>
             </label>
           </td>
           <td>
             <div class="task-actions">
-              <UiButton size="small" :loading="row.testing" @click="testModel(row)">测试</UiButton>
-              <UiButton
-                size="small"
-                variant="danger"
-                @click="rows = rows.filter((item) => item.id !== row.id)"
-              >
-                移除
-              </UiButton>
+              <UiButton size="small" :loading="!!row.test" @click="testModel(row)">测试</UiButton>
+              <UiButton size="small" variant="danger" @click="remove(row)">移除</UiButton>
             </div>
           </td>
         </tr>
       </tbody>
     </table>
   </div>
-  <UiButton size="small" class="ui-model-add" @click="rows.push(makeRow(empty()))">
-    ＋ 添加模型
-  </UiButton>
+  <UiButton size="small" class="ui-model-add" @click="add">＋ 添加模型</UiButton>
   <UiDialog v-model:open="picker" title="选择拉取模型">
-    <p class="muted">取消勾选会移除对应模型；本次未返回的模型和关闭思考的配置会保留。</p>
-    <input v-model="search" type="search" placeholder="搜索模型" aria-label="搜索模型" />
+    <p class="muted">取消勾选会移除对应模型。本次未返回的模型和关闭思考的配置会保留。</p>
+    <input
+      v-model="search"
+      type="search"
+      autofocus
+      placeholder="搜索模型"
+      aria-label="搜索模型"
+      @keydown.enter.prevent
+    />
     <div class="ui-fetched-heading">
       <label class="ui-checkbox-label">
         <input
@@ -223,10 +252,7 @@ function selectAll(checked: boolean) {
         />
         选择当前结果
       </label>
-      <span>
-        {{ filtered.length }} 个结果 · 已选
-        {{ candidates.filter((name) => selected.includes(name)).length }} 个
-      </span>
+      <span>{{ filtered.length }} 个结果 · 已选 {{ selected.size }} 个</span>
     </div>
     <div class="ui-fetched-models">
       <label v-for="name in filtered" :key="name" class="ui-checkbox-label">

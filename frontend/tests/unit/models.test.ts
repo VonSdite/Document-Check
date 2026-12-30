@@ -84,6 +84,73 @@ describe('模型配置', () => {
     })
     return { form, wrapper }
   }
+  it('旧的拉取结束时保留新请求的加载状态', async () => {
+    const old = Promise.withResolvers<{ fetched_models: string[] }>()
+    const next = Promise.withResolvers<{ fetched_models: string[] }>()
+    vi.mocked(modelsApi.discover).mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise)
+    const { form, wrapper } = editor()
+    const fetch = wrapper.get('[data-fetch-models]')
+    await fetch.trigger('click')
+    const key = form.querySelector<HTMLInputElement>('[name=api_key]')!
+    key.value = 'next'
+    key.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushPromises()
+    await fetch.trigger('click')
+    old.resolve({ fetched_models: ['old'] })
+    await flushPromises()
+    expect(fetch.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('dialog').attributes('open')).toBeUndefined()
+    next.resolve({ fetched_models: ['current'] })
+    await flushPromises()
+    expect(wrapper.get('dialog').text()).toContain('current')
+    expect(fetch.attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+  it('修改模型立即清除测试结果，迟到的响应不会解除下一次测试的加载状态', async () => {
+    const old = Promise.withResolvers<{ ok: boolean; message: string }>()
+    const next = Promise.withResolvers<{ ok: boolean; message: string }>()
+    vi.mocked(modelsApi.test).mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise)
+    const { form, wrapper } = editor()
+    const check = wrapper.findAll('button').find((button) => button.text() === '测试')!
+    await check.trigger('click')
+    await wrapper.get('[data-model-name]').setValue('model-b')
+    expect(vi.mocked(modelsApi.test).mock.calls[0][2]!.aborted).toBe(true)
+    expect(wrapper.find('.ui-model-result').exists()).toBe(false)
+    await check.trigger('click')
+    old.resolve({ ok: true, message: '旧模型' })
+    await flushPromises()
+    expect(check.attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).not.toContain('旧模型')
+    next.resolve({ ok: true, message: '新模型' })
+    await flushPromises()
+    expect(wrapper.text()).toContain('新模型')
+    form
+      .querySelector<HTMLInputElement>('[name=api_base]')!
+      .dispatchEvent(new Event('input', { bubbles: true }))
+    await flushPromises()
+    expect(wrapper.find('.ui-model-result').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it('调整思考选项、移除和整理仅保留当前配置的测试', async () => {
+    vi.mocked(modelsApi.test).mockReturnValue(new Promise(() => {}))
+    const { wrapper } = editor()
+    const button = (text: string) => wrapper.findAll('button').find((node) => node.text() === text)!
+    await button('测试').trigger('click')
+    await wrapper.get('[data-model-reasoning-effort]').setValue('low')
+    await button('测试').trigger('click')
+    await wrapper.get('[data-model-thinking]').setValue(true)
+    await button('测试').trigger('click')
+    await button('整理').trigger('click')
+    await button('测试').trigger('click')
+    await button('移除').trigger('click')
+    const calls = vi.mocked(modelsApi.test).mock.calls
+    expect(calls).toHaveLength(4)
+    expect(calls.every(([, , signal]) => signal?.aborted)).toBe(true)
+    expect(wrapper.find('.ui-model-result').exists()).toBe(false)
+    await button('整理').trigger('click')
+    expect(wrapper.findAll('[data-model-name]')).toHaveLength(1)
+    wrapper.unmount()
+  })
   it('拉取与测试均发送补全后的地址和本次草稿', async () => {
     vi.mocked(modelsApi.discover).mockResolvedValue({ fetched_models: ['model-a'] })
     vi.mocked(modelsApi.test).mockResolvedValue({ ok: true, message: '测试通过' })

@@ -17,7 +17,7 @@ document.addEventListener('click', (event) => {
   const remaining = group.querySelector('[data-provider-model-remaining]')
   if (remaining) {
     remaining.textContent = expanded
-      ? '还有 0 个未显示'
+      ? '已全部显示'
       : `还有 ${toggle.dataset.overflowCount} 个未显示`
   }
 })
@@ -50,14 +50,6 @@ function completeProviderApiBase(form) {
   input.value = normalizeChatCompletionsEndpoint(input.value)
   return input.value
 }
-
-document.addEventListener('focusout', (event) => {
-  const input = event.target
-  const form = input.closest?.('.provider-modal-form')
-  if (form && input.matches?.('[name="api_base"]')) {
-    completeProviderApiBase(form)
-  }
-})
 
 document.addEventListener('focusout', (event) => {
   const input = event.target

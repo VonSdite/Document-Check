@@ -35,7 +35,7 @@
     <button class="primary-button settings-save-button" type="submit">保存</button>
   </form>
   {% if ip_username_rows %}
-  <div class="table-wrap">
+  <div class="table-wrap record-list">
     <table class="settings-ip-table">
       <thead>
         <tr>
@@ -48,16 +48,16 @@
       <tbody>
         {% for row in ip_username_rows %}
         <tr>
-          <td>{{ row.ip }}</td>
-          <td>
+          <td data-label="IP">{{ row.ip }}</td>
+          <td data-label="用户名">
             <form method="post" class="settings-ip-row-form" data-ip-username-form>
               <input type="hidden" name="action" value="ip_username">
               <input type="hidden" name="ip" value="{{ row.ip }}">
               <input name="username" value="{{ row.username }}" placeholder="{{ row.ip }}" data-ip-username-input data-saved-value="{{ row.username }}" aria-label="{{ row.ip }} 的用户名">
             </form>
           </td>
-          <td>{{ row.task_count }}</td>
-          <td>{{ row.last_task_at or '-' }}</td>
+          <td data-label="任务数">{{ row.task_count }}</td>
+          <td data-label="最近提交">{{ row.last_task_at or '-' }}</td>
         </tr>
         {% endfor %}
       </tbody>

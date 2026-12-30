@@ -478,6 +478,8 @@ tbody tr:nth-child(even) {
   backdrop-filter: blur(3px);
 }
 .modal-card {
+  max-height: calc(100dvh - 50px);
+  grid-template-columns: minmax(0, 1fr);
   background: var(--overlay);
 }
 .ui-dialog {
@@ -556,40 +558,6 @@ tbody tr:nth-child(even) {
 .ui-checkbox-label input {
   margin: 0;
 }
-.ui-model-add {
-  margin-top: 10px;
-}
-.ui-model-result {
-  display: block;
-  font-size: var(--text-xs);
-  margin-top: 6px;
-  color: var(--success);
-  overflow-wrap: anywhere;
-}
-.ui-model-result.is-error {
-  color: var(--danger);
-}
-.ui-fetched-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin: 18px 0 10px;
-  color: var(--muted);
-  font-size: var(--text-xs);
-  gap: 10px;
-}
-.ui-fetched-models {
-  max-height: 360px;
-  overflow: auto;
-  display: grid;
-  gap: 4px;
-}
-.ui-fetched-models > label {
-  padding: 10px;
-  border-radius: 6px;
-  background: var(--surface-soft);
-  overflow-wrap: anywhere;
-}
 .flash-stack {
   z-index: var(--z-toast);
   top: 20px;
@@ -661,10 +629,6 @@ tbody tr:nth-child(even) {
   .settings-concurrency-fields,
   .settings-network-form {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .provider-table,
-  .settings-ip-table {
-    min-width: 720px;
   }
   .modal {
     width: calc(100vw - 24px);

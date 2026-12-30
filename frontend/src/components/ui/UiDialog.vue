@@ -15,10 +15,11 @@ watch(
   () => props.open,
   async (open) => {
     await nextTick()
+    if (props.open !== open) return
     if (open && dialog.value && !dialog.value.open) {
       previousFocus = document.activeElement as HTMLElement
       dialog.value.showModal()
-    } else if (!open) dialog.value?.close()
+    } else if (!open && dialog.value?.open) dialog.value.close()
   },
   { immediate: true },
 )
@@ -26,8 +27,10 @@ function close() {
   if (!props.busy) emit('update:open', false)
 }
 function closed() {
-  emit('update:open', false)
-  previousFocus?.focus()
+  if (dialog.value?.open) return
+  if (props.open) emit('update:open', false)
+  if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
+  previousFocus = null
 }
 onBeforeUnmount(() => dialog.value?.close())
 </script>

@@ -44,18 +44,19 @@ function saveIpUsernameInput(input) {
     },
   })
     .then((response) => {
-      if (!response.ok) {
+      if (!response.ok || response.redirected) {
         throw new Error('save failed')
       }
       return response.json()
     })
     .then((data) => {
-      const savedUsername = String(data.username || '')
+      if (data?.ok !== true || typeof data.username !== 'string') throw new Error('设置响应无效')
+      const savedUsername = data.username
       input.dataset.savedValue = savedUsername
       if (input.value.trim() === nextValue) {
         input.value = savedUsername
+        showToast(savedUsername ? 'IP 用户名已保存。' : 'IP 用户名已清除。', 'success')
       }
-      showToast(savedUsername ? 'IP 用户名已保存。' : 'IP 用户名已清除。', 'success')
     })
     .catch(() => {
       if (input.value.trim() === nextValue) {

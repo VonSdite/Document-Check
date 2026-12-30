@@ -6,13 +6,18 @@ function openModal(id) {
     return
   }
   closeHelpTip()
+  modal.dispatchEvent(new Event('document-check:before-open'))
   if (typeof modal.showModal === 'function') {
     modal.showModal()
   } else {
     modal.setAttribute('open', '')
   }
-  const firstField = modal.querySelector("input:not([type='hidden']), select, textarea, button")
-  window.setTimeout(() => firstField?.focus())
+  const firstField = modal.querySelector(
+    '[autofocus], input:not([type="hidden"], [hidden]):enabled, select:enabled, textarea:not([hidden]):enabled',
+  )
+  if (firstField && !document.activeElement?.hasAttribute('autofocus')) {
+    firstField.focus({ preventScroll: true })
+  }
 }
 
 function closeModal(target) {

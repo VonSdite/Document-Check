@@ -29,7 +29,11 @@ watch(
       draft.value = [...props.initial]
       name.value = ''
       error.value = ''
-    } else controller?.abort()
+    } else {
+      controller?.abort()
+      controller = undefined
+      saving.value = false
+    }
   },
   { immediate: true },
 )
@@ -89,7 +93,7 @@ async function save() {
           users: [{ subject, domains }],
           available_domains,
         }))
-    if (pending.signal.aborted) return
+    if (pending.signal.aborted || pending !== controller) return
     for (const user of result.users) assignedDomains.set(user.subject, user.domains)
     availableDomains.value = result.available_domains
     open.value = false
@@ -102,7 +106,7 @@ async function save() {
     if (!pending.signal.aborted)
       error.value = cause instanceof Error ? cause.message : '保存领域失败，请重试。'
   } finally {
-    saving.value = false
+    if (controller === pending) saving.value = false
   }
 }
 onBeforeUnmount(() => controller?.abort())

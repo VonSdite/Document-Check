@@ -52,10 +52,10 @@
       <a class="secondary-button report-suppression-clear" href="{{ url_for(request.endpoint, profile_id=selected_profile.id if rules_only else none, per_page=report_suppression_pagination.per_page, _anchor='report-suppression-rules') }}">清空筛选</a>
       {% endif %}
     </div>
-    <div class="report-supppression-summary" aria-live="polite" data-report-suppression-summary>共 {{ report_suppression_pagination.total }} 条{{ '匹配' if report_suppression_keyword or report_suppression_status or report_suppression_task_type else '' }}规则</div>
+    <div class="report-suppression-summary" aria-live="polite" data-report-suppression-summary>共 {{ report_suppression_pagination.total }} 条{{ '匹配' if report_suppression_keyword or report_suppression_status or report_suppression_task_type else '' }}规则</div>
   </form>
   {% if report_suppression_rules or report_suppression_keyword or report_suppression_status or report_suppression_task_type %}
-  <div class="table-wrap">
+  <div class="table-wrap record-list">
     <table class="settings-ip-table report-suppression-table">
       <thead>
         <tr>
@@ -73,19 +73,19 @@
         {% for rule in report_suppression_rules %}
         <tr data-report-suppression-row data-rule-task-type="{{ rule.task_type }}" data-rule-status="{{ 'enabled' if rule.enabled else ('candidate' if rule.review_confirmed else 'awaiting_final') }}">
           <td>{% if can_analyze_rules and rule.review_confirmed %}<input type="checkbox" data-analysis-rule="{{ rule.id }}" aria-label="选择误报规则 {{ rule.id }}"> {% endif %}<span class="status-pill {{ 'status-completed' if rule.enabled else 'status-queued' }}">{{ "已启用" if rule.enabled else ("候选" if rule.review_confirmed else "待终审") }}</span>{% if rule.review_confirmed %}<div class="subline">已终审</div>{% endif %}</td>
-          <td data-report-suppression-search-part>
+          <td data-label="检查项 / 来源报告" data-report-suppression-search-part>
             {{ rule.check_name }}
             <div class="subline">{{ rule.task_type_label }}</div>
             {% include "_report_suppression_sources.html" %}
           </td>
-          <td data-report-suppression-search-part>{{ rule.item.category or '-' }}</td>
-          <td data-report-suppression-search-part>{{ rule.item.location or '-' }}</td>
-          <td data-report-suppression-search-part>
+          <td data-label="问题类型" data-report-suppression-search-part>{{ rule.item.category or '-' }}</td>
+          <td data-label="位置" data-report-suppression-search-part>{{ rule.item.location or '-' }}</td>
+          <td data-label="问题描述" data-report-suppression-search-part>
             {{ rule.item.description or rule.item.text or '-' }}
             {% include "_report_suppression_evidence.html" %}
           </td>
-          <td data-report-suppression-search-part>{{ rule.reason or '-' }}</td>
-          <td>
+          <td data-label="原因" data-report-suppression-search-part>{{ rule.reason or '-' }}</td>
+          <td data-label="命中">
             {{ rule.hit_count }}
             {% if rule.last_hit_at %}<div class="subline">{{ rule.last_hit_at }}</div>{% endif %}
           </td>

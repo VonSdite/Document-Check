@@ -28,7 +28,7 @@
   </form>
   {% if users %}
   <div data-domain-bulk-editor></div>
-  <div class="table-wrap">
+  <div class="table-wrap record-list">
     <table class="permission-table">
       <thead>
         <tr>
@@ -60,7 +60,7 @@
           </td>
           <td class="permission-user-cell">
             <strong>{{ user.label }}</strong>
-            {% if user.subject.startswith('ip:') %}<div class="subline">{{ user.subject }}</div>{% endif %}
+            {% if user.subject.startswith('ip:') and user.label != user.subject %}<div class="subline">{{ user.subject }}</div>{% endif %}
             <form id="{{ form_id }}" method="post" data-permission-form>
               <input type="hidden" name="subject" value="{{ user.subject }}">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -79,7 +79,10 @@
           </td>
           {% for code, permission in permissions.items() %}
           <td class="permission-choice">
-            <input type="checkbox" form="{{ form_id }}" name="permissions" value="{{ code }}" aria-label="{{ user.label }}：{{ permission.label }}" {{ 'checked' if code in user.permissions else '' }}>
+            <label><input type="checkbox" form="{{ form_id }}" name="permissions" value="{{ code }}" aria-label="{{ user.label }}：{{ permission.label }}" {{ 'checked' if code in user.permissions else '' }}>
+              <span>{{ permission.label }}</span>
+            </label>
+            <button class="help-tip" type="button" aria-label="{{ permission.label }}说明" data-tip="{{ permission.description }}">?</button>
           </td>
           {% endfor %}
         </tr>

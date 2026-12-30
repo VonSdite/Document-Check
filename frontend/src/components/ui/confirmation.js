@@ -12,11 +12,13 @@ document.addEventListener('change', (event) => {
   }
 })
 
-function closeConfirmPopover() {
+function closeConfirmPopover(restoreFocus = false) {
   if (!activeConfirmPopover) {
     return
   }
+  const anchor = activeConfirmAnchor?.element
   activeConfirmPopover.remove()
+  if (restoreFocus && anchor?.isConnected) anchor.focus({ preventScroll: true })
   activeConfirmPopover = null
   activeConfirmAnchor = null
 }
@@ -75,14 +77,11 @@ function showConfirmPopover(anchor, message, onConfirm) {
   activeConfirmAnchor = { element: anchor, rect: anchor.getBoundingClientRect() }
   placeConfirmPopover(popover, anchor)
 
-  window.setTimeout(() => {
-    const okButton = popover.querySelector('[data-confirm-ok]')
-    okButton?.focus({ preventScroll: true })
-  })
+  popover.querySelector('[data-confirm-cancel]')?.focus({ preventScroll: true })
 
   popover.addEventListener('click', (event) => {
     if (event.target.closest('[data-confirm-cancel]')) {
-      closeConfirmPopover()
+      closeConfirmPopover(true)
       return
     }
     if (event.target.closest('[data-confirm-ok]')) {
@@ -142,12 +141,15 @@ document.addEventListener('click', (event) => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
-    closeConfirmPopover()
+    if (activeConfirmPopover) {
+      event.preventDefault()
+      closeConfirmPopover(true)
+    }
     closeHelpTip()
   }
 })
 
-window.addEventListener('resize', closeConfirmPopover)
+window.addEventListener('resize', () => closeConfirmPopover())
 window.addEventListener(
   'scroll',
   (event) => {

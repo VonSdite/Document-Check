@@ -27,27 +27,10 @@ document.addEventListener('change', (event) => {
       'X-Requested-With': 'fetch',
     },
   })
-    .then((response) => {
-      if (!response.ok) {
-        throw new Error('save failed')
-      }
-      return response.text().then((text) => ({ response, text }))
-    })
-    .then(({ response, text }) => {
-      const contentType = response.headers.get('content-type') || ''
-      const data = text && contentType.includes('application/json') ? JSON.parse(text) : null
-      if (response.redirected && response.url.includes('/login')) {
-        throw new Error('login expired')
-      }
-      if (text && !data) {
-        console.warn('自动保存返回了非 JSON 内容，已按本次开关状态显示。', {
-          status: response.status,
-          url: response.url,
-          contentType,
-          bodyPreview: text.slice(0, 300),
-        })
-      }
-      const saved = data?.llm_stream_trace_enabled ?? targetChecked
+    .then(async (response) => {
+      if (!response.ok || response.redirected) throw new Error('保存失败')
+      const { llm_stream_trace_enabled: saved } = await response.json()
+      if (typeof saved !== 'boolean') throw new Error('设置响应无效')
       field.checked = saved
       field.dataset.savedChecked = saved ? 'true' : 'false'
       showToast('定位日志设置已保存。', 'success')

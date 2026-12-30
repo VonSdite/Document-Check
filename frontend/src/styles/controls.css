@@ -931,21 +931,6 @@ body.table-column-resize-active * {
   font-weight: 800;
 }
 
-.model-name-input {
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
-  font-size: 13px;
-}
-
-.model-reasoning-select {
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  font-size: 12px;
-}
-
 .flash-stack {
   position: fixed;
   top: 86px;
