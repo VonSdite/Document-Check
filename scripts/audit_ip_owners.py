@@ -1,4 +1,4 @@
-"""只读统计切换到 cookie_session 后仍归属于 IP 的任务和模型配置。
+"""统计仍归属于 IP 的任务和模型配置，按指定 IP 预览或确认清理。
 
 脚本只检查 owner_subject = ip:<IP> 的数据。tasks.ip 是审计字段，已迁移到
 cookie_session:<稳定ID> 的任务仍会保留原始 IP，但不会计入未迁移数据。
@@ -37,9 +37,18 @@ def delete_ip_owner_data(database: Path, ip: str, *, confirmed: bool) -> dict:
     if not ip:
         raise ValueError("IP 不能为空")
     owner_subject = f"ip:{ip}"
-    with closing(sqlite3.connect(database, timeout=30)) as db:
+    mode = "rw" if confirmed else "ro"
+    with (
+        closing(
+            sqlite3.connect(database.as_uri() + f"?mode={mode}", uri=True, timeout=30)
+        ) as db,
+        db,
+    ):
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
+        if confirmed:
+            # 在同一写事务中核对归属、跨用户引用及清理范围。
+            db.execute("BEGIN IMMEDIATE")
         rows = _remaining_ip_owners(db, owner_subject)
         summary = rows[0] if rows else _empty_summary(ip)
         result = {
@@ -69,26 +78,23 @@ def delete_ip_owner_data(database: Path, ip: str, *, confirmed: bool) -> dict:
                 "待删除提供商仍被非目标归属任务引用，未执行删除。"
                 f"任务 ID：{refs}{suffix}"
             )
-        with db:
-            activity_keys = [f"task_activity:{task_id}" for task_id in task_ids]
-            result["deleted"]["task_activity_settings"] = _delete_by_values(
-                db, "settings", "key", activity_keys
-            )
-            for table in (
-                "report_suppression_hits",
-                "task_live_results",
-                "task_report_stats",
-            ):
-                result["deleted"][table] = _delete_by_values(
-                    db, table, "task_id", task_ids
-                )
-            result["deleted"]["tasks"] = _delete_by_values(db, "tasks", "id", task_ids)
-            result["deleted"]["models"] = _delete_by_values(
-                db, "user_model_configs", "provider_id", provider_ids
-            )
-            result["deleted"]["providers"] = _delete_by_values(
-                db, "user_model_providers", "id", provider_ids
-            )
+        activity_keys = [f"task_activity:{task_id}" for task_id in task_ids]
+        result["deleted"]["task_activity_settings"] = _delete_by_values(
+            db, "settings", "key", activity_keys
+        )
+        for table in (
+            "report_suppression_hits",
+            "task_live_results",
+            "task_report_stats",
+        ):
+            result["deleted"][table] = _delete_by_values(db, table, "task_id", task_ids)
+        result["deleted"]["tasks"] = _delete_by_values(db, "tasks", "id", task_ids)
+        result["deleted"]["models"] = _delete_by_values(
+            db, "user_model_configs", "provider_id", provider_ids
+        )
+        result["deleted"]["providers"] = _delete_by_values(
+            db, "user_model_providers", "id", provider_ids
+        )
         return result
 
 

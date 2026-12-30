@@ -3,7 +3,9 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
+from scripts import audit_ip_owners
 from scripts.audit_ip_owners import (
     delete_ip_owner_data,
     format_table,
@@ -212,6 +214,29 @@ class AuditIpOwnersTest(unittest.TestCase):
         with closing(sqlite3.connect(database)) as db, db:
             db.row_factory = sqlite3.Row
             return [dict(row) for row in db.execute(f"SELECT * FROM {table}")]
+
+    def test_confirmed_cleanup_keeps_owner_and_reference_checks_in_its_transaction(
+        self,
+    ):
+        with tempfile.TemporaryDirectory(dir=tempfile.gettempdir()) as directory:
+            database = Path(directory) / "document_check.sqlite3"
+            self._create_database(database)
+            read_references = audit_ip_owners._provider_external_task_refs
+
+            def verify(db, provider_ids, owner):
+                self.assertTrue(db.in_transaction)
+                with closing(sqlite3.connect(database, timeout=0.05)) as second:
+                    with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                        second.execute("BEGIN IMMEDIATE")
+                return read_references(db, provider_ids, owner)
+
+            with patch.object(
+                audit_ip_owners, "_provider_external_task_refs", side_effect=verify
+            ) as reference_check:
+                result = delete_ip_owner_data(database, "10.0.0.8", confirmed=True)
+            reference_check.assert_called_once()
+            self.assertEqual(result["deleted"]["tasks"], 1)
+            self.assertFalse(remaining_ip_owners(database))
 
     def test_delete_ip_owner_data_blocks_shared_provider_reference(self):
         with tempfile.TemporaryDirectory() as temp_dir:
