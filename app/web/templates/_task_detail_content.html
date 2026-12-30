@@ -42,7 +42,7 @@
     </form>
     {% endif %}
     {% endif %}
-    {% if task_editable and task.status in ["partial", "failed", "canceled"] %}
+    {% if task_editable and task.status in ["partial", "failed", "canceled"] and not task.source_files_cleaned_at %}
     <form class="report-import-form" method="post" action="{{ url_for(task_endpoint('retry_task'), task_id=task.id) }}" data-prevent-double-submit="true">
       <input type="hidden" name="next" value="{{ task_detail_url }}">
       <button class="primary-button report-export-button" type="submit">
@@ -92,7 +92,7 @@
           <span>下载原文件</span>
         </a>
         {% elif task.source_files_cleaned_at %}
-        <span class="source-file-status source-file-status-missing">已于 {{ task.source_files_cleaned_at }} 自动清理</span>
+        <span class="source-file-status source-file-status-missing">已于 {{ task.source_files_cleaned_at }} 清理，重新检查请上传原文件</span>
         {% else %}
         <span class="source-file-status source-file-status-missing">已清理或缺失</span>
         {% endif %}
@@ -190,7 +190,7 @@
     <div class="panel-head">
       <div class="check-heading">
         <h2 class="check-title">{{ result.name }}</h2>
-        {% if task_editable %}
+        {% if task_editable and not task.source_files_cleaned_at %}
         <button type="button" class="small-button danger" data-cancel-check="{{ result.code }}"{% if not result.can_cancel %} hidden{% endif %}>取消执行</button>
         <button type="button" class="small-button" data-retry-check="{{ result.code }}"{% if not result.can_retry %} hidden{% endif %}>重试</button>
         {% endif %}

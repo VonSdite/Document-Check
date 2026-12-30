@@ -1543,7 +1543,7 @@ class AdminSettingsRouteTest(unittest.TestCase):
             )
 
         with patch(
-            "app.tasks.files.remove_file",
+            "app.tasks.runtime.artifacts.remove_file",
             return_value=(False, "[WinError 32] 文件正被占用"),
         ):
             response = self.client.post(

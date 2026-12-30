@@ -4,14 +4,12 @@ import json
 
 from flask import current_app, jsonify, request
 
-from app.checks.common_terms import COMMON_TERMS_CHECK_CODE
-from app.checks.hyperlinks import HYPERLINK_CHECK_CODE
-from app.checks.sensitive_terms import SENSITIVE_TERMS_CHECK_CODE
 from app.contracts.task_types import (
     CONSISTENCY_TASK_TYPE,
     DOCUMENT_TASK_TYPE,
     LANGUAGE_CONSISTENCY_TASK_TYPE,
 )
+from app.persistence.check_item_pool import LOCAL_CHECK_CODES
 from app.tasks.activity import (
     CANCELABLE_PHASES,
     CHECK_CANCELED_MESSAGE,
@@ -23,6 +21,7 @@ from app.tasks.activity import (
 )
 from app.tasks.model_output import read_model_output
 from app.tasks.retries import CheckRetryError, request_check_retry
+from app.tasks.runtime.state import _check_result_failed
 from app.web.auth import can_manage_task
 from app.web.constants import STATUS_LABELS
 
@@ -111,11 +110,9 @@ def present_check_activity(task, results, progress):
         }
         results.sort(key=lambda item: order.get(item.get("code"), len(order)))
     for result in results:
-        result["uses_model"] = result.get("code") not in {
-            COMMON_TERMS_CHECK_CODE,
-            HYPERLINK_CHECK_CODE,
-            SENSITIVE_TERMS_CHECK_CODE,
-        }
+        result["uses_model"] = (
+            result.get("executor_code") or result.get("code")
+        ) not in LOCAL_CHECK_CODES
         state = checks.get(result.get("code"), {})
         phase = state.get("phase")
         execution = state.get("execution", result.get("execution", 0))
@@ -143,7 +140,7 @@ def present_check_activity(task, results, progress):
                 "canceled"
                 if result.get("canceled")
                 else "failed"
-                if result.get("error")
+                if _check_result_failed(result)
                 else "completed"
             )
             if (
@@ -176,6 +173,7 @@ def present_check_activity(task, results, progress):
         )
         result["can_retry"] = (
             (task["task_type"] in SINGLE_CANCEL_TASK_TYPES or not progress["active"])
+            and not task.get("source_files_cleaned_at")
             and task["status"] != "canceling"
             and progress["phase"] != "finalizing"
             and phase in RETRYABLE_PHASES

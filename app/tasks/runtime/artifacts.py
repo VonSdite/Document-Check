@@ -18,6 +18,7 @@ from app.infrastructure.files import (
 )
 from app.persistence.connection import get_db, now_text
 from app.persistence.settings import get_setting
+from app.tasks.files import TaskFilesBusy, task_file_guard
 from app.tasks.model_output import model_output_path
 
 logger = logging.getLogger(__name__)
@@ -67,42 +68,22 @@ def cleanup_expired_task_files(app) -> int:
         "%Y-%m-%d %H:%M:%S"
     )
     db = get_db()
-    tasks = db.execute(
-        """
-        SELECT id, stored_filename, document_meta_json
-        FROM tasks
-        WHERE status IN ('completed', 'partial', 'failed', 'canceled')
-          AND source_files_cleaned_at IS NULL
-          AND COALESCE(finished_at, updated_at, created_at) < ?
-        ORDER BY COALESCE(finished_at, updated_at, created_at) ASC, id ASC
-        LIMIT ?
-        """,
-        (cutoff, TASK_FILE_CLEANUP_BATCH_SIZE),
-    ).fetchall()
-    updates = []
-    for task in tasks:
-        try:
-            _remove_task_artifacts(app, task)
-            updates.append((now_text(), task["id"]))
-        except TaskArtifactCleanupError as exc:
-            logger.warning("定期清理任务文件跳过 task_id=%s error=%s", task["id"], exc)
-        except Exception:
-            logger.exception("定期清理任务文件失败 task_id=%s", task["id"])
-    cleaned = len(updates)
-    if updates:
-        db.executemany(
-            "UPDATE tasks SET document_text = NULL, source_files_cleaned_at = ? WHERE id = ?",
-            updates,
+    ids = [
+        row["id"]
+        for row in db.execute(
+            """
+            SELECT id
+            FROM tasks
+            WHERE status IN ('completed', 'partial', 'failed', 'canceled')
+              AND source_files_cleaned_at IS NULL
+              AND COALESCE(finished_at, updated_at, created_at) < ?
+            ORDER BY COALESCE(finished_at, updated_at, created_at) ASC, id ASC
+            LIMIT ?
+            """,
+            (cutoff, TASK_FILE_CLEANUP_BATCH_SIZE),
         )
-        db.commit()
-        _invalidate_task_file_cache_snapshot(app)
-        logger.info(
-            "定期清理任务文件完成 cleaned=%s cutoff=%s retention_days=%s",
-            cleaned,
-            cutoff,
-            retention_days,
-        )
-    return cleaned
+    ]
+    return len(_cleanup_tasks(app, ids, cutoff=cutoff)["cleaned_ids"])
 
 
 def task_file_cache_snapshot(app, *, force: bool = False) -> dict:
@@ -302,56 +283,59 @@ def cleanup_task_file_cache(app, task_ids: list[int]) -> dict:
         if task_id > 0 and task_id not in normalized_ids:
             normalized_ids.append(task_id)
 
+    return _cleanup_tasks(app, normalized_ids)
+
+
+def _cleanup_tasks(app, task_ids, *, cutoff=None):
     result = {"cleaned_ids": [], "freed_size_bytes": 0, "failed": [], "skipped_ids": []}
-    if not normalized_ids:
-        return result
-
-    db = get_db()
-    placeholders = ",".join("?" for _ in normalized_ids)
-    tasks = {
-        int(task["id"]): task
-        for task in db.execute(
-            f"""
-            SELECT id, stored_filename, document_meta_json
-            FROM tasks
-            WHERE id IN ({placeholders})
-              AND status IN ('completed', 'partial', 'failed', 'canceled')
-              AND source_files_cleaned_at IS NULL
-            """,
-            tuple(normalized_ids),
-        ).fetchall()
-    }
-    for task_id in normalized_ids:
-        task = tasks.get(task_id)
-        if task is None:
-            result["skipped_ids"].append(task_id)
-            continue
-        size_bytes, _ = _task_artifact_usage(app, task)
+    for task_id in task_ids:
         try:
-            _remove_task_artifacts(app, task)
+            with task_file_guard(task_id):
+                size = _clean_finished_task(app, task_id, cutoff)
+        except TaskFilesBusy:
+            result["skipped_ids"].append(task_id)
         except TaskArtifactCleanupError as exc:
+            logger.warning("任务文件清理跳过 task_id=%s error=%s", task_id, exc)
             result["failed"].append({"id": task_id, "error": str(exc)})
-            continue
         except Exception:
-            logger.exception("手动清理任务文件失败 task_id=%s", task_id)
+            logger.exception("任务文件清理失败 task_id=%s", task_id)
             result["failed"].append({"id": task_id, "error": "清理失败，请稍后重试。"})
-            continue
-        result["cleaned_ids"].append(task_id)
-        result["freed_size_bytes"] += size_bytes
-
+        else:
+            if size is None:
+                result["skipped_ids"].append(task_id)
+            else:
+                result["cleaned_ids"].append(task_id)
+                result["freed_size_bytes"] += size
     if result["cleaned_ids"]:
-        db.executemany(
-            "UPDATE tasks SET document_text = NULL, source_files_cleaned_at = ? WHERE id = ?",
-            [(now_text(), task_id) for task_id in result["cleaned_ids"]],
-        )
-        db.commit()
         _invalidate_task_file_cache_snapshot(app)
         logger.info(
-            "手动清理任务文件完成 cleaned=%s freed_size_bytes=%s",
-            len(result["cleaned_ids"]),
-            result["freed_size_bytes"],
+            "任务文件清理完成 cleaned=%s cutoff=%s", len(result["cleaned_ids"]), cutoff
         )
     return result
+
+
+def _clean_finished_task(app, task_id, cutoff):
+    """持有任务文件锁时核对最新状态，文件操作完成后短事务更新记录。"""
+    db = get_db()
+    task = db.execute(
+        """
+        SELECT id, stored_filename, document_meta_json FROM tasks
+        WHERE id = ? AND status IN ('completed', 'partial', 'failed', 'canceled')
+          AND source_files_cleaned_at IS NULL
+          AND (? IS NULL OR COALESCE(finished_at, updated_at, created_at) < ?)
+        """,
+        (task_id, cutoff, cutoff),
+    ).fetchone()
+    if task is None:
+        return None
+    size = _task_artifact_usage(app, task)[0] if cutoff is None else 0
+    _remove_task_artifacts(app, task)
+    with db:
+        db.execute(
+            "UPDATE tasks SET document_text = NULL, source_files_cleaned_at = ? WHERE id = ?",
+            (now_text(), task_id),
+        )
+    return size
 
 
 def _task_file_retention_days() -> int:

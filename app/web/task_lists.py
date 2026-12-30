@@ -572,6 +572,7 @@ def _render_admin_task_list(
                t.created_at,
                CASE WHEN t.task_type IN ('consistency_check', 'language_consistency_check')
                     THEN t.document_meta_json END AS document_meta_json,
+               t.source_files_cleaned_at,
                {current_ip_username_expr} AS current_ip_username,
                {1 if join_ip_usernames else 0} AS ip_username_lookup_complete,
                {owner_name_expr} AS current_owner_name,

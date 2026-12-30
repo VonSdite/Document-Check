@@ -1,17 +1,15 @@
-import logging
+from flask import abort, current_app, flash, redirect, request, url_for
 
-from flask import abort, flash, redirect, request, url_for
-
-from app.infrastructure.files import describe_failures
 from app.persistence.connection import get_db, now_text
 from app.persistence.settings import delete_task_record
-from app.tasks.files import (
-    _image_folder,
-    _remove_empty_directory,
-    _remove_uploaded_files,
-    _task_upload_paths,
-)
+from app.tasks.activity import activity_key
+from app.tasks.files import TaskFilesBusy, task_file_guard
 from app.tasks.retries import TaskRetryError, request_task_retry
+from app.tasks.runtime.artifacts import (
+    TaskArtifactCleanupError,
+    _invalidate_task_file_cache_snapshot,
+    _remove_task_artifacts,
+)
 from app.web.auth import (
     _auth_mode,
     _current_user_identity,
@@ -26,8 +24,6 @@ from app.web.constants import (
     MAX_BULK_DELETE_TASKS,
 )
 from app.web.submission import _task_list_endpoint
-
-logger = logging.getLogger(__name__)
 
 
 def _task_detail_selection(lightweight, include_revision=True):
@@ -128,43 +124,48 @@ def _task_with_live_result(task) -> dict:
     return value
 
 
+def _cancel_queued_task(db, task_id):
+    now = now_text()
+    canceled = db.execute(
+        """
+        UPDATE tasks SET cancel_requested = 1, status = 'canceled', progress = 0,
+            api_key = NULL, claim_token = NULL, lease_expires_at = NULL,
+            updated_at = ?, finished_at = ?
+        WHERE id = ? AND status = 'queued'
+        """,
+        (now, now, task_id),
+    )
+    if not canceled.rowcount:
+        return False
+    db.execute("DELETE FROM task_live_results WHERE task_id = ?", (task_id,))
+    db.execute("DELETE FROM settings WHERE key = ?", (activity_key(task_id),))
+    return True
+
+
 def _cancel_task(task):
     if task["status"] in DELETABLE_TASK_STATUSES:
-        return
-    db = get_db()
-    now = now_text()
-    if task["status"] == "queued":
-        canceled = db.execute(
-            """
-            UPDATE tasks
-            SET cancel_requested = 1,
-                status = 'canceled',
-                progress = 0,
-                api_key = NULL,
-                retry_check_codes_json = NULL,
-                claim_token = NULL,
-                lease_expires_at = NULL,
-                updated_at = ?,
-                finished_at = ?
-            WHERE id = ? AND status = 'queued'
-            """,
-            (now, now, task["id"]),
-        )
-        if canceled.rowcount == 1:
-            db.execute("DELETE FROM task_live_results WHERE task_id = ?", (task["id"],))
-    else:
-        db.execute(
-            """
-            UPDATE tasks
-            SET cancel_requested = 1,
-                status = 'canceling',
-                summary = ?,
-                updated_at = ?
+        return False
+    with get_db() as db:
+        if task["status"] == "queued" and _cancel_queued_task(db, task["id"]):
+            return True
+        # 排队任务可能已被认领，沿用当前执行令牌走协作取消。
+        return bool(
+            db.execute(
+                """
+            UPDATE tasks SET cancel_requested = 1, status = 'canceling',
+                summary = ?, updated_at = ?
             WHERE id = ? AND status IN ('running', 'canceling')
+              AND (? = 'queued' OR claim_token IS ?)
             """,
-            ("正在取消任务，请等待当前请求退出。", now, task["id"]),
+                (
+                    "正在取消任务，请等待当前请求退出。",
+                    now_text(),
+                    task["id"],
+                    task["status"],
+                    dict(task).get("claim_token"),
+                ),
+            ).rowcount
         )
-    db.commit()
 
 
 def _retry_task(task) -> bool:
@@ -177,59 +178,38 @@ def _retry_task(task) -> bool:
     return True
 
 
-def _delete_task(task):
-    if task["status"] not in DELETABLE_TASK_STATUSES:
+def _delete_task(task, *, queued=False):
+    task_id = task["id"]
+    if not queued and task["status"] not in DELETABLE_TASK_STATUSES:
         flash("排队中或运行中的任务不能直接删除，请先取消后再删除。", "error")
         return False
-    db = get_db()
-    paths = _task_upload_paths(task)
-    image_dirs = {path.parent for path in paths if _image_folder() in path.parents}
-    failures = _remove_uploaded_files(paths)
-    if failures:
-        logger.warning(
-            "删除任务文件失败 task_id=%s failures=%s",
-            task["id"],
-            "; ".join(f"{path}: {error}" for path, error in failures),
-        )
-        flash(
-            f"任务文件正被其他程序使用，暂时无法删除：{describe_failures(failures)}。"
-            "请关闭正在下载、预览或扫描该文件的程序后稍后重试。",
-            "error",
-        )
+    try:
+        with task_file_guard(task_id):
+            db = get_db()
+            if queued:
+                with db:
+                    if not _cancel_queued_task(db, task_id):
+                        return None
+            current = db.execute(
+                "SELECT id, status, stored_filename, document_meta_json FROM tasks WHERE id=?",
+                (task_id,),
+            ).fetchone()
+            expected_status = "canceled" if queued else task["status"]
+            if current is None or current["status"] != expected_status:
+                flash("任务状态已变化，请刷新列表后再操作。", "error")
+                return False
+            _remove_task_artifacts(current_app, current)
+            with db:
+                delete_task_record(db, task_id)
+    except (TaskFilesBusy, TaskArtifactCleanupError) as exc:
+        flash(str(exc), "error")
         return False
-    for image_dir in image_dirs:
-        _remove_empty_directory(image_dir)
-    delete_task_record(db, task["id"])
-    db.commit()
+    _invalidate_task_file_cache_snapshot(current_app)
     return True
 
 
-def _delete_queued_task(task) -> bool | None:
-    db = get_db()
-    canceled = db.execute(
-        """
-        UPDATE tasks
-        SET cancel_requested = 1,
-            status = 'canceled',
-            progress = 0,
-            api_key = NULL,
-            claim_token = NULL,
-            lease_expires_at = NULL,
-            updated_at = ?,
-            finished_at = ?
-        WHERE id = ? AND status = 'queued'
-        """,
-        (now_text(), now_text(), task["id"]),
-    )
-    if canceled.rowcount != 1:
-        db.rollback()
-        return None
-    db.execute("DELETE FROM task_live_results WHERE task_id = ?", (task["id"],))
-    db.commit()
-
-    canceled_task = dict(task)
-    canceled_task["status"] = "canceled"
-    return _delete_task(canceled_task)
+def _delete_queued_task(task):
+    return _delete_task(task, queued=True)
 
 
 def _bulk_delete_tasks(task_loader, *, admin_created: bool):

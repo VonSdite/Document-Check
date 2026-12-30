@@ -2,8 +2,10 @@ import logging
 import os
 import re
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
+import portalocker
 from flask import current_app
 
 from app.contracts.task_types import (
@@ -16,10 +18,7 @@ from app.documents.images import (
     image_items_from_meta,
     image_path_from_item,
 )
-from app.infrastructure.files import remove_directory_tree, remove_file
-from app.infrastructure.files import (
-    remove_empty_directory as cleanup_remove_empty_directory,
-)
+from app.infrastructure.files import remove_file
 from app.persistence.connection import now_text
 from app.persistence.settings import get_setting
 from app.tasks.model_output import model_output_path
@@ -57,15 +56,27 @@ def _remove_uploaded_files(paths: list[Path]):
     return failures
 
 
-def _remove_directory(path: Path):
-    ok, error = remove_directory_tree(path)
-    if not ok:
-        logger.warning("删除目录失败 path=%s error=%s", path, error)
-    return ok
+class TaskFilesBusy(RuntimeError):
+    """任务文件正在变更。"""
 
 
-def _remove_empty_directory(path: Path):
-    return cleanup_remove_empty_directory(path)
+@contextmanager
+def task_file_guard(task_id: int):
+    """按任务串行化重试、清理和删除，先取文件锁，再进入短写事务。"""
+    folder = Path(current_app.config["DATABASE"]).parent / "task-file-locks"
+    folder.mkdir(exist_ok=True)
+    # 复用固定数量的锁文件，所有 Web 进程与监督器共享同一组锁。
+    lock = portalocker.Lock(
+        folder / f"{task_id % 64}.lock", mode="a+b", timeout=1, check_interval=0.05
+    )
+    try:
+        lock.acquire()
+    except portalocker.exceptions.LockException as exc:
+        raise TaskFilesBusy("任务文件正在处理，请稍后重试。") from exc
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 def _task_upload_path(task) -> Path:
@@ -101,6 +112,8 @@ def _task_source_file_paths(task, *, groups=None) -> list[Path]:
 
 
 def _task_source_files_available(task) -> bool:
+    if "source_files_cleaned_at" in task.keys() and task["source_files_cleaned_at"]:
+        return False
     groups = _task_document_groups(task)
     if (
         task["task_type"] in {CONSISTENCY_TASK_TYPE, LANGUAGE_CONSISTENCY_TASK_TYPE}
@@ -235,6 +248,6 @@ def _limit_chars(value: str, max_chars: int) -> str:
 
 
 def _limit_utf8_bytes(value: str, max_bytes: int) -> str:
-    while len(value.encode("utf-8")) > max_bytes:
-        value = value[:-1]
-    return value or "document"
+    return (
+        value.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore") or "document"
+    )

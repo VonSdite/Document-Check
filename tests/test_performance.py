@@ -173,7 +173,7 @@ class InternalPerformanceTest(unittest.TestCase):
         self.assertEqual({call.args[1]["id"] for call in remove.call_args_list}, {1, 2})
         self.assertLess(steps, 2000)
         selection = next(
-            sql for sql in statements if "SELECT id, stored_filename" in sql
+            sql for sql in statements if "ORDER BY COALESCE(finished_at" in sql
         )
         plan = " ".join(
             row["detail"] for row in db.execute("EXPLAIN QUERY PLAN " + selection)

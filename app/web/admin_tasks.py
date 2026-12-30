@@ -263,8 +263,10 @@ def _register_all_task_routes(app, route_prefix, endpoint_prefix):
     @route("/tasks/<int:task_id>/cancel", methods=["POST"])
     def admin_cancel_task(task_id):
         task = _get_manageable_task(task_id)
-        _cancel_task(task)
-        flash("已提交取消请求。", "success")
+        if _cancel_task(task):
+            flash("已提交取消请求。", "success")
+        else:
+            flash("任务状态已变化，请刷新列表。", "error")
         return redirect(_task_action_redirect(_task_endpoint("tasks")))
 
     @route("/tasks/<int:task_id>/retry", methods=["POST"])
