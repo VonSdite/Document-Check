@@ -20,7 +20,7 @@ from app.checks.catalog import (
     _next_check_item_sort_order,
     _reorder_check_items,
 )
-from app.contracts.records import json_object
+from app.contracts.records import json_object, record_id, record_ids
 from app.contracts.task_types import (
     CONSISTENCY_TASK_TYPE,
     DOCUMENT_TASK_TYPE,
@@ -146,7 +146,7 @@ def register_settings_routes(app):
         if request.method == "GET" and rules_only and "download_skill" in request.args:
             item = db.execute(
                 "SELECT * FROM check_items WHERE id = ? AND task_type = ? AND pool_item_id = id AND check_method = 'skill'",
-                (request.args.get("download_skill", type=int), DOCUMENT_TASK_TYPE),
+                (record_id(request.args.get("download_skill")), DOCUMENT_TASK_TYPE),
             ).fetchone()
             if item is None:
                 abort(404)
@@ -240,7 +240,7 @@ def register_settings_routes(app):
             if action == "report_suppression_rule":
                 rule_id = request.form.get("rule_id", "")
                 operation = request.form.get("operation", "")
-                if not rule_id.isdigit():
+                if record_id(rule_id) is None:
                     flash("误报忽略规则不存在。", "error")
                     return _report_suppression_rules_redirect()
                 if operation == "enable":
@@ -323,11 +323,10 @@ def register_settings_routes(app):
 
             if action == "reorder_check_items":
                 task_type = _check_item_task_type(request.form.get("task_type"))
-                item_ids = [
-                    int(value)
-                    for value in request.form.getlist("item_ids")
-                    if value.isdigit()
-                ]
+                try:
+                    item_ids = record_ids(request.form.getlist("item_ids"))
+                except ValueError as exc:
+                    abort(400, description=str(exc))
                 if not item_ids:
                     if request.headers.get("X-Requested-With") == "fetch":
                         return Response("检查项顺序不能为空。", status=400)
@@ -348,7 +347,7 @@ def register_settings_routes(app):
 
             if action == "delete_check_item":
                 item_id = request.form.get("item_id")
-                if not item_id or not item_id.isdigit():
+                if record_id(item_id) is None:
                     if _wants_json_response():
                         return {"ok": False, "error": "检查项不存在，无法删除。"}, 400
                     flash("检查项不存在，无法删除。", "error")
@@ -382,7 +381,7 @@ def register_settings_routes(app):
 
             if action == "prompt" and request.form.get("reset_prompt") == "1":
                 item_id = request.form.get("item_id")
-                if not item_id or not item_id.isdigit():
+                if record_id(item_id) is None:
                     flash("检查项不存在，无法重置。", "error")
                     return redirect(_settings_url())
                 if not reset_default_check_item_prompt(int(item_id)):
@@ -397,7 +396,7 @@ def register_settings_routes(app):
 
             item_id = request.form.get("item_id")
             enabled = 1 if request.form.get("enabled") == "on" else 0
-            if not item_id or not item_id.isdigit():
+            if record_id(item_id) is None:
                 flash("检查项名称和提示词不能为空。", "error")
                 return redirect(_settings_url())
             current = db.execute(

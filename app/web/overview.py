@@ -64,7 +64,11 @@ def _admin_overview_range() -> dict:
         "start_date": start_date.isoformat(),
         "end_date": end_date.isoformat(),
         "start_at": f"{start_date.isoformat()} 00:00:00",
-        "end_at": f"{(end_date + timedelta(days=1)).isoformat()} 00:00:00",
+        "end_at": (
+            "9999-12-31 24:00:00"
+            if end_date == date.max
+            else f"{(end_date + timedelta(days=1)).isoformat()} 00:00:00"
+        ),
         "days": (end_date - start_date).days + 1,
         "today": today.isoformat(),
         "last_7_start": (today - timedelta(days=6)).isoformat(),

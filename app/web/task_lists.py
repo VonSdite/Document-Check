@@ -3,7 +3,7 @@ import uuid
 from flask import render_template, request, url_for
 
 from app.checks.catalog import get_enabled_check_items
-from app.contracts.records import row_value
+from app.contracts.records import record_id, row_value
 from app.contracts.task_types import (
     DOCUMENT_TASK_TYPE,
     LANGUAGE_CONSISTENCY_TASK_TYPE,
@@ -242,12 +242,13 @@ def _validated_task_status_type() -> str | None:
 def _task_status_payload(
     task_type: str, *, owner_clause: str, owner_params: tuple, include_counts=True
 ):
-    task_ids = []
-    for value in str(request.args.get("ids") or "").split(","):
-        value = value.strip()
-        if value.isdigit():
-            task_ids.append(int(value))
-    task_ids = list(dict.fromkeys(task_ids))[:100]
+    task_ids = {}
+    for value in request.args.get("ids", "").split(","):
+        identifier = record_id(value.strip())
+        if identifier is not None:
+            task_ids[identifier] = None
+        if len(task_ids) == 100:
+            break
     rows = []
     if task_ids:
         placeholders = ",".join("?" for _ in task_ids)

@@ -1,5 +1,6 @@
-from flask import flash, redirect, request, url_for
+from flask import abort, flash, redirect, request, url_for
 
+from app.contracts.records import record_ids
 from app.contracts.task_types import (
     CONSISTENCY_TASK_TYPE,
     DOCUMENT_TASK_TYPE,
@@ -20,11 +21,13 @@ from app.web.common import _task_endpoint
 
 
 def _submission_input() -> TaskSubmission:
+    try:
+        check_ids = record_ids(request.form.getlist("checks"))
+    except ValueError:
+        abort(400, description="检查项编号无效，请刷新页面后再提交。")
     return TaskSubmission(
         files={name: request.files.getlist(name) for name in request.files},
-        check_ids=[
-            int(value) for value in request.form.getlist("checks") if value.isdigit()
-        ],
+        check_ids=check_ids,
         model_id=request.form.get("model_id", ""),
         profile_id=request.form.get("profile_id", "default"),
         submission_token=request.form.get("submission_token", ""),

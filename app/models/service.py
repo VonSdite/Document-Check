@@ -45,13 +45,13 @@ def _normalize_provider_input(value: dict, *, require_models: bool) -> dict | st
         return str(exc)
     try:
         request_timeout = int(value.get("request_timeout") or PROVIDER_TIMEOUT_DEFAULT)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return "读取超时必须是整数秒。"
     try:
         max_input_chars = int(
             value.get("max_input_chars") or PROVIDER_INPUT_LIMIT_DEFAULT
         )
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return "文本上限必须是整数。"
     if request_timeout < PROVIDER_TIMEOUT_MIN or request_timeout > PROVIDER_TIMEOUT_MAX:
         return f"读取超时需在 {PROVIDER_TIMEOUT_MIN}-{PROVIDER_TIMEOUT_MAX} 秒之间。"

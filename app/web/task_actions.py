@@ -1,5 +1,6 @@
-from flask import current_app, flash, redirect, request, url_for
+from flask import abort, current_app, flash, redirect, request, url_for
 
+from app.contracts.records import record_ids
 from app.persistence.connection import get_db, now_text
 from app.persistence.settings import delete_task_record
 from app.tasks.activity import activity_key
@@ -114,14 +115,10 @@ def _bulk_delete_tasks():
         flash(f"每次最多批量删除 {MAX_BULK_DELETE_TASKS} 个任务。", "error")
         return redirect(_task_action_redirect(_task_list_endpoint()))
 
-    task_ids = []
-    for raw_task_id in raw_task_ids:
-        try:
-            task_id = int(raw_task_id)
-        except (TypeError, ValueError):
-            continue
-        if task_id > 0 and task_id not in task_ids:
-            task_ids.append(task_id)
+    try:
+        task_ids = record_ids(raw_task_ids)
+    except ValueError as exc:
+        abort(400, description=str(exc))
 
     if not task_ids:
         flash("请先选择需要删除的任务。", "error")

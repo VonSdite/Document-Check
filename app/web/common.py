@@ -1,4 +1,5 @@
-from urllib.parse import urlsplit
+import posixpath
+from urllib.parse import unquote, urlsplit
 
 from flask import current_app, request, url_for
 
@@ -61,13 +62,18 @@ def _same_origin_referrer_path() -> str:
     referrer = str(request.referrer or "").strip()
     if not referrer:
         return ""
-    parsed = urlsplit(referrer)
-    if parsed.netloc and parsed.netloc != request.host:
+    try:
+        parsed = urlsplit(referrer)
+    except ValueError:
+        return ""
+    if (parsed.scheme or parsed.netloc) and (
+        parsed.scheme != request.scheme or parsed.netloc.lower() != request.host.lower()
+    ):
         return ""
     path = parsed.path or "/"
     if parsed.query:
         path = f"{path}?{parsed.query}"
-    return _safe_next_path(path)
+    return _safe_next_path(path, "")
 
 
 def _current_relative_url() -> str:
@@ -77,19 +83,26 @@ def _current_relative_url() -> str:
 
 
 def _safe_next_path(value, fallback: str | None = None) -> str:
-    fallback = fallback or url_for("user_tasks")
+    if fallback is None:
+        fallback = url_for("user_tasks")
     value = str(value or "").strip()
-    if not value:
+    if not value.startswith("/") or value.startswith("//"):
         return fallback
-    parsed = urlsplit(value)
-    if (
-        parsed.scheme
-        or parsed.netloc
-        or not value.startswith("/")
-        or value.startswith("//")
-    ):
+    if "\\" in value or any(ord(c) < 32 or ord(c) == 127 for c in value):
+        return fallback
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return fallback
+    path = unquote(parsed.path)
+    if parsed.scheme or parsed.netloc or path.startswith("//") or "\\" in path:
         return fallback
     script_root = request.script_root.rstrip("/")
-    if script_root and value != script_root and not value.startswith(f"{script_root}/"):
+    normalized = posixpath.normpath(path)
+    if (
+        script_root
+        and normalized != script_root
+        and not normalized.startswith(f"{script_root}/")
+    ):
         return fallback
     return value

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from app.contracts.records import json_object, row_value
+from app.contracts.records import json_object, record_ids, row_value
 from app.contracts.task_types import (
     CONSISTENCY_TASK_TYPE,
     LANGUAGE_CONSISTENCY_TASK_TYPE,
@@ -282,17 +282,11 @@ def _artifact_path_key(path: Path) -> str:
     return os.path.normcase(os.path.abspath(os.fspath(path)))
 
 
-def cleanup_task_file_cache(app, task_ids: list[int]) -> dict:
-    normalized_ids = []
-    for value in task_ids:
-        try:
-            task_id = int(value)
-        except (TypeError, ValueError):
-            continue
-        if task_id > 0 and task_id not in normalized_ids:
-            normalized_ids.append(task_id)
-
-    return _cleanup_tasks(app, normalized_ids)
+def cleanup_task_file_cache(app, task_ids: list[int | str]) -> dict:
+    ids = record_ids(task_ids)
+    if not ids:
+        raise ValueError("请选择需要清理的任务。")
+    return _cleanup_tasks(app, ids)
 
 
 def _cleanup_tasks(app, task_ids, *, cutoff=None):

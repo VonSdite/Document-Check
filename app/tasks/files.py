@@ -100,10 +100,11 @@ def _task_source_file_paths(task, *, groups=None, app=current_app) -> list[Path]
     return paths
 
 
-def _task_source_files_available(task) -> bool:
+def _task_source_files_available(task, *, groups=None) -> bool:
     if "source_files_cleaned_at" in task.keys() and task["source_files_cleaned_at"]:
         return False
-    groups = task_document_groups(task)
+    if groups is None:
+        groups = task_document_groups(task)
     if (
         task["task_type"] in {CONSISTENCY_TASK_TYPE, LANGUAGE_CONSISTENCY_TASK_TYPE}
         and not groups

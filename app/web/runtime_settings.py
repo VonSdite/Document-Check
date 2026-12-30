@@ -91,17 +91,11 @@ def register_task_cache_routes(app):
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or not isinstance(data.get("task_ids"), list):
             return {"ok": False, "error": "请选择需要清理的任务。"}, 400
-        task_ids = []
-        for value in data["task_ids"]:
-            try:
-                task_id = int(value)
-            except (TypeError, ValueError):
-                continue
-            if task_id > 0 and task_id not in task_ids:
-                task_ids.append(task_id)
-        if not task_ids:
-            return {"ok": False, "error": "请选择需要清理的任务。"}, 400
-        return {"ok": True, **cleanup_task_file_cache(current_app, task_ids)}
+        try:
+            result = cleanup_task_file_cache(current_app, data["task_ids"])
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}, 400
+        return {"ok": True, **result}
 
 
 def ip_settings_page():

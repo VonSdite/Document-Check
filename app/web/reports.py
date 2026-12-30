@@ -14,6 +14,7 @@ from flask import (
     url_for,
 )
 
+from app.contracts.records import record_ids
 from app.contracts.task_types import (
     CONSISTENCY_TASK_TYPE,
     DOCUMENT_TASK_TYPE,
@@ -160,12 +161,12 @@ def _bulk_export_task_reports():
     raw_ids = request.form.getlist("task_ids")
     if not raw_ids or len(raw_ids) > MAX_BULK_EXPORT_TASKS:
         return {"error": f"请选择 1～{MAX_BULK_EXPORT_TASKS} 个任务。"}, 400
-    if any(
-        not re.fullmatch(r"[0-9]{1,18}", value) or int(value) < 1 for value in raw_ids
-    ):
+    try:
+        ids = record_ids(raw_ids)
+    except ValueError:
         return {"error": "任务编号无效，请刷新列表后重试。"}, 400
     # 先校验全部任务的查看权限，再生成下载内容。
-    tasks = selected_tasks(map(int, raw_ids))
+    tasks = selected_tasks(ids)
     count = 0
     archive_file = SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
     try:
