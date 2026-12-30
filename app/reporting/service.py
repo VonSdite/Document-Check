@@ -314,13 +314,10 @@ def _prepare_task_results(
         report_items.sort(key=_report_item_priority_key)
         duplicate_count = original_report_item_count - len(report_items)
         report_items, suppressed_items = _apply_report_suppression(
-            task_type=task_type,
-            task_id=task_id,
-            result_code=result_code,
-            lookup_code=check_code_aliases.get(result_code, result_code),
-            report_items=report_items,
-            suppression_rules=suppression_rules,
-            record_hits=record_suppression_hits,
+            report_items,
+            suppression_rules.get(check_code_aliases.get(result_code, result_code), [])
+            if task_type
+            else [],
         )
         report_limit = None
         if not multiround:
@@ -393,6 +390,8 @@ def _prepare_task_results(
         item["report_counts"].update(feedback_counts)
         _finalize_report_counts(item["report_counts"])
         prepared.append(item)
+    if record_suppression_hits and task_id is not None:
+        _record_report_suppression_hits(task_id, prepared)
     return prepared
 
 
@@ -433,26 +432,15 @@ def _enabled_report_suppression_rules(
 
 
 def _apply_report_suppression(
-    *,
-    task_type: str | None,
-    task_id: int | None,
-    result_code: str,
-    report_items: list[dict],
-    suppression_rules: dict[str, list[dict]],
-    record_hits: bool,
-    lookup_code: str | None = None,
+    report_items: list[dict], rules: list[dict]
 ) -> tuple[list[dict], list[dict]]:
-    if not task_type or not suppression_rules:
+    if not rules:
         return report_items, []
 
     visible_items = []
     suppressed_items = []
-    db = get_db() if record_hits and task_id is not None else None
     for item in report_items:
-        rule, similarity = _matching_report_suppression_rule(
-            item,
-            suppression_rules.get(lookup_code or result_code, []),
-        )
+        rule, similarity = _matching_report_suppression_rule(item, rules)
         if rule is None:
             visible_items.append(item)
             continue
@@ -461,14 +449,6 @@ def _apply_report_suppression(
         suppressed["suppression_reason"] = rule["reason"]
         suppressed["suppression_similarity"] = similarity
         suppressed_items.append(suppressed)
-        if db is not None:
-            _record_report_suppression_hit(
-                db,
-                rule_id=int(rule["id"]),
-                task_id=int(task_id),
-                result_code=result_code,
-                item=suppressed,
-            )
     return visible_items, suppressed_items
 
 
@@ -532,34 +512,60 @@ def _report_description_dice(left: set[str], right: set[str]) -> float:
     return 2 * len(left & right) / (len(left) + len(right))
 
 
-def _record_report_suppression_hit(
-    db, *, rule_id: int, task_id: int, result_code: str, item: dict
-):
+def _record_report_suppression_hits(task_id, results):
+    """同一任务的新增命中一次提交，重复查看只读取已记录的标识。"""
+    hits = {
+        (item["suppression_rule_id"], str(result.get("code") or ""), item["id"]): item
+        for result in results
+        for item in result["suppressed_report_items"]
+    }
+    if not hits:
+        return
+    db = get_db()
+    rule_ids = list({key[0] for key in hits})
+    for key in db.execute(
+        "SELECT rule_id, result_code, item_id FROM report_suppression_hits "
+        "WHERE task_id=? AND rule_id IN (SELECT value FROM json_each(?))",
+        (task_id, json.dumps(rule_ids)),
+    ):
+        hits.pop(tuple(key), None)
+    if not hits:
+        return
+
     now = now_text()
-    cursor = db.execute(
-        """
-        INSERT OR IGNORE INTO report_suppression_hits(rule_id, task_id, result_code, item_id, item_json, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
+    pending = [
         (
             rule_id,
-            task_id,
-            result_code,
-            str(item.get("id") or ""),
+            code,
+            item_id,
             json.dumps(_report_suppression_item_snapshot(item), ensure_ascii=False),
-            now,
-        ),
-    )
-    if cursor.rowcount:
-        db.execute(
-            """
-            UPDATE report_suppression_rules
-            SET hit_count = hit_count + 1, last_hit_at = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (now, now, rule_id),
         )
-        db.commit()
+        for (rule_id, code, item_id), item in hits.items()
+    ]
+    db.execute("SAVEPOINT suppression_hits")
+    try:
+        counts = {}
+        for rule_id, code, item_id, payload in pending:
+            inserted = db.execute(
+                """
+                INSERT INTO report_suppression_hits(rule_id, task_id, result_code, item_id, item_json, created_at)
+                SELECT r.id, t.id, ?, ?, ?, ? FROM report_suppression_rules r, tasks t
+                WHERE r.id=? AND r.enabled=1 AND t.id=?
+                ON CONFLICT(rule_id, task_id, result_code, item_id) DO NOTHING
+                """,
+                (code, item_id, payload, now, rule_id, task_id),
+            )
+            if inserted.rowcount:
+                counts[rule_id] = counts.get(rule_id, 0) + 1
+        db.executemany(
+            "UPDATE report_suppression_rules SET hit_count = hit_count + ?, last_hit_at = ? WHERE id = ?",
+            [(count, now, rule_id) for rule_id, count in counts.items()],
+        )
+    except Exception:
+        db.execute("ROLLBACK TO suppression_hits")
+        raise
+    finally:
+        db.execute("RELEASE suppression_hits")
 
 
 def _maybe_create_report_suppression_candidate(
