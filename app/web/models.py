@@ -18,7 +18,6 @@ from app.models.service import (
     _provider_connection_data,
     _provider_model_options,
     _save_user_model_provider,
-    _user_provider_exists,
 )
 from app.models.timeouts import MODEL_CONNECT_TIMEOUT
 from app.web.auth import (
@@ -102,9 +101,11 @@ def _model_management_response(identity: UserIdentity, redirect_endpoint: str):
     if request.method == "POST":
         action = request.form.get("action", "save")
         provider_id = request.form.get("provider_id")
-        if action == "delete" and provider_id:
-            _delete_user_model_provider(identity.subject, provider_id)
-            flash("模型提供商已删除。", "success")
+        if action == "delete":
+            if _delete_user_model_provider(identity.subject, provider_id):
+                flash("模型提供商已删除。", "success")
+            else:
+                flash("模型提供商不存在。", "error")
             return redirect(url_for(redirect_endpoint))
 
         provider_data = _provider_form_data()
@@ -112,12 +113,10 @@ def _model_management_response(identity: UserIdentity, redirect_endpoint: str):
             flash(provider_data, "error")
             return redirect(url_for(redirect_endpoint))
 
-        if provider_id and not _user_provider_exists(identity.subject, provider_id):
+        if _save_user_model_provider(identity.subject, provider_id, provider_data):
+            flash("模型提供商已保存。", "success")
+        else:
             flash("模型提供商不存在。", "error")
-            return redirect(url_for(redirect_endpoint))
-
-        _save_user_model_provider(identity.subject, provider_id, provider_data)
-        flash("模型提供商已保存。", "success")
         return redirect(url_for(redirect_endpoint))
 
     providers = _load_user_model_providers(identity.subject)

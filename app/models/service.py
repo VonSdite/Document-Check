@@ -109,23 +109,6 @@ def _load_user_model_providers(owner_subject: str) -> list[dict]:
     ]
 
 
-def _load_user_model_configs(provider_id: int) -> list[dict]:
-    rows = (
-        get_db()
-        .execute(
-            """
-        SELECT model_name, force_disable_thinking, reasoning_effort
-        FROM user_model_configs
-        WHERE provider_id = ?
-        ORDER BY sort_order ASC, id ASC
-        """,
-            (provider_id,),
-        )
-        .fetchall()
-    )
-    return [_model_config_from_row(row) for row in rows]
-
-
 def _model_config_from_row(row) -> dict:
     return {
         "model_name": row["model_name"],
@@ -150,68 +133,61 @@ def _provider_from_row(row, models: list[dict]) -> dict:
     }
 
 
-def _user_provider_exists(owner_subject: str, provider_id) -> bool:
-    return (
-        get_db()
-        .execute(
-            "SELECT 1 FROM user_model_providers WHERE id = ? AND owner_subject = ?",
-            (provider_id, owner_subject),
-        )
-        .fetchone()
-        is not None
-    )
-
-
-def _save_user_model_provider(owner_subject: str, provider_id, provider_data: dict):
-    db = get_db()
+def _save_user_model_provider(
+    owner_subject: str, provider_id, provider_data: dict
+) -> bool:
+    """在同一事务内验证归属并保存提供商及其模型。"""
     now = now_text()
-    if provider_id:
-        db.execute(
-            """
-            UPDATE user_model_providers
-            SET name = ?, api_base = ?, api_key = ?,
-                request_timeout = ?, max_input_chars = ?, is_active = ?, updated_at = ?
-            WHERE id = ? AND owner_subject = ?
-            """,
-            (
-                provider_data["name"],
-                provider_data["api_base"],
-                provider_data["api_key"],
-                provider_data["request_timeout"],
-                provider_data["max_input_chars"],
-                1 if provider_data["is_active"] else 0,
-                now,
-                provider_id,
-                owner_subject,
-            ),
-        )
-        saved_provider_id = int(provider_id)
-    else:
-        cursor = db.execute(
-            """
-            INSERT INTO user_model_providers(
-                owner_subject, name, api_base, api_key,
-                request_timeout, max_input_chars, is_active, created_at, updated_at
+    with get_db() as db:
+        if provider_id:
+            row = db.execute(
+                """
+                UPDATE user_model_providers
+                SET name = ?, api_base = ?, api_key = ?,
+                    request_timeout = ?, max_input_chars = ?, is_active = ?, updated_at = ?
+                WHERE id = ? AND owner_subject = ? RETURNING id
+                """,
+                (
+                    provider_data["name"],
+                    provider_data["api_base"],
+                    provider_data["api_key"],
+                    provider_data["request_timeout"],
+                    provider_data["max_input_chars"],
+                    1 if provider_data["is_active"] else 0,
+                    now,
+                    provider_id,
+                    owner_subject,
+                ),
+            ).fetchone()
+            if row is None:
+                return False
+            saved_provider_id = row["id"]
+        else:
+            cursor = db.execute(
+                """
+                INSERT INTO user_model_providers(
+                    owner_subject, name, api_base, api_key,
+                    request_timeout, max_input_chars, is_active, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    owner_subject,
+                    provider_data["name"],
+                    provider_data["api_base"],
+                    provider_data["api_key"],
+                    provider_data["request_timeout"],
+                    provider_data["max_input_chars"],
+                    1 if provider_data["is_active"] else 0,
+                    now,
+                    now,
+                ),
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                owner_subject,
-                provider_data["name"],
-                provider_data["api_base"],
-                provider_data["api_key"],
-                provider_data["request_timeout"],
-                provider_data["max_input_chars"],
-                1 if provider_data["is_active"] else 0,
-                now,
-                now,
-            ),
-        )
-        saved_provider_id = cursor.lastrowid
-        if saved_provider_id is None:
-            raise RuntimeError("模型提供商保存失败，请稍后重试。")
-    _replace_user_model_configs(saved_provider_id, provider_data["models"], now)
-    db.commit()
+            saved_provider_id = cursor.lastrowid
+            if saved_provider_id is None:
+                raise RuntimeError("模型提供商保存失败，请稍后重试。")
+        _replace_user_model_configs(saved_provider_id, provider_data["models"], now)
+    return True
 
 
 def _replace_user_model_configs(
@@ -219,33 +195,36 @@ def _replace_user_model_configs(
 ):
     db = get_db()
     db.execute("DELETE FROM user_model_configs WHERE provider_id = ?", (provider_id,))
-    for index, model_config in enumerate(model_configs, start=1):
-        db.execute(
-            """
-            INSERT INTO user_model_configs(
-                provider_id, model_name, force_disable_thinking, reasoning_effort,
-                sort_order, created_at, updated_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
+    db.executemany(
+        """
+        INSERT INTO user_model_configs(
+            provider_id, model_name, force_disable_thinking, reasoning_effort,
+            sort_order, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
             (
                 provider_id,
-                model_config["model_name"],
-                1 if model_config["force_disable_thinking"] else 0,
-                normalize_reasoning_effort(model_config.get("reasoning_effort")),
+                model["model_name"],
+                int(model["force_disable_thinking"]),
+                normalize_reasoning_effort(model.get("reasoning_effort")),
                 index * 10,
                 updated_at,
                 updated_at,
-            ),
-        )
-
-
-def _delete_user_model_provider(owner_subject: str, provider_id):
-    get_db().execute(
-        "DELETE FROM user_model_providers WHERE id = ? AND owner_subject = ?",
-        (provider_id, owner_subject),
+            )
+            for index, model in enumerate(model_configs, start=1)
+        ),
     )
-    get_db().commit()
+
+
+def _delete_user_model_provider(owner_subject: str, provider_id) -> bool:
+    with get_db() as db:
+        return bool(
+            db.execute(
+                "DELETE FROM user_model_providers WHERE id = ? AND owner_subject = ?",
+                (provider_id, owner_subject),
+            ).rowcount
+        )
 
 
 def _parse_model_configs(model_configs_json: str, models_text: str = "") -> list[dict]:
@@ -345,75 +324,61 @@ def _model_config_reasoning_effort(model_config) -> str:
     return normalize_reasoning_effort(model_config.get("reasoning_effort")) or ""
 
 
-def get_enabled_models(owner_subject: str):
-    models = []
-    for provider in _load_user_model_providers(owner_subject):
-        if not provider["is_active"]:
-            continue
-        for model_config in provider["models"]:
-            models.append(_model_option(provider, model_config))
-    return sorted(
-        models,
-        key=lambda model: (
-            model["provider_name"],
-            model["model_name"],
-            model["force_disable_thinking"],
-        ),
-    )
+_MODEL_FIELDS = """
+    p.id AS provider_id, p.name AS provider_name, c.model_name,
+    c.force_disable_thinking, c.reasoning_effort
+"""
+_ENABLED_MODELS = """
+    FROM user_model_providers p JOIN user_model_configs c ON c.provider_id = p.id
+    WHERE p.owner_subject = ? AND p.is_active = 1
+"""
 
 
-def _model_option(provider: dict, model_name) -> dict:
-    if isinstance(model_name, dict):
-        model_config = model_name
-        model_name = str(
-            model_config.get("model_name") or model_config.get("id") or ""
-        ).strip()
-        force_disable_thinking = bool(model_config.get("force_disable_thinking"))
-        reasoning_effort = _model_config_reasoning_effort(model_config)
-    else:
-        model_name = str(model_name or "").strip()
-        force_disable_thinking = False
-        reasoning_effort = ""
+def _model_option(row):
+    config = _model_config_from_row(row)
+    provider_id = row["provider_id"]
     return {
-        "id": f"{provider['id']}:{1 if force_disable_thinking else 0}:{model_name}",
-        "provider_id": provider["id"],
-        "provider_name": provider["name"],
-        "model_name": model_name,
-        "force_disable_thinking": force_disable_thinking,
-        "reasoning_effort": reasoning_effort,
-        "api_base": provider["api_base"],
-        "api_key": provider["api_key"],
-        "request_timeout": provider["request_timeout"],
-        "max_input_chars": provider["max_input_chars"],
+        "id": f"{provider_id}:{int(config['force_disable_thinking'])}:{config['model_name']}",
+        "provider_id": provider_id,
+        "provider_name": row["provider_name"],
+        **config,
     }
 
 
+def get_enabled_models(owner_subject: str):
+    rows = get_db().execute(
+        f"SELECT {_MODEL_FIELDS} {_ENABLED_MODELS} "
+        "ORDER BY p.name, c.model_name, c.force_disable_thinking, p.updated_at DESC, p.id DESC",
+        (owner_subject,),
+    )
+    return [_model_option(row) for row in rows]
+
+
 def _find_enabled_model(model_id: str, owner_subject: str) -> dict | None:
-    if ":" not in model_id:
+    provider_id, separator, model_name = model_id.partition(":")
+    if not separator or not model_name:
         return None
-    force_disable_thinking = None
-    parts = model_id.split(":", 2)
-    if len(parts) == 3 and parts[1] in {"0", "1"}:
-        provider_id, thinking_flag, model_name = parts
-        force_disable_thinking = thinking_flag == "1"
-    else:
-        provider_id, model_name = model_id.split(":", 1)
+    flag, colon, suffix = model_name.partition(":")
+    disabled = None
+    if colon and flag in {"0", "1"}:
+        disabled, model_name = int(flag), suffix
     row = (
         get_db()
         .execute(
-            "SELECT * FROM user_model_providers WHERE id = ? AND owner_subject = ? AND is_active = 1",
-            (provider_id, owner_subject),
+            f"""SELECT {_MODEL_FIELDS}, p.api_base, p.api_key, p.request_timeout, p.max_input_chars
+        {_ENABLED_MODELS} AND p.id=? AND c.model_name=?
+        AND (? IS NULL OR c.force_disable_thinking=?)
+        ORDER BY c.sort_order, c.id LIMIT 1""",
+            (owner_subject, provider_id, model_name, disabled, disabled),
         )
         .fetchone()
     )
-    if row is None or str(row["id"]) != provider_id:
+    if row is None or str(row["provider_id"]) != provider_id:
         return None
-    provider = _provider_from_row(row, _load_user_model_configs(row["id"]))
-    for model_config in provider["models"]:
-        option = _model_option(provider, model_config)
-        if option["model_name"] == model_name and (
-            force_disable_thinking is None
-            or option["force_disable_thinking"] == force_disable_thinking
-        ):
-            return option
-    return None
+    return {
+        **_model_option(row),
+        "api_base": row["api_base"],
+        "api_key": row["api_key"] or "",
+        "request_timeout": row["request_timeout"],
+        "max_input_chars": row["max_input_chars"],
+    }
