@@ -4,9 +4,6 @@ from app.contracts.limits import (
 )
 from app.persistence.settings import get_int_setting
 
-STREAM_SNAPSHOT_INTERVAL_SECONDS = 5.0
-STREAM_SNAPSHOT_MIN_CHAR_GROWTH = 256
-
 
 def _merge_check_results(base_results: list[dict], updates: list[dict]) -> list[dict]:
     updates_by_code = {

@@ -9,9 +9,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.persistence.connection import get_db
+from app.tasks.activity import finish_check_activity
 from app.tasks.retries import retry_check_codes_for_task
-from app.tasks.runner import TaskRunner
-from app.tasks.runtime.snapshots import TaskSnapshots
+from app.tasks.runner import TaskRunner, _run_check_items_concurrently
+from app.tasks.runtime.snapshots import StreamSnapshotPolicy, TaskSnapshots
 from app.tasks.runtime.state import _save_intermediate_results, _update_progress
 from tests import test_tasks as fixtures
 
@@ -48,10 +49,9 @@ class TaskSnapshotsTest(unittest.TestCase):
             written.append(results)
 
         def complete():
-            with snapshots.lock:
-                snapshots.completed["first"] = {"code": "first", "result": "完成"}
+            snapshots.complete([{"code": "first", "result": "完成"}])
             release.set()
-            snapshots.save(None, "完成", 85)
+            snapshots.save(None, "完成")
 
         with (
             patch(
@@ -60,8 +60,9 @@ class TaskSnapshotsTest(unittest.TestCase):
             ),
             ThreadPoolExecutor(max_workers=2) as pool,
         ):
-            snapshots.partial["first"] = {"code": "first", "result": "部分"}
-            partial = pool.submit(snapshots.save, None, "处理中", 5)
+            incoming = {"code": "first", "result": "部分"}
+            snapshots.update_partial({"first": incoming})
+            partial = pool.submit(snapshots.save, None, "处理中")
             try:
                 self.assertTrue(first.wait(2))
                 final = pool.submit(complete)
@@ -71,7 +72,86 @@ class TaskSnapshotsTest(unittest.TestCase):
                 release.set()
         self.assertTrue(written[0][0]["execution_incomplete"])
         self.assertEqual(written[1], [{"code": "first", "result": "完成"}])
-        self.assertNotIn("execution_incomplete", snapshots.partial["first"])
+        self.assertNotIn("execution_incomplete", incoming)
+        self.assertIsNone(snapshots.partial_result("first"))
+
+    def test_stream_snapshots_limit_frequency_and_allow_clears_and_forced_updates(self):
+        stream = StreamSnapshotPolicy()
+        with patch(
+            "app.tasks.runtime.snapshots.time.monotonic", side_effect=[0, 1, 5, 6, 7, 8]
+        ):
+            self.assertTrue(stream.should_save("开始"))
+            self.assertFalse(stream.should_save("文" * 1024))
+            self.assertFalse(stream.should_save("少量内容"))
+            self.assertTrue(stream.should_save("文" * 1024))
+            self.assertTrue(stream.should_save("文" * 1024, force=True))
+            self.assertTrue(stream.should_save(""))
+
+    def test_media_progress_advances_once_per_batch_and_keeps_group_order(self):
+        snapshots = TaskSnapshots(self.app, self.task(), self.checks, [], batch_count=2)
+        first = {"code": "first", "result": "完成"}
+        second = {"code": "second", "result": "完成"}
+        with patch("app.tasks.runtime.snapshots._save_intermediate_results") as save:
+            snapshots.update_partial({"first": first}, batch_done=True)
+            snapshots.save(None, "第一批结束")
+            snapshots.complete([first])
+            snapshots.save(None, "第一组结束")
+            snapshots.complete([second], batch_done=True)
+            snapshots.save(None, "第二组结束")
+        self.assertEqual([call.args[4] for call in save.call_args_list], [47, 47, 90])
+        self.assertEqual(snapshots.ordered(), [first, second])
+
+    def test_round_completion_cannot_be_counted_twice_during_other_item_write(self):
+        task = self.task()
+        finishing_first = threading.Event()
+        finished_second = threading.Event()
+        stage = threading.local()
+        progress = []
+
+        def model(**kwargs):
+            if kwargs["check_name"] == "第二项":
+                self.assertTrue(finishing_first.wait(5))
+            return '{"summary":"本轮完成","items":[]}'
+
+        def finish(task_id, token, code, **kwargs):
+            result = finish_check_activity(task_id, token, code, **kwargs)
+            stage.finished = code
+            if code == "second":
+                finished_second.set()
+            return result
+
+        def audit(*args, **kwargs):
+            if getattr(stage, "finished", None) == "first":
+                finishing_first.set()
+                self.assertTrue(finished_second.wait(5))
+            return {}
+
+        def record(db, task_id, results, summary, value, token):
+            progress.append(value)
+
+        with (
+            patch("app.tasks.runner.run_check", side_effect=model),
+            patch("app.tasks.runner.finish_check_activity", side_effect=finish),
+            patch("app.tasks.runner.report_filter_audit", side_effect=audit),
+            patch(
+                "app.tasks.runtime.snapshots._save_intermediate_results",
+                side_effect=record,
+            ),
+        ):
+            results = _run_check_items_concurrently(
+                self.app,
+                task,
+                self.checks,
+                task["document_text"],
+                document_meta={"check_rounds": 2},
+                max_workers=2,
+                stream_trace_enabled=False,
+            )
+        self.assertTrue(finishing_first.is_set())
+        self.assertEqual(len(results), 2)
+        self.assertEqual(progress[-1], 90)
+        self.assertEqual(progress, sorted(progress))
+        self.assertLessEqual(max(progress), 90, progress)
 
     def test_sql_error_rolls_back_summary_and_releases_writer(self):
         db = get_db()

@@ -2,7 +2,6 @@ import hashlib
 import logging
 import re
 import threading
-import time
 
 from app.contracts.records import row_value
 from app.infrastructure.network import outbound_network_config
@@ -18,8 +17,6 @@ from app.tasks.activity import (
 from app.tasks.files import _image_folder
 from app.tasks.model_output import ModelOutputRecorder
 from app.tasks.runtime.common import (
-    STREAM_SNAPSHOT_INTERVAL_SECONDS,
-    STREAM_SNAPSHOT_MIN_CHAR_GROWTH,
     _issue_output_limit,
 )
 from app.tasks.runtime.multimodal_common import (
@@ -38,7 +35,7 @@ from app.tasks.runtime.multimodal_protocol import (
     _split_combined_check_output,
     _unresolved_check_codes,
 )
-from app.tasks.runtime.snapshots import TaskSnapshots
+from app.tasks.runtime.snapshots import StreamSnapshotPolicy, TaskSnapshots
 from app.tasks.runtime.state import (
     TaskCanceled,
     _cancel_requested,
@@ -80,21 +77,11 @@ def run_video_checks(
     batches = _image_batches(checkable_frames, _image_check_batch_size())
     check_groups = _check_item_groups(check_items)
     total_units = max(1, len(batches) * max(1, len(check_groups)))
-    completed_units = 0
-    snapshots = TaskSnapshots(app, task, check_items, base_results)
+    snapshots = TaskSnapshots(
+        app, task, check_items, base_results, batch_count=total_units
+    )
     incomplete_codes: set[str] = set()
     cancel_event = cancel_event or threading.Event()
-
-    def current_progress() -> int:
-        with snapshots.lock:
-            units = completed_units
-        return 5 + int(units / total_units * 85)
-
-    def mark_unit_completed() -> int:
-        nonlocal completed_units
-        with snapshots.lock:
-            completed_units += 1
-            return 5 + int(completed_units / total_units * 85)
 
     issue_output_limit = _issue_output_limit()
 
@@ -120,90 +107,76 @@ def run_video_checks(
             network = outbound_network_config()
             image_folder = _image_folder(app)
             if not batches:
-                progress = mark_unit_completed()
-                with snapshots.lock:
-                    for item in check_items:
-                        structured_report = _merge_video_batch_reports(
-                            item["code"],
+                results = []
+                for item in check_items:
+                    structured_report = _merge_video_batch_reports(
+                        item["code"],
+                        [],
+                        skipped_frames=skipped_frames,
+                    )
+                    result = {
+                        "code": item["code"],
+                        "name": item["name"],
+                        "result": _format_multimodal_image_check_result(
                             [],
-                            skipped_frames=skipped_frames,
-                        )
-                        snapshots.completed[item["code"]] = {
-                            "code": item["code"],
-                            "name": item["name"],
-                            "result": _format_multimodal_image_check_result(
-                                [],
-                                skipped_images=skipped_frames,
-                            ),
-                            "structured_report": structured_report,
-                            "batch_reports": [],
-                            "issue_output_limit": issue_output_limit,
-                        }
-                        snapshots.partial.pop(item["code"], None)
-                    completed_count = len(snapshots.completed)
+                            skipped_images=skipped_frames,
+                        ),
+                        "structured_report": structured_report,
+                        "batch_reports": [],
+                        "issue_output_limit": issue_output_limit,
+                    }
+                    results.append(result)
+                completed_count = snapshots.complete(results, batch_done=True)
                 snapshots.save(
                     db,
                     f"已完成 {completed_count}/{total} 个视频检查项。",
-                    progress,
                 )
                 return
 
             for group_index, items in enumerate(check_groups, start=1):
                 batch_results_by_code = {item["code"]: [] for item in items}
-                last_stream_write = 0.0
-                last_stream_chars = 0
+                stream = StreamSnapshotPolicy()
 
                 def save_partial(
                     current_batch: dict | None,
                     content: str,
                     summary: str,
                     *,
-                    force: bool = False,
+                    batch_done: bool = False,
                 ):
-                    nonlocal last_stream_write, last_stream_chars
                     content = content.strip()
-                    now = time.monotonic()
-                    if not force and content and last_stream_write:
-                        if now - last_stream_write < STREAM_SNAPSHOT_INTERVAL_SECONDS:
-                            return
-                        if (
-                            abs(len(content) - last_stream_chars)
-                            < STREAM_SNAPSHOT_MIN_CHAR_GROWTH
-                        ):
-                            return
+                    if not stream.should_save(content, force=batch_done):
+                        return
                     if cancel_event.is_set() or _cancel_requested(
                         db, task_id, claim_token
                     ):
                         raise TaskCanceled
 
-                    with snapshots.lock:
-                        sections = (
-                            _split_combined_check_output(
-                                content, items, fill_missing=False
-                            )
-                            if content
-                            else {}
+                    updates = {}
+                    sections = (
+                        _split_combined_check_output(content, items, fill_missing=False)
+                        if content
+                        else {}
+                    )
+                    for item in items:
+                        item_content = sections.get(item["code"], "")
+                        result_text = _format_multimodal_image_check_result(
+                            batch_results_by_code[item["code"]],
+                            current_batch=current_batch if item_content else None,
+                            current_content=item_content,
+                            skipped_images=skipped_frames,
                         )
-                        for item in items:
-                            item_content = sections.get(item["code"], "")
-                            result_text = _format_multimodal_image_check_result(
-                                batch_results_by_code[item["code"]],
-                                current_batch=current_batch if item_content else None,
-                                current_content=item_content,
-                                skipped_images=skipped_frames,
-                            )
-                            if result_text:
-                                snapshots.partial[item["code"]] = {
-                                    "code": item["code"],
-                                    "name": item["name"],
-                                    "result": result_text,
-                                }
-                            elif not batch_results_by_code[item["code"]]:
-                                snapshots.partial.pop(item["code"], None)
+                        if result_text:
+                            updates[item["code"]] = {
+                                "code": item["code"],
+                                "name": item["name"],
+                                "result": result_text,
+                            }
+                        elif not batch_results_by_code[item["code"]]:
+                            updates[item["code"]] = None
+                    snapshots.update_partial(updates, batch_done=batch_done)
 
-                    last_stream_write = now
-                    last_stream_chars = len(content)
-                    snapshots.save(db, summary, current_progress())
+                    snapshots.save(db, summary)
 
                 logger.info(
                     "任务视频多模态检查组开始 task_id=%s group=%s/%s checks=%s",
@@ -281,10 +254,7 @@ def run_video_checks(
                             "check_canceled": ensure_active,
                         },
                     )
-                    with snapshots.lock:
-                        incomplete_codes.update(
-                            _unresolved_check_codes(sections, items)
-                        )
+                    incomplete_codes.update(_unresolved_check_codes(sections, items))
                     for item in items:
                         structured_report = sections.get(item["code"], {})
                         batch_results_by_code[item["code"]].append(
@@ -300,45 +270,39 @@ def run_video_checks(
                                 "structured_report": structured_report,
                             }
                         )
-                    mark_unit_completed()
                     save_partial(
                         None,
                         "",
                         f"已完成视频帧检查：检查组 {group_index}/{len(check_groups)}，批次 {batch_index}/{len(batches)}",
-                        force=True,
+                        batch_done=True,
                     )
 
-                with snapshots.lock:
-                    for item in items:
-                        batch_results = batch_results_by_code[item["code"]]
-                        structured_report = _merge_video_batch_reports(
-                            item["code"],
+                results = []
+                for item in items:
+                    batch_results = batch_results_by_code[item["code"]]
+                    structured_report = _merge_video_batch_reports(
+                        item["code"],
+                        batch_results,
+                        skipped_frames=skipped_frames,
+                    )
+                    result = {
+                        "code": item["code"],
+                        "name": item["name"],
+                        "result": _format_multimodal_image_check_result(
                             batch_results,
-                            skipped_frames=skipped_frames,
-                        )
-                        snapshots.completed[item["code"]] = {
-                            "code": item["code"],
-                            "name": item["name"],
-                            "result": _format_multimodal_image_check_result(
-                                batch_results,
-                                skipped_images=skipped_frames,
-                            ),
-                            "structured_report": structured_report,
-                            "batch_reports": _video_batch_report_snapshots(
-                                batch_results
-                            ),
-                            "issue_output_limit": issue_output_limit,
-                        }
-                        if item["code"] in incomplete_codes:
-                            snapshots.completed[item["code"]]["error"] = (
-                                "补偿后仍有视频批次缺少此检查项的结果。"
-                            )
-                        snapshots.partial.pop(item["code"], None)
-                    completed_count = len(snapshots.completed)
+                            skipped_images=skipped_frames,
+                        ),
+                        "structured_report": structured_report,
+                        "batch_reports": _video_batch_report_snapshots(batch_results),
+                        "issue_output_limit": issue_output_limit,
+                    }
+                    if item["code"] in incomplete_codes:
+                        result["error"] = "补偿后仍有视频批次缺少此检查项的结果。"
+                    results.append(result)
+                completed_count = snapshots.complete(results)
                 snapshots.save(
                     db,
                     f"已完成 {completed_count}/{total} 个视频检查项。",
-                    current_progress(),
                 )
                 logger.info(
                     "任务视频多模态检查组完成 task_id=%s group=%s/%s checks=%s",

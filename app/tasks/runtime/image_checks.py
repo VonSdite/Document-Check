@@ -1,6 +1,5 @@
 import logging
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from app.contracts.records import row_value
@@ -17,8 +16,6 @@ from app.tasks.activity import (
 from app.tasks.files import _image_folder
 from app.tasks.model_output import ModelOutputRecorder
 from app.tasks.runtime.common import (
-    STREAM_SNAPSHOT_INTERVAL_SECONDS,
-    STREAM_SNAPSHOT_MIN_CHAR_GROWTH,
     _issue_output_limit,
 )
 from app.tasks.runtime.image_evidence import coverage, image_report, resource_inputs
@@ -37,7 +34,7 @@ from app.tasks.runtime.multimodal_protocol import (
     _split_combined_check_output,
     _unresolved_check_codes,
 )
-from app.tasks.runtime.snapshots import TaskSnapshots
+from app.tasks.runtime.snapshots import StreamSnapshotPolicy, TaskSnapshots
 from app.tasks.runtime.state import (
     TaskCanceled,
     _cancel_requested,
@@ -100,25 +97,16 @@ def _run_image_check_items_concurrently(
     if not groups:
         raise RuntimeError("没有可检查的 PDF 页面截图或图片资源")
     total_units = max(1, sum(max(1, len(group["batches"])) for group in groups))
-    completed_units = 0
-    snapshots = TaskSnapshots(app, task, check_items, base_results)
+    snapshots = TaskSnapshots(
+        app, task, check_items, base_results, batch_count=total_units
+    )
     incomplete_codes: set[str] = set()
     cancel_event = cancel_event or threading.Event()
-
-    def current_progress() -> int:
-        with snapshots.lock:
-            units = completed_units
-        return 5 + int(units / total_units * 85)
-
-    def mark_unit_completed() -> int:
-        nonlocal completed_units
-        with snapshots.lock:
-            completed_units += 1
-            return 5 + int(completed_units / total_units * 85)
 
     issue_output_limit = _issue_output_limit()
 
     def run_group(group_index: int, group: dict):
+        missing: set[str] = set()
         with app.app_context():
             db = get_db()
 
@@ -146,96 +134,86 @@ def _run_image_check_items_concurrently(
                 batch_count,
             )
             batch_results_by_code = {item["code"]: [] for item in items}
-            last_stream_write = 0.0
-            last_stream_chars = 0
+            stream = StreamSnapshotPolicy()
 
             def save_partial(
                 current_batch: dict | None,
                 content: str,
                 summary: str,
                 *,
-                force: bool = False,
+                batch_done: bool = False,
             ):
-                nonlocal last_stream_write, last_stream_chars
                 content = content.strip()
-                now = time.monotonic()
-                if not force and content and last_stream_write:
-                    if now - last_stream_write < STREAM_SNAPSHOT_INTERVAL_SECONDS:
-                        return
-                    if (
-                        abs(len(content) - last_stream_chars)
-                        < STREAM_SNAPSHOT_MIN_CHAR_GROWTH
-                    ):
-                        return
+                if not stream.should_save(content, force=batch_done):
+                    return
                 if cancel_event.is_set() or _cancel_requested(db, task_id, claim_token):
                     raise TaskCanceled
 
-                with snapshots.lock:
-                    sections = (
-                        _split_combined_check_output(content, items, fill_missing=False)
-                        if content
-                        else {}
+                updates = {}
+                sections = (
+                    _split_combined_check_output(content, items, fill_missing=False)
+                    if content
+                    else {}
+                )
+                for item in items:
+                    item_content = sections.get(item["code"], "")
+                    result_text = _format_multimodal_image_check_result(
+                        batch_results_by_code[item["code"]],
+                        current_batch=current_batch if item_content else None,
+                        current_content=item_content,
+                        skipped_images=skipped_images,
+                        manual_notes=manual_notes,
                     )
-                    for item in items:
-                        item_content = sections.get(item["code"], "")
-                        result_text = _format_multimodal_image_check_result(
-                            batch_results_by_code[item["code"]],
-                            current_batch=current_batch if item_content else None,
-                            current_content=item_content,
-                            skipped_images=skipped_images,
-                            manual_notes=manual_notes,
-                        )
-                        if result_text:
-                            snapshots.partial[item["code"]] = {
-                                "code": item["code"],
-                                "name": item["name"],
-                                "result": result_text,
-                                "image_coverage": coverage(
-                                    group, batch_results_by_code[item["code"]]
-                                ),
-                            }
-                            finished = batch_results_by_code[item["code"]]
-                            if finished and not item_content:
-                                snapshots.partial[item["code"]]["structured_report"] = (
-                                    image_report(finished, manual_notes)
-                                )
-                        elif not batch_results_by_code[item["code"]]:
-                            snapshots.partial.pop(item["code"], None)
+                    if result_text:
+                        updates[item["code"]] = {
+                            "code": item["code"],
+                            "name": item["name"],
+                            "result": result_text,
+                            "image_coverage": coverage(
+                                group, batch_results_by_code[item["code"]]
+                            ),
+                        }
+                        finished = batch_results_by_code[item["code"]]
+                        if finished and not item_content:
+                            updates[item["code"]]["structured_report"] = image_report(
+                                finished, manual_notes
+                            )
+                    elif not batch_results_by_code[item["code"]]:
+                        updates[item["code"]] = None
+                snapshots.update_partial(updates, batch_done=batch_done)
 
-                last_stream_write = now
-                last_stream_chars = len(content)
-                snapshots.save(db, summary, current_progress())
+                snapshots.save(db, summary)
 
             network = outbound_network_config()
             image_folder = _image_folder(app)
             if not batches:
-                progress = mark_unit_completed()
-                with snapshots.lock:
-                    for item in items:
-                        snapshots.completed[item["code"]] = {
-                            "code": item["code"],
-                            "name": item["name"],
-                            "image_coverage": coverage(group, []),
-                            "result": _format_multimodal_image_check_result(
-                                [],
-                                skipped_images=skipped_images,
-                                manual_notes=manual_notes,
-                            ),
-                        }
-                        snapshots.partial.pop(item["code"], None)
-                    completed_count = len(snapshots.completed)
+                results = []
+                for item in items:
+                    result = {
+                        "code": item["code"],
+                        "name": item["name"],
+                        "image_coverage": coverage(group, []),
+                        "result": _format_multimodal_image_check_result(
+                            [],
+                            skipped_images=skipped_images,
+                            manual_notes=manual_notes,
+                        ),
+                    }
+                    results.append(result)
+                completed_count = snapshots.complete(results, batch_done=True)
                 snapshots.save(
                     db,
                     f"已完成 {completed_count}/{total} 个图片检查项，继续检查中。",
-                    progress,
                 )
+                for item in items:
+                    finish_check_activity(task_id, claim_token, item["code"])
                 logger.info(
                     "任务图文联合检查组跳过 task_id=%s target=%s skipped_images=%s",
                     task_id,
                     target_label,
                     len(skipped_images),
                 )
-                return
+                return missing
 
             for batch_index, batch in enumerate(batches, start=1):
                 if cancel_event.is_set() or _cancel_requested(db, task_id, claim_token):
@@ -309,8 +287,7 @@ def _run_image_check_items_concurrently(
                         "check_canceled": ensure_active,
                     },
                 )
-                with snapshots.lock:
-                    incomplete_codes.update(_unresolved_check_codes(sections, items))
+                missing.update(_unresolved_check_codes(sections, items))
                 for item in items:
                     section = sections[item["code"]]
                     batch_results_by_code[item["code"]].append(
@@ -322,48 +299,44 @@ def _run_image_check_items_concurrently(
                             or _format_combined_json_result(item, section),
                         }
                     )
-                mark_unit_completed()
                 save_partial(
                     None,
                     "",
                     f"已完成 {target_label}：{batch_index}/{batch_count} 个图文批次",
-                    force=True,
+                    batch_done=True,
                 )
 
-            with snapshots.lock:
-                for item in items:
-                    snapshots.completed[item["code"]] = {
-                        "code": item["code"],
-                        "name": item["name"],
-                        "image_coverage": coverage(
-                            group, batch_results_by_code[item["code"]]
-                        ),
-                        "structured_report": image_report(
-                            batch_results_by_code[item["code"]], manual_notes
-                        ),
-                        "result": _format_multimodal_image_check_result(
-                            batch_results_by_code[item["code"]],
-                            skipped_images=skipped_images,
-                            manual_notes=manual_notes,
-                        ),
-                    }
-                    if item["code"] in incomplete_codes:
-                        snapshots.completed[item["code"]]["error"] = (
-                            "补偿后仍有图片批次缺少此检查项的结果。"
-                        )
-                    snapshots.partial.pop(item["code"], None)
-                completed_count = len(snapshots.completed)
+            results = []
+            for item in items:
+                result = {
+                    "code": item["code"],
+                    "name": item["name"],
+                    "image_coverage": coverage(
+                        group, batch_results_by_code[item["code"]]
+                    ),
+                    "structured_report": image_report(
+                        batch_results_by_code[item["code"]], manual_notes
+                    ),
+                    "result": _format_multimodal_image_check_result(
+                        batch_results_by_code[item["code"]],
+                        skipped_images=skipped_images,
+                        manual_notes=manual_notes,
+                    ),
+                }
+                if item["code"] in missing:
+                    result["error"] = "补偿后仍有图片批次缺少此检查项的结果。"
+                results.append(result)
+            completed_count = snapshots.complete(results)
             snapshots.save(
                 db,
                 f"已完成 {completed_count}/{total} 个图片检查项，继续检查中。",
-                current_progress(),
             )
             for item in items:
                 finish_check_activity(
                     task_id,
                     claim_token,
                     item["code"],
-                    failed=item["code"] in incomplete_codes,
+                    failed=item["code"] in missing,
                 )
             logger.info(
                 "任务图文联合检查组完成 task_id=%s target=%s checks=%s images=%s skipped_images=%s batches=%s",
@@ -374,7 +347,7 @@ def _run_image_check_items_concurrently(
                 len(skipped_images),
                 batch_count,
             )
-            return
+            return missing
 
     executor = ThreadPoolExecutor(
         max_workers=max(1, min(max_workers, len(groups))),
@@ -388,7 +361,7 @@ def _run_image_check_items_concurrently(
             for index, group in enumerate(groups, start=1)
         ]
         for future in as_completed(futures):
-            future.result()
+            incomplete_codes.update(future.result())
         ordered = snapshots.ordered()
         if len(ordered) != total:
             raise RuntimeError("部分图文检查项未完成")

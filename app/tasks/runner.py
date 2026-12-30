@@ -57,8 +57,6 @@ from app.tasks.activity import (
 )
 from app.tasks.model_output import ModelOutputRecorder
 from app.tasks.runtime.common import (
-    STREAM_SNAPSHOT_INTERVAL_SECONDS,
-    STREAM_SNAPSHOT_MIN_CHAR_GROWTH,
     _issue_output_limit,
     _merge_check_results,
 )
@@ -70,7 +68,7 @@ from app.tasks.runtime.preprocessing import (
     _prepare_task_inputs,
 )
 from app.tasks.runtime.report_validation import parse_check_report
-from app.tasks.runtime.snapshots import TaskSnapshots
+from app.tasks.runtime.snapshots import StreamSnapshotPolicy, TaskSnapshots
 from app.tasks.runtime.state import (
     TaskCanceled,
     _build_summary,
@@ -439,8 +437,6 @@ def _run_check_items_concurrently(
     output_recorder = ModelOutputRecorder(app, task_id)
     claim_token = _task_claim_token(task)
     total = len(check_items)
-    total_units = max(1, total)
-    completed_units = 0
     snapshots = TaskSnapshots(app, task, check_items, base_results)
     previous_by_code = (
         dict(prior_results)
@@ -451,7 +447,6 @@ def _run_check_items_concurrently(
         }
     )
     model_access = TaskModelAccess(task_id)
-    round_progress: dict[str, float] = {}
     cancel_event = cancel_event or threading.Event()
     initialize_activity(task_id, claim_token, phase="checking", checks=check_items)
     own_cancel_watcher = check_events is None
@@ -471,17 +466,6 @@ def _run_check_items_concurrently(
         catalog_items = _task_check_items(get_db(), task, task_type)
     catalog = {item["code"]: item for item in catalog_items}
     catalog.update({item["code"]: item for item in check_items})
-
-    def current_progress() -> int:
-        with snapshots.lock:
-            units = completed_units + sum(round_progress.values())
-        return 5 + int(units / total_units * 85)
-
-    def mark_unit_completed() -> int:
-        nonlocal completed_units
-        with snapshots.lock:
-            completed_units += 1
-            return 5 + int(completed_units / total_units * 85)
 
     issue_output_limit = _issue_output_limit()
     if inputs is None:
@@ -508,33 +492,30 @@ def _run_check_items_concurrently(
     def save_failed_result(
         item, execution, error, *, canceled, output_incomplete=False
     ):
-        progress = mark_unit_completed()
-        with snapshots.lock:
-            round_progress.pop(item["code"], None)
-            result = dict(
-                snapshots.partial.pop(item["code"], None)
-                or (previous_by_code.get(item["code"]) if check_rounds > 1 else None)
-                or {}
-            )
-            result.update(
-                code=item["code"],
-                name=item["name"],
-                error=CHECK_CANCELED_MESSAGE if canceled else error,
-                issue_output_limit=issue_output_limit,
-            )
-            if execution:
-                result["execution"] = execution
-            if canceled:
-                result["canceled"] = True
-            elif output_incomplete:
-                result["output_incomplete"] = True
-            result.setdefault("result", "")
-            snapshots.completed[item["code"]] = result
-            completed_count = len(snapshots.completed)
+        result = dict(
+            snapshots.partial_result(item["code"])
+            or (previous_by_code.get(item["code"]) if check_rounds > 1 else None)
+            or {}
+        )
+        for flag in ("canceled", "output_incomplete", "execution_incomplete"):
+            result.pop(flag, None)
+        result.update(
+            code=item["code"],
+            name=item["name"],
+            error=CHECK_CANCELED_MESSAGE if canceled else error,
+            issue_output_limit=issue_output_limit,
+        )
+        if execution:
+            result["execution"] = execution
+        if canceled:
+            result["canceled"] = True
+        elif output_incomplete:
+            result["output_incomplete"] = True
+        result.setdefault("result", "")
+        completed_count = snapshots.complete([result])
         snapshots.save(
             get_db(),
             f"{item['name']}{'已取消' if canceled else '检查失败'}，已结束 {completed_count}/{total} 个检查项，继续检查其他项目。",
-            progress,
         )
         if canceled:
             logger.info(
@@ -578,40 +559,26 @@ def _run_check_items_concurrently(
                 index,
                 total,
             )
-            last_stream_write = 0.0
-            last_stream_chars = 0
+            stream = StreamSnapshotPolicy()
 
             def save_partial(content: str, summary: str, *, force: bool = False):
-                nonlocal last_stream_write, last_stream_chars
                 content = content.strip()
-                now = time.monotonic()
-                if not force and content and last_stream_write:
-                    if now - last_stream_write < STREAM_SNAPSHOT_INTERVAL_SECONDS:
-                        return
-                    if (
-                        abs(len(content) - last_stream_chars)
-                        < STREAM_SNAPSHOT_MIN_CHAR_GROWTH
-                    ):
-                        return
+                if not stream.should_save(content, force=force):
+                    return
                 if cancel_event.is_set() or _cancel_requested(db, task_id, claim_token):
                     raise TaskCanceled
-                with snapshots.lock:
-                    had_partial = item["code"] in snapshots.partial
-                    if content:
-                        snapshots.partial[item["code"]] = {
-                            "code": item["code"],
-                            "name": item["name"],
-                            "result": content,
-                            **execution_meta,
-                        }
-                    else:
-                        snapshots.partial.pop(item["code"], None)
-
-                last_stream_write = now
-                last_stream_chars = len(content)
-                if not content and not had_partial:
-                    return
-                snapshots.save(db, summary, current_progress())
+                partial = (
+                    {
+                        "code": item["code"],
+                        "name": item["name"],
+                        "result": content,
+                        **execution_meta,
+                    }
+                    if content
+                    else None
+                )
+                if snapshots.update_partial({item["code"]: partial}):
+                    snapshots.save(db, summary)
 
             try:
                 if not start_check_activity(task_id, claim_token, item["code"]):
@@ -717,24 +684,23 @@ def _run_check_items_concurrently(
                                 ),
                                 review_scope=review_scope,
                             )
-                            with snapshots.lock:
-                                snapshots.partial[item["code"]] = {
-                                    "code": item["code"],
-                                    "name": item["name"],
-                                    "issue_output_limit": issue_output_limit,
-                                    "item_acceptances": previous.get(
-                                        "item_acceptances", {}
-                                    ),
-                                    **snapshot,
-                                    **execution_meta,
+                            snapshots.update_partial(
+                                {
+                                    item["code"]: {
+                                        "code": item["code"],
+                                        "name": item["name"],
+                                        "issue_output_limit": issue_output_limit,
+                                        "item_acceptances": previous.get(
+                                            "item_acceptances", {}
+                                        ),
+                                        **snapshot,
+                                        **execution_meta,
+                                    }
                                 }
-                                round_progress[item["code"]] = (
-                                    len(snapshot["round_results"]) / check_rounds
-                                )
+                            )
                             snapshots.save(
                                 db,
                                 f"{item['name']}：{snapshot['structured_report']['summary']}",
-                                current_progress(),
                             )
 
                         def start_round(number, completed):
@@ -803,7 +769,6 @@ def _run_check_items_concurrently(
                     canceled=canceled,
                     output_incomplete=output_incomplete,
                 )
-            progress = mark_unit_completed()
 
             if cancel_event.is_set() or _cancel_requested(db, task_id, claim_token):
                 raise TaskCanceled
@@ -830,15 +795,9 @@ def _run_check_items_concurrently(
             result["report_filter"] = report_filter_audit(
                 _result_report_items(result), review_scope=review_scope
             )
-            with snapshots.lock:
-                round_progress.pop(item["code"], None)
-                snapshots.completed[item["code"]] = result
-                snapshots.partial.pop(item["code"], None)
-                completed_count = len(snapshots.completed)
+            completed_count = snapshots.complete([result])
             snapshots.save(
-                db,
-                f"已完成 {completed_count}/{total} 个检查项，继续检查中。",
-                progress,
+                db, f"已完成 {completed_count}/{total} 个检查项，继续检查中。"
             )
             logger.info(
                 "任务检查项完成 task_id=%s item=%s output_chars=%s",
@@ -890,24 +849,12 @@ def _run_check_items_concurrently(
             for retry in retries:
                 code = retry["code"]
                 item = catalog[code]
-                with snapshots.lock:
-                    previous = snapshots.completed.pop(code, None)
-                    if previous is not None:
-                        previous_by_code[code] = previous
-                        completed_units -= 1
-                    snapshots.partial.pop(code, None)
-                    snapshots.base = [
-                        result
-                        for result in snapshots.base
-                        if result.get("code") != code
-                    ]
-                    if not any(selected["code"] == code for selected in check_items):
-                        check_items.append(item)
-                        total = total_units = len(check_items)
+                previous = snapshots.retry(item)
+                if previous is not None:
+                    previous_by_code[code] = previous
+                total = len(check_items)
                 check_events[code] = CheckCancelEvent(retry["execution"])
-                snapshots.save(
-                    get_db(), f"等待重新执行：{item['name']}。", current_progress()
-                )
+                snapshots.save(get_db(), f"等待重新执行：{item['name']}。")
                 futures[
                     executor.submit(run_item, check_items.index(item) + 1, item)
                 ] = code
