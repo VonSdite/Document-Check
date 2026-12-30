@@ -13,7 +13,7 @@ from app.documents.extraction.common import DocumentReadCanceled
 
 class DocumentCancellationTest(unittest.TestCase):
     def test_pdf_cancellation_stops_before_next_page(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(dir=tempfile.gettempdir()) as directory:
             path = Path(directory) / "pages.pdf"
             with fitz.open() as document:
                 for _ in range(3):
@@ -50,7 +50,7 @@ class DocumentCancellationTest(unittest.TestCase):
             model.assert_called_once()
 
     def test_512_column_excel_cancellation_stops_before_next_row(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(dir=tempfile.gettempdir()) as directory:
             path = Path(directory) / "wide.xlsx"
             book = Workbook()
             for _ in range(5):
@@ -65,12 +65,46 @@ class DocumentCancellationTest(unittest.TestCase):
                 cancel.set()
                 return result
 
-            with patch.object(
-                spreadsheets, "_spreadsheet_row_text", side_effect=first_row
-            ) as read:
+            parser = spreadsheets._WorksheetValuesAndFormulas
+            with (
+                patch.object(
+                    spreadsheets, "_spreadsheet_row_text", side_effect=first_row
+                ) as read,
+                patch.object(
+                    parser, "parse_row", autospec=True, side_effect=parser.parse_row
+                ) as rows,
+            ):
                 with self.assertRaises(DocumentReadCanceled):
                     extract_document(path, "xlsx", cancel_event=cancel)
             self.assertEqual(read.call_count, 1)
+            self.assertEqual(rows.call_count, 1)
+
+    def test_excel_cancellation_during_hyperlink_scan_releases_workbook(self):
+        with tempfile.TemporaryDirectory(dir=tempfile.gettempdir()) as folder:
+            path = Path(folder) / "links.xlsx"
+            book = Workbook()
+            for i in range(1, 10):
+                book.active.cell(
+                    i, 1, "链接"
+                ).hyperlink = f"https://example.invalid/{i}"
+            book.save(path)
+            book.close()
+            cancel = threading.Event()
+            clean = spreadsheets._clean_hyperlink_target
+
+            def first_link(target):
+                cancel.set()
+                return clean(target)
+
+            with (
+                patch.object(
+                    spreadsheets, "_clean_hyperlink_target", side_effect=first_link
+                ) as read,
+                self.assertRaises(DocumentReadCanceled),
+            ):
+                extract_document(path, "xlsx", cancel_event=cancel)
+            self.assertEqual(read.call_count, 1)
+            path.rename(path.with_suffix(".closed"))
 
     def test_canceled_extraction_does_not_open_source_file(self):
         cancel = threading.Event()

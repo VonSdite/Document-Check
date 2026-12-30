@@ -52,6 +52,7 @@ def _extract_openpyxl_workbook(
                 cancel_event=cancel_event,
             )
             for reference, target, label in range_links:
+                check_extraction_canceled(cancel_event)
                 rows.append(
                     _format_hyperlink_text(
                         f"链接区域 {reference} {label}".strip(), target
@@ -83,6 +84,7 @@ def _extract_xls(
         parts = []
         workbook_titles = {name.casefold() for name in workbook.sheet_names()}
         for sheet_index in range(workbook.nsheets):
+            check_extraction_canceled(cancel_event)
             sheet = workbook.sheet_by_index(sheet_index)
             rows = []
             for row_index in range(sheet.nrows):
@@ -118,7 +120,8 @@ def _extract_xls(
                             ),
                         )
                     values.append(value)
-                row_text = _spreadsheet_row_text(values)
+                row_text = _spreadsheet_row_text(enumerate(values, start=1))
+                check_extraction_canceled(cancel_event)
                 if row_text:
                     rows.append(row_text)
             workbook.unload_sheet(sheet_index)
@@ -244,66 +247,65 @@ def _openpyxl_sheet_rows_text(
             # 缺省行只处理其链接，单元格按实际内容与链接范围展开。
             for index, row_links in links.rows_through(previous_row + 1, row_index):
                 check_extraction_canceled(cancel_event)
-                values = {}
-                formulas = {}
-                if index == row_index:
-                    for cell in cells:
-                        column = cell["column"]
-                        value = cell["value"]
-                        formula = cell.get("formula")
-                        if (
-                            value is None
-                            and isinstance(formula, str)
-                            and formula.startswith("=")
-                        ):
-                            value = formula
-                        if value is not None:
-                            values[column] = value
-                        else:
-                            values.pop(column, None)
-                        if formula is not None:
-                            formulas[column] = formula
-                        else:
-                            formulas.pop(column, None)
-                output = []
-                previous_column = 1
-                for column in row_links.columns(values):
-                    value = values.get(column)
-                    hyperlink = (
-                        row_links.at(column)
-                        if column <= row_links.last_column
-                        else None
-                    )
-                    target = _xlsx_formula_hyperlink_target(
-                        formulas.get(column, value)
-                    ) or (hyperlink[0] if hyperlink else "")
-                    if target:
-                        label = _spreadsheet_cell_text(value) or (
-                            hyperlink[1] if hyperlink else ""
-                        )
-                        value = _format_hyperlink_text(label, target)
-                        _record_hyperlink(
-                            extracted_hyperlinks,
-                            label,
-                            target,
-                            f"工作表“{sheet.title}”!{get_column_letter(column)}{index}",
-                            internal_target_exists=(
-                                _spreadsheet_internal_target_exists(
-                                    target, workbook_titles or set()
-                                )
-                                if target.startswith("#")
-                                else None
-                            ),
-                        )
-                    cell_text = _spreadsheet_cell_text(value)
-                    if cell_text:
-                        output.append(" | " * (column - previous_column))
-                        output.append(cell_text)
-                        previous_column = column
-                if output:
-                    rows.append("".join(output))
+                values = _xlsx_row_values(
+                    sheet.title,
+                    index,
+                    cells if index == row_index else (),
+                    row_links,
+                    extracted_hyperlinks,
+                    workbook_titles,
+                )
+                row_text = _spreadsheet_row_text(values)
+                # 在解析器取出下一行前处理当前行期间到达的取消请求。
+                check_extraction_canceled(cancel_event)
+                if row_text:
+                    rows.append(row_text)
             previous_row = row_index
     return rows
+
+
+def _xlsx_row_values(
+    sheet_title, row_index, cells, row_links, extracted_hyperlinks, workbook_titles
+):
+    values = {}
+    formulas = {}
+    for cell in cells:
+        column = cell["column"]
+        value = cell["value"]
+        formula = cell.get("formula")
+        if value is None and isinstance(formula, str) and formula.startswith("="):
+            value = formula
+        if value is not None:
+            values[column] = value
+        else:
+            values.pop(column, None)
+        if formula is not None:
+            formulas[column] = formula
+        else:
+            formulas.pop(column, None)
+    for column in row_links.columns(values):
+        value = values.get(column)
+        hyperlink = row_links.at(column) if column <= row_links.last_column else None
+        target = _xlsx_formula_hyperlink_target(formulas.get(column, value)) or (
+            hyperlink[0] if hyperlink else ""
+        )
+        if target:
+            label = _spreadsheet_cell_text(value) or (hyperlink[1] if hyperlink else "")
+            value = _format_hyperlink_text(label, target)
+            _record_hyperlink(
+                extracted_hyperlinks,
+                label,
+                target,
+                f"工作表“{sheet_title}”!{get_column_letter(column)}{row_index}",
+                internal_target_exists=(
+                    _spreadsheet_internal_target_exists(
+                        target, workbook_titles or set()
+                    )
+                    if target.startswith("#")
+                    else None
+                ),
+            )
+        yield column, value
 
 
 def _extract_xlsx_hyperlinks(
@@ -313,6 +315,7 @@ def _extract_xlsx_hyperlinks(
     with zipfile.ZipFile(path) as archive:
         archive_names = set(archive.namelist())
         for sheet in workbook.worksheets:
+            check_extraction_canceled(cancel_event)
             sheet_path = str(getattr(sheet, "_worksheet_path", "")).replace("\\", "/")
             if not sheet_path or sheet_path not in archive_names:
                 continue
@@ -320,6 +323,7 @@ def _extract_xlsx_hyperlinks(
                 archive,
                 archive_names,
                 sheet_path,
+                cancel_event=cancel_event,
             )
             links = _SpreadsheetLinks(relationships, cancel_event)
             parser = ET.XMLParser(target=links)
@@ -383,6 +387,8 @@ def _xlsx_sheet_relationships(
     archive: zipfile.ZipFile,
     archive_names: set[str],
     sheet_path: str,
+    *,
+    cancel_event=None,
 ) -> dict[str, str]:
     sheet_name = sheet_path.rsplit("/", 1)[-1]
     sheet_dir = sheet_path.rsplit("/", 1)[0]
@@ -392,6 +398,7 @@ def _xlsx_sheet_relationships(
     relationships = {}
     with archive.open(relationship_path) as source:
         for _event, element in ET.iterparse(source, events=("end",)):
+            check_extraction_canceled(cancel_event)
             if element.tag.rsplit("}", 1)[-1] == "Relationship":
                 relationship_id = element.get("Id")
                 target = _clean_hyperlink_target(element.get("Target"))
@@ -425,10 +432,16 @@ def _spreadsheet_internal_target_exists(target: str, workbook_titles: set[str]) 
 
 
 def _spreadsheet_row_text(values) -> str:
-    cells = [_spreadsheet_cell_text(value) for value in values]
-    while cells and not cells[-1]:
-        cells.pop()
-    return " | ".join(cells)
+    """按升序列号拼接可见内容，通过分隔符保留中间空位。"""
+    output = []
+    previous_column = 1
+    for column, value in values:
+        text = _spreadsheet_cell_text(value)
+        if text:
+            output.append(" | " * (column - previous_column))
+            output.append(text)
+            previous_column = column
+    return "".join(output)
 
 
 def _spreadsheet_cell_text(value) -> str:
