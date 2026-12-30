@@ -1,13 +1,11 @@
-import csv
 import json
 import re
 from dataclasses import dataclass
+from heapq import merge
 from pathlib import Path
 
-import xlrd
-from openpyxl import load_workbook
-
 from app.checks.term_cache import load_cached_terms
+from app.checks.term_files import compact_header, read_term_rules, row_cell
 from app.checks.term_locations import (
     TERM_LOCATIONS_PER_ISSUE,
     DocumentLocationIndex,
@@ -119,60 +117,12 @@ class CommonTermRule:
     case_sensitive: bool = True
 
 
-def find_common_terms_file(
-    *,
-    root_dir: Path,
-    instance_dir: Path,
-    configured_path: str | Path | None = None,
-) -> Path | None:
-    for path in common_terms_file_candidates(
-        root_dir=root_dir,
-        instance_dir=instance_dir,
-        configured_path=configured_path,
-    ):
-        if path.is_file():
-            return path
-    return None
-
-
-def common_terms_file_candidates(
-    *,
-    root_dir: Path,
-    instance_dir: Path,
-    configured_path: str | Path | None = None,
-) -> list[Path]:
-    candidates = []
-    if configured_path:
-        candidates.append(_path_from_config(configured_path, root_dir))
-
-    for folder in (instance_dir, root_dir / "data"):
-        for filename in COMMON_TERMS_FILENAMES:
-            candidates.append(folder / filename)
-
-    result = []
-    seen = set()
-    for path in candidates:
-        key = str(path)
-        if key in seen:
-            continue
-        seen.add(key)
-        result.append(path)
-    return result
-
-
 def load_common_terms(path: Path) -> list[CommonTermRule]:
     return load_cached_terms("common", path, _load_common_terms_uncached)
 
 
 def _load_common_terms_uncached(path: Path) -> list[CommonTermRule]:
-    suffix = path.suffix.lower()
-    if suffix in {".xlsx", ".xlsm"}:
-        return _load_openpyxl_terms(path)
-    if suffix == ".xls":
-        return _load_xls_terms(path)
-    if suffix == ".csv":
-        return _load_csv_terms(path)
-    raise ValueError("常用词检查表仅支持 xlsx、xlsm、xls、csv 格式。")
+    return read_term_rules(path, _rules_from_rows, _dedupe_rules, "常用词检查表")
 
 
 def build_common_terms_report(
@@ -186,7 +136,7 @@ def build_common_terms_report(
     language = estimate_text_language(body)
     active_rules = [rule for rule in rules if _rule_applies_to_language(rule, language)]
     skipped_rule_count = len(rules) - len(active_rules)
-    matches = _find_common_term_matches(body, active_rules)
+    matches = _find_common_term_matches(body, active_rules, max(1, issue_limit))
     context_summary = _common_terms_context_summary(
         source_path=source_path,
         language=language,
@@ -271,53 +221,6 @@ def format_common_terms_report(report: dict) -> str:
     return json.dumps(report, ensure_ascii=False, indent=2)
 
 
-def _path_from_config(path: str | Path, root_dir: Path) -> Path:
-    result = Path(path)
-    if result.is_absolute():
-        return result
-    return root_dir / result
-
-
-def _load_openpyxl_terms(path: Path) -> list[CommonTermRule]:
-    workbook = load_workbook(path, read_only=True, data_only=True)
-    try:
-        return _dedupe_rules(
-            rule
-            for sheet in workbook.worksheets
-            for rule in _rules_from_rows(sheet.iter_rows(values_only=True), sheet.title)
-        )
-    finally:
-        workbook.close()
-
-
-def _load_xls_terms(path: Path) -> list[CommonTermRule]:
-    workbook = xlrd.open_workbook(str(path), on_demand=True)
-    try:
-        rules = []
-        for sheet in workbook.sheets():
-            rows = (
-                [
-                    sheet.cell_value(row_index, column_index)
-                    for column_index in range(sheet.ncols)
-                ]
-                for row_index in range(sheet.nrows)
-            )
-            rules.extend(_rules_from_rows(rows, sheet.name))
-        return _dedupe_rules(rules)
-    finally:
-        workbook.release_resources()
-
-
-def _load_csv_terms(path: Path) -> list[CommonTermRule]:
-    for encoding in ("utf-8-sig", "utf-8", "gb18030"):
-        try:
-            with path.open("r", encoding=encoding, newline="") as file:
-                return _dedupe_rules(_rules_from_rows(csv.reader(file), "CSV"))
-        except UnicodeDecodeError:
-            continue
-    raise ValueError("无法识别 CSV 编码，请使用 UTF-8 或 GB18030。")
-
-
 def _rules_from_rows(rows, sheet_name: str):
     header = None
     for row_number, row in enumerate(rows, start=1):
@@ -325,17 +228,17 @@ def _rules_from_rows(rows, sheet_name: str):
         if header is None:
             header = _header_mapping(values)
             continue
-        standard = _row_cell(values, header["standard"])
+        standard = row_cell(values, header["standard"])
         if not standard:
             continue
-        discouraged = _split_discouraged(_row_cell(values, header["discouraged"]))
+        discouraged = _split_discouraged(row_cell(values, header["discouraged"]))
         language_scope = _normalize_language_scope(
-            _row_cell(values, header.get("language")),
+            row_cell(values, header.get("language")),
             sheet_name=sheet_name,
             row_number=row_number,
         )
         case_sensitive = _normalize_case_sensitive(
-            _row_cell(values, header.get("case_sensitive")),
+            row_cell(values, header.get("case_sensitive")),
             sheet_name=sheet_name,
             row_number=row_number,
         )
@@ -375,7 +278,7 @@ def _header_mapping(row: list) -> dict | None:
 
 
 def _header_kind(value) -> str:
-    text = _compact_header(value)
+    text = compact_header(value)
     if not text:
         return ""
     if text in _DISCOURAGED_HEADER_NAMES or "常见错误" in text or "不推荐用法" in text:
@@ -387,24 +290,6 @@ def _header_kind(value) -> str:
     if text in _CASE_SENSITIVE_HEADER_NAMES:
         return "case_sensitive"
     return ""
-
-
-def _compact_header(value) -> str:
-    return re.sub(r"[\s:：*＊（）()【】\[\]<>《》]+", "", _cell_text(value))
-
-
-def _row_cell(row: list, index: int | None) -> str:
-    if index is None or index >= len(row):
-        return ""
-    return _cell_text(row[index])
-
-
-def _cell_text(value) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return str(value).strip()
 
 
 def _split_discouraged(value: str) -> list[str]:
@@ -488,87 +373,68 @@ def _common_terms_context_summary(
     return "\n".join(lines)
 
 
+def _term_candidates(body: DocumentBodyView, term: str, standard: str, *, casing: bool):
+    pattern = _term_pattern(term, ignore_case=casing)
+    for match in pattern.finditer(body.text):
+        observed = match.group(0)
+        if casing and observed == standard:
+            continue
+        start, end = body.source_span(match.start(), match.end())
+        # 同一位置按长度降序、显式不推荐写法优先、标准词升序归并。
+        yield start, -end, casing, standard, observed
+
+
 def _find_common_term_matches(
-    body: DocumentBodyView, rules: list[CommonTermRule]
+    body: DocumentBodyView, rules: list[CommonTermRule], limit: int
 ) -> list[dict]:
-    text = body.text
-    candidates = []
+    streams = []
     for rule in rules:
+        if not rule.standard:
+            continue
         for discouraged in rule.discouraged:
-            if discouraged == rule.standard:
+            if not discouraged or discouraged == rule.standard:
                 continue
             if (
                 not rule.case_sensitive
                 and discouraged.casefold() == rule.standard.casefold()
             ):
                 continue
-            for match in _term_pattern(discouraged).finditer(text):
-                candidates.append(_candidate(match, rule.standard, "discouraged", body))
+            if discouraged not in body.text:
+                continue
+            streams.append(
+                _term_candidates(body, discouraged, rule.standard, casing=False)
+            )
         if rule.case_sensitive and _has_case(rule.standard):
-            for match in _term_pattern(rule.standard, ignore_case=True).finditer(text):
-                if match.group(0) != rule.standard:
-                    candidates.append(_candidate(match, rule.standard, "case", body))
+            streams.append(
+                _term_candidates(body, rule.standard, rule.standard, casing=True)
+            )
 
-    selected = []
-    last_end = -1
-    for candidate in sorted(
-        candidates,
-        key=lambda item: (
-            item["start"],
-            -(item["end"] - item["start"]),
-            0 if item["kind"] == "discouraged" else 1,
-            item["standard"],
-        ),
-    ):
-        if candidate["start"] < last_end:
-            continue
-        selected.append(candidate)
-        last_end = candidate["end"]
-
-    document_index = DocumentLocationIndex(body.source)
+    document_index = None
     grouped = {}
-    for candidate in selected:
-        key = (candidate["observed"], candidate["standard"], candidate["kind"])
-        match = grouped.setdefault(
-            key,
-            {
-                "observed": candidate["observed"],
-                "standard": candidate["standard"],
-                "kind": candidate["kind"],
+    last_end = -1
+    for start, negative_end, casing, standard, observed in merge(*streams):
+        if start < last_end:
+            continue
+        last_end = -negative_end
+        key = (observed, standard, casing)
+        item = grouped.get(key)
+        if item is None:
+            item = grouped[key] = {
+                "observed": observed,
+                "standard": standard,
+                "kind": "case" if casing else "discouraged",
                 "count": 0,
-                "first_position": candidate["start"],
                 "locations": [],
                 "excerpts": [],
-            },
-        )
-        match["count"] += 1
-        if len(match["locations"]) < TERM_LOCATIONS_PER_ISSUE:
-            match["locations"].append(
-                document_index.location_for(candidate["start"], candidate["observed"])
-            )
-            match["excerpts"].append(
-                excerpt_for(
-                    body.source,
-                    candidate["start"],
-                    candidate["end"] - candidate["start"],
-                )
-            )
-    return sorted(
-        grouped.values(), key=lambda item: (item["first_position"], item["observed"])
-    )
-
-
-def _candidate(
-    match: re.Match, standard: str, kind: str, body: DocumentBodyView
-) -> dict:
-    start, end = body.source_span(match.start(), match.end())
-    return {
-        "start": start,
-        "end": end,
-        "observed": match.group(0),
-        "standard": standard,
-        "kind": kind,
-    }
+                "visible": len(grouped) < limit,
+            }
+        item["count"] += 1
+        if item["visible"] and len(item["locations"]) < TERM_LOCATIONS_PER_ISSUE:
+            if document_index is None:
+                document_index = DocumentLocationIndex(body.source)
+            item["locations"].append(document_index.location_for(start, observed))
+            item["excerpts"].append(excerpt_for(body.source, start, last_end - start))
+    return list(grouped.values())
 
 
 def _has_case(term: str) -> bool:

@@ -7,11 +7,10 @@ from pathlib import Path
 
 from app.checks.common_terms import (
     COMMON_TERMS_CHECK_CODE,
+    COMMON_TERMS_FILENAMES,
     build_common_terms_invalid_report,
     build_common_terms_missing_report,
     build_common_terms_report,
-    common_terms_file_candidates,
-    find_common_terms_file,
     format_common_terms_report,
     load_common_terms,
 )
@@ -34,14 +33,14 @@ from app.checks.hyperlinks import (
 from app.checks.report_filters import report_filter_audit, review_filter_scope
 from app.checks.sensitive_terms import (
     SENSITIVE_TERMS_CHECK_CODE,
+    SENSITIVE_TERMS_FILENAMES,
     build_sensitive_terms_invalid_report,
     build_sensitive_terms_missing_report,
     build_sensitive_terms_report,
-    find_sensitive_terms_file,
     format_sensitive_terms_report,
     load_sensitive_terms,
-    sensitive_terms_file_candidates,
 )
+from app.checks.term_files import term_file_candidates
 from app.contracts.limits import normalize_check_rounds
 from app.contracts.records import json_object, json_records, row_value
 from app.contracts.task_types import (
@@ -977,22 +976,23 @@ def _local_rule_document_text(document_text: str, document_meta: dict | None) ->
     return document_text
 
 
+def _term_file_candidates(app, config_key, filenames):
+    instance = Path(app.instance_path)
+    return term_file_candidates(
+        filenames,
+        root_dir=Path(app.config.get("ROOT_DIR") or instance.parent),
+        instance_dir=instance,
+        configured_path=app.config.get(config_key),
+    )
+
+
 def _run_sensitive_terms_check(
     app, document_text: str, issue_output_limit: int
 ) -> dict:
-    root_dir = Path(app.config.get("ROOT_DIR") or Path(app.instance_path).parent)
-    instance_dir = Path(app.instance_path)
-    configured_path = app.config.get("SENSITIVE_TERMS_PATH")
-    candidates = sensitive_terms_file_candidates(
-        root_dir=root_dir,
-        instance_dir=instance_dir,
-        configured_path=configured_path,
+    candidates = _term_file_candidates(
+        app, "SENSITIVE_TERMS_PATH", SENSITIVE_TERMS_FILENAMES
     )
-    terms_path = find_sensitive_terms_file(
-        root_dir=root_dir,
-        instance_dir=instance_dir,
-        configured_path=configured_path,
-    )
+    terms_path = next((path for path in candidates if path.is_file()), None)
     if terms_path is None:
         return build_sensitive_terms_missing_report(candidates=candidates)
 
@@ -1016,19 +1016,8 @@ def _run_sensitive_terms_check(
 
 
 def _run_common_terms_check(app, document_text: str, issue_output_limit: int) -> dict:
-    root_dir = Path(app.config.get("ROOT_DIR") or Path(app.instance_path).parent)
-    instance_dir = Path(app.instance_path)
-    configured_path = app.config.get("COMMON_TERMS_PATH")
-    candidates = common_terms_file_candidates(
-        root_dir=root_dir,
-        instance_dir=instance_dir,
-        configured_path=configured_path,
-    )
-    terms_path = find_common_terms_file(
-        root_dir=root_dir,
-        instance_dir=instance_dir,
-        configured_path=configured_path,
-    )
+    candidates = _term_file_candidates(app, "COMMON_TERMS_PATH", COMMON_TERMS_FILENAMES)
+    terms_path = next((path for path in candidates if path.is_file()), None)
     if terms_path is None:
         return build_common_terms_missing_report(candidates=candidates)
 

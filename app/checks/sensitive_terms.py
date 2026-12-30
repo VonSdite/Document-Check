@@ -1,13 +1,9 @@
-import csv
 import json
-import re
 from dataclasses import dataclass
 from pathlib import Path
 
-import xlrd
-from openpyxl import load_workbook
-
 from app.checks.term_cache import load_cached_terms
+from app.checks.term_files import compact_header, read_term_rules, row_cell
 from app.checks.term_locations import (
     TERM_LOCATIONS_PER_ISSUE,
     DocumentLocationIndex,
@@ -57,60 +53,12 @@ class SensitiveTermRule:
     row_number: int = 0
 
 
-def find_sensitive_terms_file(
-    *,
-    root_dir: Path,
-    instance_dir: Path,
-    configured_path: str | Path | None = None,
-) -> Path | None:
-    for path in sensitive_terms_file_candidates(
-        root_dir=root_dir,
-        instance_dir=instance_dir,
-        configured_path=configured_path,
-    ):
-        if path.is_file():
-            return path
-    return None
-
-
-def sensitive_terms_file_candidates(
-    *,
-    root_dir: Path,
-    instance_dir: Path,
-    configured_path: str | Path | None = None,
-) -> list[Path]:
-    candidates = []
-    if configured_path:
-        candidates.append(_path_from_config(configured_path, root_dir))
-
-    for folder in (instance_dir, root_dir / "data"):
-        for filename in SENSITIVE_TERMS_FILENAMES:
-            candidates.append(folder / filename)
-
-    result = []
-    seen = set()
-    for path in candidates:
-        resolved_key = str(path)
-        if resolved_key in seen:
-            continue
-        seen.add(resolved_key)
-        result.append(path)
-    return result
-
-
 def load_sensitive_terms(path: Path) -> list[SensitiveTermRule]:
     return load_cached_terms("sensitive", path, _load_sensitive_terms_uncached)
 
 
 def _load_sensitive_terms_uncached(path: Path) -> list[SensitiveTermRule]:
-    suffix = path.suffix.lower()
-    if suffix in {".xlsx", ".xlsm"}:
-        return _load_openpyxl_terms(path)
-    if suffix == ".xls":
-        return _load_xls_terms(path)
-    if suffix == ".csv":
-        return _load_csv_terms(path)
-    raise ValueError("敏感词表仅支持 xlsx、xlsm、xls、csv 格式。")
+    return read_term_rules(path, _rules_from_rows, _dedupe_rules, "敏感词表")
 
 
 def build_sensitive_terms_report(
@@ -120,7 +68,7 @@ def build_sensitive_terms_report(
     source_path: Path,
     issue_limit: int,
 ) -> dict:
-    matches = _find_sensitive_term_matches(document_text, rules)
+    matches = _find_sensitive_term_matches(document_text, rules, max(1, issue_limit))
     if not matches:
         return {
             "summary": (
@@ -192,53 +140,6 @@ def format_sensitive_terms_report(report: dict) -> str:
     return json.dumps(report, ensure_ascii=False, indent=2)
 
 
-def _path_from_config(path: str | Path, root_dir: Path) -> Path:
-    result = Path(path)
-    if result.is_absolute():
-        return result
-    return root_dir / result
-
-
-def _load_openpyxl_terms(path: Path) -> list[SensitiveTermRule]:
-    workbook = load_workbook(path, read_only=True, data_only=True)
-    try:
-        return _dedupe_rules(
-            rule
-            for sheet in workbook.worksheets
-            for rule in _rules_from_rows(sheet.iter_rows(values_only=True), sheet.title)
-        )
-    finally:
-        workbook.close()
-
-
-def _load_xls_terms(path: Path) -> list[SensitiveTermRule]:
-    workbook = xlrd.open_workbook(str(path), on_demand=True)
-    try:
-        rules = []
-        for sheet in workbook.sheets():
-            rows = (
-                [
-                    sheet.cell_value(row_index, column_index)
-                    for column_index in range(sheet.ncols)
-                ]
-                for row_index in range(sheet.nrows)
-            )
-            rules.extend(_rules_from_rows(rows, sheet.name))
-        return _dedupe_rules(rules)
-    finally:
-        workbook.release_resources()
-
-
-def _load_csv_terms(path: Path) -> list[SensitiveTermRule]:
-    for encoding in ("utf-8-sig", "utf-8", "gb18030"):
-        try:
-            with path.open("r", encoding=encoding, newline="") as file:
-                return _dedupe_rules(_rules_from_rows(csv.reader(file), "CSV"))
-        except UnicodeDecodeError:
-            continue
-    raise ValueError("无法识别 CSV 编码，请使用 UTF-8 或 GB18030。")
-
-
 def _rules_from_rows(rows, sheet_name: str):
     header = None
     for row_number, row in enumerate(rows, start=1):
@@ -246,8 +147,8 @@ def _rules_from_rows(rows, sheet_name: str):
         if header is None:
             header = _header_mapping(values)
             continue
-        invalid = _row_cell(values, header["invalid"])
-        standard = _row_cell(values, header["standard"])
+        invalid = row_cell(values, header["invalid"])
+        standard = row_cell(values, header["standard"])
         if invalid:
             yield SensitiveTermRule(
                 invalid=invalid,
@@ -272,7 +173,7 @@ def _header_mapping(row: list) -> dict | None:
 
 
 def _header_kind(value) -> str:
-    text = _compact_header(value)
+    text = compact_header(value)
     if not text:
         return ""
     if text in _INVALID_HEADER_NAMES or text.startswith("不规范"):
@@ -284,24 +185,6 @@ def _header_kind(value) -> str:
     if "标准用语" in text or "推荐用语" in text or "建议用语" in text:
         return "standard"
     return ""
-
-
-def _compact_header(value) -> str:
-    return re.sub(r"[\s:：*＊（）()【】\[\]<>《》]+", "", _cell_text(value))
-
-
-def _row_cell(row: list, index: int) -> str:
-    if index >= len(row):
-        return ""
-    return _cell_text(row[index])
-
-
-def _cell_text(value) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return str(value).strip()
 
 
 def _dedupe_rules(rules) -> list[SensitiveTermRule]:
@@ -317,37 +200,36 @@ def _dedupe_rules(rules) -> list[SensitiveTermRule]:
 
 
 def _find_sensitive_term_matches(
-    document_text: str, rules: list[SensitiveTermRule]
+    document_text: str, rules: list[SensitiveTermRule], limit: int
 ) -> list[dict]:
     text = str(document_text or "")
-    document_index = DocumentLocationIndex(text)
     matches = []
     for rule in rules:
-        occurrences = list(_term_occurrences(text, rule.invalid))
-        if not occurrences:
+        term = rule.invalid
+        first = text.find(term) if term else -1
+        if first < 0:
             continue
-        samples = occurrences[:TERM_LOCATIONS_PER_ISSUE]
         matches.append(
             {
-                "invalid": rule.invalid,
+                "invalid": term,
                 "standard": rule.standard,
-                "count": len(occurrences),
-                "first_position": occurrences[0],
-                "locations": [
-                    document_index.location_for(position, rule.invalid)
-                    for position in samples
-                ],
-                "excerpts": [
-                    excerpt_for(text, position, len(rule.invalid))
-                    for position in samples
-                ],
+                "count": text.count(term, first),
+                "first_position": first,
             }
         )
-    return sorted(matches, key=lambda item: (item["first_position"], item["invalid"]))
-
-
-def _term_occurrences(text: str, term: str):
-    if not term:
-        return
-    for match in re.finditer(re.escape(term), text):
-        yield match.start()
+    if not matches:
+        return []
+    matches.sort(key=lambda item: (item["first_position"], item["invalid"]))
+    document_index = DocumentLocationIndex(text)
+    for item in matches[:limit]:
+        term = item["invalid"]
+        samples = [item["first_position"]]
+        for _ in range(1, min(TERM_LOCATIONS_PER_ISSUE, item["count"])):
+            samples.append(text.find(term, samples[-1] + len(term)))
+        item["locations"] = [
+            document_index.location_for(position, term) for position in samples
+        ]
+        item["excerpts"] = [
+            excerpt_for(text, position, len(term)) for position in samples
+        ]
+    return matches

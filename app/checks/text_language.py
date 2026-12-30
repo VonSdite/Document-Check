@@ -47,10 +47,12 @@ _UPPERCASE_PROSE_WORDS = {
 def estimate_text_language(text: str | DocumentBodyView) -> str:
     body = text if isinstance(text, DocumentBodyView) else document_body_view(text)
     value = body.text
-    cjk_chars = len(re.findall(r"[\u4e00-\u9fff]", value))
+    cjk_chars = sum(1 for _ in re.finditer(r"[\u4e00-\u9fff]", value))
     latin_chars = _latin_prose_character_count(value)
-    japanese_chars = len(re.findall(r"[\u3040-\u30ff\u31f0-\u31ff]", value))
-    hangul_chars = len(re.findall(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]", value))
+    japanese_chars = sum(1 for _ in re.finditer(r"[\u3040-\u30ff\u31f0-\u31ff]", value))
+    hangul_chars = sum(
+        1 for _ in re.finditer(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]", value)
+    )
     other_letter_chars = sum(
         character.isalpha()
         and not _is_han(character)

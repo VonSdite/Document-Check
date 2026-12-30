@@ -41,13 +41,13 @@ class CommonTermsTest(unittest.TestCase):
             with (
                 patch.object(
                     common_terms,
-                    "_load_csv_terms",
-                    wraps=common_terms._load_csv_terms,
+                    "_load_common_terms_uncached",
+                    wraps=common_terms._load_common_terms_uncached,
                 ) as common_loader,
                 patch.object(
                     sensitive_terms,
-                    "_load_csv_terms",
-                    wraps=sensitive_terms._load_csv_terms,
+                    "_load_sensitive_terms_uncached",
+                    wraps=sensitive_terms._load_sensitive_terms_uncached,
                 ) as sensitive_loader,
             ):
                 first_common = load_common_terms(common_path)
