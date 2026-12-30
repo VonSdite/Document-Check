@@ -78,10 +78,10 @@ class CookieSessionTest(unittest.TestCase):
             for cookie in ("a", "b", "c"):
                 cache.resolve_userinfo(self.config, cookie)
             self.assertEqual(len(cache._cache), 2)
-            self.assertNotIn(cache._cache_key("a"), cache._cache)
+            self.assertNotIn(cache._cache_key("a", self.config), cache._cache)
             self.now.return_value = 1301
             cache.resolve_userinfo(self.config, "d")
-            self.assertEqual(list(cache._cache), [cache._cache_key("d")])
+            self.assertEqual(list(cache._cache), [cache._cache_key("d", self.config)])
 
     def test_concurrent_queries_share_one_upstream_request(self):
         started, waiting, release = (
@@ -139,11 +139,95 @@ class CookieSessionTest(unittest.TestCase):
                 self.assertIsNone(cache.resolve_userinfo(self.config, "ticket=a")[0])
             finally:
                 release.set()
-            first.result(3)
+            self.assertIsNone(first.result(3)[0])
             info, error = cache.resolve_userinfo(self.config, "ticket=a")
             self.assertIsNone(info)
             self.assertIsInstance(error, cache.CookieSessionExpired)
             self.assertEqual(upstream.call_count, 2)
+
+    def test_userinfo_cache_separates_identity_providers_and_mapping(self):
+        variants = [
+            self.config,
+            {**self.config, "userinfo_url": "https://other.invalid"},
+            {**self.config, "field_mapping": {"user_id": "uid"}},
+        ]
+        with patch.object(
+            cache, "_fetch_userinfo", return_value=(self.info, None)
+        ) as fetch:
+            for config in variants * 2:
+                cache.resolve_userinfo(config, "ticket=a")
+            self.assertEqual(fetch.call_count, 3)
+            cache.clear_cache_for_cookie("ticket=a")
+            self.assertFalse(cache._cache)
+
+    def test_shared_wait_deadline_fences_late_result_and_honors_grace(self):
+        class Stalled(Future):
+            def result(self, timeout=None):
+                self.timeout = timeout
+                raise TimeoutError
+
+        for grace in (True, False):
+            cookie = f"ticket={grace}"
+            self.now.return_value = 100
+            if grace:
+                with patch.object(
+                    cache, "_fetch_userinfo", return_value=(self.info, None)
+                ):
+                    cache.resolve_userinfo(self.config, cookie)
+            self.now.return_value = 701
+            flight = Stalled()
+            key = cache._cache_key(cookie, self.config)
+            cache._inflight[key] = flight
+            info, error = cache.resolve_userinfo(self.config, cookie)
+            self.assertEqual(flight.timeout, 12)
+            self.assertNotIn(key, cache._inflight)
+            self.assertEqual(info, self.info if grace else None)
+            self.assertIsInstance(
+                error,
+                cache.CookieSessionTransient if grace else cache.CookieSessionNoCache,
+            )
+            with patch.object(cache, "_fetch_userinfo") as fetch:
+                self.assertEqual(
+                    cache.resolve_userinfo(self.config, cookie), (info, error)
+                )
+                fetch.assert_not_called()
+            self.now.return_value = 707
+            with patch.object(
+                cache,
+                "_fetch_userinfo",
+                return_value=(None, cache.CookieSessionExpired("401")),
+            ):
+                self.assertIsNone(cache.resolve_userinfo(self.config, cookie)[0])
+
+    def test_late_session_expiry_ends_timed_out_grace(self):
+        cookie = "ticket=late"
+        with patch.object(cache, "_fetch_userinfo", return_value=(self.info, None)):
+            cache.resolve_userinfo(self.config, cookie)
+        self.now.return_value = 701
+        started, release = threading.Event(), threading.Event()
+
+        def fetch(*args):
+            started.set()
+            release.wait(3)
+            return None, cache.CookieSessionExpired("401")
+
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            patch.object(cache, "_fetch_userinfo", side_effect=fetch),
+        ):
+            leader = pool.submit(cache.resolve_userinfo, self.config, cookie)
+            try:
+                self.assertTrue(started.wait(2))
+                with patch.object(Future, "result", side_effect=TimeoutError):
+                    self.assertEqual(
+                        cache.resolve_userinfo(self.config, cookie)[0], self.info
+                    )
+            finally:
+                release.set()
+            self.assertIsNone(leader.result(timeout=2)[0])
+        self.assertIsInstance(
+            cache.resolve_userinfo(self.config, cookie)[1], cache.CookieSessionExpired
+        )
 
     def test_only_successful_http_responses_can_authenticate(self):
         for status in (200, 302, 400, 401, 403, 429, 500):

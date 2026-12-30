@@ -1,6 +1,7 @@
 """通过外部用户信息接口验证 Cookie，按有效期和故障宽限期缓存身份。"""
 
 import hashlib
+import json
 import logging
 import threading
 import time
@@ -33,13 +34,14 @@ class _CacheEntry:
     discard_at: float
     retry_at: float = 0
     error: Exception | None = None
+    timed_out_query: Future | None = None
 
 
 _CACHE_LIMIT = 4096
 _RETRY_SECONDS = 5
 _CACHE_CLEANUP_SECONDS = 60
-_cache: OrderedDict[str, _CacheEntry] = OrderedDict()
-_inflight: dict[str, Future] = {}
+_cache: OrderedDict[tuple[str, str], _CacheEntry] = OrderedDict()
+_inflight: dict[tuple[str, str], Future] = {}
 _cache_lock = threading.Lock()
 _next_cleanup = 0.0
 
@@ -47,7 +49,7 @@ _next_cleanup = 0.0
 def resolve_userinfo(
     session_config: dict, cookie: str
 ) -> tuple[dict | None, Exception | None]:
-    cookie_key = _cache_key(cookie)
+    cookie_key = _cache_key(cookie, session_config)
     with _cache_lock:
         now = time.monotonic()
         _prune_cache(now)
@@ -68,7 +70,7 @@ def resolve_userinfo(
             _inflight[cookie_key] = flight
 
     if not owns_query:
-        return flight.result()
+        return _wait_for_userinfo(session_config, cookie_key, flight)
 
     try:
         userinfo_url = str(session_config.get("userinfo_url") or "").strip()
@@ -78,13 +80,20 @@ def resolve_userinfo(
             user_info, error = None, CookieSessionTransient("userinfo_url 未配置")
         with _cache_lock:
             now = time.monotonic()
-            entry = _entry_for_result(session_config, cached, user_info, error, now)
+            entry = _entry_for_result(
+                session_config, _cache.get(cookie_key), user_info, error, now
+            )
             if _inflight.get(cookie_key) is flight:
-                _cache[cookie_key] = entry
-                _cache.move_to_end(cookie_key)
-                while len(_cache) > _CACHE_LIMIT:
-                    _cache.popitem(last=False)
-            result = (entry.user_info, entry.error)
+                del _inflight[cookie_key]
+                _remember(cookie_key, entry)
+                result = (entry.user_info, entry.error)
+            elif isinstance(error, CookieSessionExpired):
+                current = _cache.get(cookie_key)
+                if current and current.timed_out_query is flight:
+                    _remember(cookie_key, entry)
+                result = (None, error)
+            else:
+                result = _current_result(cookie_key, now)
         flight.set_result(result)
         return result
     except BaseException as error:
@@ -94,6 +103,48 @@ def resolve_userinfo(
         with _cache_lock:
             if _inflight.get(cookie_key) is flight:
                 del _inflight[cookie_key]
+
+
+def _remember(key, entry):
+    _cache[key] = entry
+    _cache.move_to_end(key)
+    while len(_cache) > _CACHE_LIMIT:
+        _cache.popitem(last=False)
+
+
+def _current_result(key, now):
+    entry = _cache.get(key)
+    if (
+        entry is not None
+        and now < entry.discard_at
+        and (now < entry.expires_at or now < entry.retry_at)
+    ):
+        return entry.user_info, entry.error
+    return None, CookieSessionNoCache("身份查询已失效，请重新登录")
+
+
+def _wait_for_userinfo(config, key, flight):
+    # 两次上游请求各有连接与读取等待。超时后释放等待者，迟到结果沿用当前缓存。
+    timeout = 4 * int(config.get("timeout") or 3)
+    try:
+        return flight.result(timeout=timeout)
+    except TimeoutError:
+        if flight.done():
+            return flight.result()
+        with _cache_lock:
+            now = time.monotonic()
+            if _inflight.get(key) is flight:
+                del _inflight[key]
+                entry = _entry_for_result(
+                    config,
+                    _cache.get(key),
+                    None,
+                    CookieSessionTransient("等待身份查询超时"),
+                    now,
+                )
+                entry.timed_out_query = flight
+                _remember(key, entry)
+            return _current_result(key, now)
 
 
 def _entry_for_result(session_config, cached, user_info, error, now):
@@ -130,10 +181,11 @@ def _prune_cache(now: float) -> None:
 
 
 def clear_cache_for_cookie(cookie: str) -> None:
-    cookie_key = _cache_key(cookie)
+    digest = _cookie_digest(cookie)
     with _cache_lock:
-        _cache.pop(cookie_key, None)
-        _inflight.pop(cookie_key, None)
+        for entries in (_cache, _inflight):
+            for key in [key for key in entries if key[0] == digest]:
+                del entries[key]
 
 
 def _fetch_userinfo(
@@ -277,5 +329,23 @@ def _resolve_avatar(session_config: dict, user_data: dict, user_id: str) -> str:
         return ""
 
 
-def _cache_key(cookie: str) -> str:
+def _cache_key(cookie: str, config: dict) -> tuple[str, str]:
+    # 用户信息来源、字段映射与有效期共同决定可复用的身份范围。
+    scope = {
+        key: config.get(key)
+        for key in (
+            "userinfo_url",
+            "cookie_header_name",
+            "ssl_verify",
+            "field_mapping",
+            "avatar_field",
+            "avatar_url_template",
+            "cache_ttl",
+            "cache_grace",
+        )
+    }
+    return _cookie_digest(cookie), json.dumps(scope, sort_keys=True, ensure_ascii=False)
+
+
+def _cookie_digest(cookie: str) -> str:
     return hashlib.sha256(cookie.encode("utf-8")).hexdigest()

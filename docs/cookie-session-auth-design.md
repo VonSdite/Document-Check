@@ -38,7 +38,7 @@ uv run python -m scripts.audit_ip_owners --database /path/to/document_check.sqli
 
 ## 缓存
 
-`app/identity/cookie_session.py` 使用原始 Cookie 的 SHA-256 作为缓存键。每个 Web 进程独立缓存，容量上限为 4096 条，按最近访问顺序淘汰，并在请求中定期回收到期条目。
+`app/identity/cookie_session.py` 将原始 Cookie 的 SHA-256 与上游地址、请求头、证书校验、资料映射和缓存期限组合为缓存键。每个 Web 进程独立缓存，容量上限为 4096 条，按最近访问顺序淘汰，并在请求中定期回收到期条目。
 
 - 有效期默认为 600 秒，有效期内直接使用身份。
 - 到期后重新查询上游，同一 Cookie 的并发请求共享一个查询结果。
@@ -53,7 +53,7 @@ uv run python -m scripts.audit_ip_owners --database /path/to/document_check.sqli
 
 接口支持直接对象及 `{"status":"success","data":{...}}` 两种响应。HTTP 401/403 或 JSON 中 `status` 为 401/403 表示会话失效。其他非成功状态、解析失败或网络异常按临时故障处理。
 
-HTTP 请求遵循系统代理配置，证书校验使用 `auth.cookie_session.ssl_verify`。超时默认 3 秒，网络异常重试一次。生产 HTTPS 接口建议开启证书校验。
+HTTP 请求遵循系统代理配置，证书校验使用 `auth.cookie_session.ssl_verify`。超时默认 3 秒，网络异常重试一次。同一缓存键的并发请求共用查询，等待者按两次连接和读取的时间预算等待，默认最多 12 秒。等待超时沿用故障宽限策略，迟到的会话失效结果结束对应宽限。生产 HTTPS 接口建议开启证书校验。
 
 ## 登录与回跳
 
