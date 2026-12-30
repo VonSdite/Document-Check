@@ -901,24 +901,6 @@ td {
   box-shadow: 0 3px 8px rgba(70, 111, 169, 0.2);
 }
 
-.model-name-test-line {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-}
-
-.model-thinking-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 800;
-  white-space: nowrap;
-}
-
 @media (max-width: 720px) {
   .task-cache-modal-actions {
     align-items: stretch;

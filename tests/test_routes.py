@@ -2731,6 +2731,10 @@ class AdminSettingsRouteTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         data = response.get_json()
+        summary = self.client.get(
+            "/admin/settings/task-cache?background=1&summary=1"
+        ).get_json()
+        self.assertEqual(summary, {**data, "items": []})
         self.assertEqual(data["total_size_bytes"], 13)
         self.assertEqual(data["cleanable_size_bytes"], 6)
         self.assertEqual(data["cleanable_count"], 2)

@@ -70,7 +70,9 @@ def register_task_cache_routes(app):
     def admin_task_file_cache():
         app = current_app._get_current_object()
         if request.args.get("background") == "1":
-            snapshot, ready = task_file_cache_snapshot_async(app)
+            snapshot, ready = task_file_cache_snapshot_async(
+                app, summary_only=request.args.get("summary") == "1"
+            )
         else:
             try:
                 snapshot = task_file_cache_snapshot(app)

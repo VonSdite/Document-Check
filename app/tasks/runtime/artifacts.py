@@ -115,11 +115,15 @@ def task_file_cache_snapshot(app, *, force: bool = False) -> dict:
         force = False
 
 
-def task_file_cache_snapshot_async(app) -> tuple[dict, bool]:
+def task_file_cache_snapshot_async(
+    app, *, summary_only: bool = False
+) -> tuple[dict, bool]:
     """后台查询只读取已发布的快照。"""
     snapshot, _ = _snapshot_or_refresh(app)
     if snapshot is None:
         return _empty_task_file_cache_snapshot(), False
+    if summary_only:
+        return {**snapshot, "items": []}, True
     return _copy_snapshot(snapshot), True
 
 

@@ -160,12 +160,12 @@
   </details>
 </section>
 
-<dialog class="modal task-cache-modal" id="task-cache-modal">
+<dialog class="modal task-cache-modal" id="task-cache-modal" aria-label="清理任务文件">
   <div class="modal-card task-cache-modal-card">
     <div class="modal-head">
       <div>
         <h2>清理任务文件</h2>
-        <p>仅清理已完成、失败或已取消任务的源文件和提取产物，任务历史、报告和人工复核结果继续保留。</p>
+        <p>清理已结束任务的源文件和提取产物，保留任务历史、报告和人工复核结果。</p>
       </div>
       <button class="icon-button" type="button" data-modal-close aria-label="关闭">×</button>
     </div>
@@ -174,6 +174,11 @@
       <div class="empty-state compact task-cache-empty" data-task-cache-empty hidden>
         <h3>暂无可清理内容</h3>
         <p>排队中和运行中的任务不会出现在这里。</p>
+      </div>
+      <div class="cache-pager" data-cache-pager hidden>
+        <button type="button" class="small-button" data-cache-prev>上一页</button>
+        <span data-cache-page aria-live="polite"></span>
+        <button type="button" class="small-button" data-cache-next>下一页</button>
       </div>
       <div class="table-wrap task-cache-table-wrap" data-task-cache-table-wrap hidden>
         <table class="task-cache-table">

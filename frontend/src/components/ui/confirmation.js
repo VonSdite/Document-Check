@@ -115,14 +115,24 @@ document.addEventListener('submit', (event) => {
   })
 })
 
+document.addEventListener(
+  'click',
+  (event) => {
+    if (activeConfirmPopover && !activeConfirmPopover.contains(event.target)) closeConfirmPopover()
+  },
+  true,
+)
+document.addEventListener(
+  'close',
+  (event) => {
+    if (activeConfirmPopover && event.target.contains(activeConfirmPopover)) closeConfirmPopover()
+  },
+  true,
+)
+
 document.addEventListener('click', (event) => {
   const target = event.target.closest('[data-confirm-click]')
-  if (!target) {
-    if (activeConfirmPopover && !event.target.closest('.confirm-popover')) {
-      closeConfirmPopover()
-    }
-    return
-  }
+  if (!target) return
   const message = target.dataset.confirmClick
   if (!message) {
     return

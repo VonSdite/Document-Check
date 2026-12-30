@@ -193,3 +193,36 @@ test('管理设置收到无效响应时恢复上一次保存值并提示失败',
   await expect(page.getByText('IP 用户名保存失败，请稍后重试。')).toBeVisible()
   await expect(editor).toHaveValue(value)
 })
+
+test('前端脚本尚未就绪时，移动端管理导航及终审列表也保持在视口内', async ({ page }) => {
+  await page.goto('/__frontend__/admin')
+  await page.setViewportSize({ width: 390, height: 844 })
+  let resume!: () => void
+  const ready = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  await page.route('**/assets/main-*.js', async (route) => {
+    await ready
+    await route.continue()
+  })
+  try {
+    await page.goto('/admin/final-reviews', { waitUntil: 'commit' })
+    await expect(page.locator('#app-navigation .topbar')).toBeVisible()
+    await expect(page.locator('.final-review-queue-table')).toBeVisible()
+    await expect(page.locator('.record-list')).toHaveCSS('container-type', 'inline-size')
+    for (const width of [390, 320, 768, 1280]) {
+      await page.setViewportSize({ width, height: 844 })
+      expect
+        .soft(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          ),
+          width + 'px',
+        )
+        .toBeLessThanOrEqual(1)
+    }
+  } finally {
+    resume()
+  }
+  await expect(page.locator('.app-sidebar, .app-mobile-header')).toBeAttached()
+})

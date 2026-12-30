@@ -45,6 +45,43 @@ textarea {
   padding: 24px 28px 40px;
   outline: none;
 }
+#app-navigation:has(> .topbar) ~ .page {
+  margin-left: 0;
+}
+#app-navigation .topbar {
+  background: var(--surface);
+}
+#app-navigation .topbar-inner {
+  gap: 10px;
+  padding: 8px 14px;
+}
+#app-navigation .topbar .nav {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+}
+@media (max-width: 900px) {
+  #app-navigation .topbar-inner {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  #app-navigation .topbar-account {
+    grid-column: 2;
+  }
+  #app-navigation .topbar .nav {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    justify-self: stretch;
+  }
+}
+@media (max-width: 520px) {
+  #app-navigation .topbar .admin-tag,
+  #app-navigation .topbar .nav-avatar {
+    display: none;
+  }
+  #app-navigation .topbar-account {
+    gap: 2px;
+  }
+}
 .page-title {
   margin: 0 0 20px;
   gap: 16px;
