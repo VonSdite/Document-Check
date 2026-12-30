@@ -7,9 +7,8 @@ def create_asgi_app():
 
 
 def _create_asgi_app():
-    from a2wsgi import WSGIMiddleware
-
     from app.bootstrap.factory import create_app
+    from app.bootstrap.wsgi import RequestMiddleware
 
     app = create_app()
 
@@ -26,4 +25,4 @@ def _create_asgi_app():
                 if close is not None:
                     close()
 
-    return WSGIMiddleware(wsgi_app, workers=app.config["WEB_THREADS"])
+    return RequestMiddleware(wsgi_app, workers=app.config["WEB_THREADS"])
