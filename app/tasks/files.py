@@ -8,19 +8,18 @@ from pathlib import Path
 import portalocker
 from flask import current_app
 
+from app.contracts.records import json_object, row_value
 from app.contracts.task_types import (
     CONSISTENCY_TASK_TYPE,
     LANGUAGE_CONSISTENCY_TASK_TYPE,
-    document_groups_from_meta,
+    task_document_groups,
 )
 from app.documents.images import (
     default_image_folder,
     image_items_from_meta,
-    image_path_from_item,
 )
 from app.infrastructure.files import remove_file
 from app.persistence.connection import now_text
-from app.tasks.model_output import model_output_path
 
 logger = logging.getLogger(__name__)
 
@@ -84,22 +83,13 @@ def _task_upload_path(task) -> Path:
     )
 
 
-def _task_upload_paths(task) -> list[Path]:
-    paths = _task_source_file_paths(task)
-    paths.append(model_output_path(current_app, task["id"]))
-    for image in _task_image_items(task):
-        image_path = image_path_from_item(_image_folder(), image)
-        if image_path is not None:
-            paths.append(image_path)
-    return paths
-
-
-def _task_source_file_paths(task, *, groups=None) -> list[Path]:
+def _task_source_file_paths(task, *, groups=None, app=current_app) -> list[Path]:
     if groups is None:
-        groups = _task_document_groups(task)
-    upload_folder = Path(current_app.config["UPLOAD_FOLDER"])
+        groups = task_document_groups(task)
+    upload_folder = Path(app.config["UPLOAD_FOLDER"])
     if not groups:
-        return [_task_upload_path(task)]
+        name = Path(str(row_value(task, "stored_filename") or "")).name
+        return [upload_folder / name] if name else []
 
     paths = []
     for group in groups:
@@ -113,7 +103,7 @@ def _task_source_file_paths(task, *, groups=None) -> list[Path]:
 def _task_source_files_available(task) -> bool:
     if "source_files_cleaned_at" in task.keys() and task["source_files_cleaned_at"]:
         return False
-    groups = _task_document_groups(task)
+    groups = task_document_groups(task)
     if (
         task["task_type"] in {CONSISTENCY_TASK_TYPE, LANGUAGE_CONSISTENCY_TASK_TYPE}
         and not groups
@@ -129,12 +119,8 @@ def _task_source_files_available(task) -> bool:
     return bool(paths) and all(path.is_file() for path in paths)
 
 
-def _task_document_groups(task) -> list[dict]:
-    return document_groups_from_meta(task["document_meta_json"])
-
-
 def _task_image_items(task) -> list[dict]:
-    raw = task["document_meta_json"]
+    raw = json_object(row_value(task, "document_meta_json"))
     return (
         image_items_from_meta(raw)
         + image_items_from_meta(raw, "page_images")
@@ -142,11 +128,11 @@ def _task_image_items(task) -> list[dict]:
     )
 
 
-def _image_folder() -> Path:
-    configured = current_app.config.get("IMAGE_FOLDER")
+def _image_folder(app=current_app) -> Path:
+    configured = app.config.get("IMAGE_FOLDER")
     if configured:
         return Path(configured)
-    return default_image_folder(current_app.config["UPLOAD_FOLDER"])
+    return default_image_folder(app.config["UPLOAD_FOLDER"])
 
 
 def _clean_upload_filename(filename: str, file_type: str) -> str:

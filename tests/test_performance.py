@@ -17,6 +17,7 @@ from app.reporting import statistics
 from app.reporting.suppression import _empty_report_suppression_version
 from app.tasks import files
 from app.tasks.processes import TaskProcess
+from app.tasks.runtime.artifacts import task_file_cache_snapshot
 from app.tasks.submission import TaskSubmission, submit_document_task
 from app.tasks.supervisor import TaskSupervisor
 from app.web.task_lists import (
@@ -315,7 +316,7 @@ class InternalPerformanceTest(unittest.TestCase):
             ),
         }
         with patch.object(
-            files, "_task_document_groups", wraps=files._task_document_groups
+            files, "task_document_groups", wraps=files.task_document_groups
         ) as groups:
             self.assertTrue(files._task_source_files_available(task))
             self.assertEqual(groups.call_count, 1)
@@ -323,6 +324,42 @@ class InternalPerformanceTest(unittest.TestCase):
         self.assertFalse(files._task_source_files_available(task))
         source.write_text("恢复", encoding="utf-8")
         self.assertTrue(files._task_source_files_available(task))
+
+    def test_file_cache_decodes_once_and_keeps_only_compact_display_data(self):
+        self.app.config["UPLOAD_FOLDER"] = self.temporary.name
+        self.app.config["IMAGE_FOLDER"] = str(Path(self.temporary.name) / "images")
+        (Path(self.temporary.name) / "sample.txt").write_bytes(b"content")
+        self.insert_tasks(1)
+        metadata = json.dumps(
+            {
+                "groups": [
+                    {
+                        "label": "手册",
+                        "files": [
+                            {
+                                "stored_filename": "sample.txt",
+                                "original_filename": "手册.txt",
+                            }
+                        ],
+                    }
+                ],
+                "hyperlinks": [{"text": "文" * 50_000}],
+            }
+        )
+        with get_db() as db:
+            db.execute(
+                "UPDATE tasks SET task_type='consistency_check', document_meta_json=?",
+                (metadata,),
+            )
+        with patch("app.contracts.records.json.loads", wraps=json.loads) as loads:
+            snapshot = task_file_cache_snapshot(self.app)
+        self.assertEqual(loads.call_count, 1)
+        row = snapshot["items"][0]
+        self.assertNotIn("document_meta_json", row)
+        self.assertEqual(row["title"], "手册：手册.txt")
+        self.assertEqual(row["size_bytes"], 7)
+        self.assertEqual(row["file_count"], 1)
+        self.assertLess(len(json.dumps(snapshot)), 1000)
 
     def test_scheduler_cost_is_bounded_by_owners_instead_of_queue_length(self):
         self.insert_tasks(50, status="queued")
@@ -399,9 +436,7 @@ class InternalPerformanceTest(unittest.TestCase):
         statements = []
         get_db().set_trace_callback(statements.append)
         try:
-            with patch.object(
-                statistics, "_parse_result_json", wraps=json.loads
-            ) as parser:
+            with patch.object(statistics, "json_records", wraps=json.loads) as parser:
                 totals = statistics._admin_report_item_totals_for_where(
                     "t.task_type = ?", ("document_check",)
                 )

@@ -5,8 +5,7 @@ from pathlib import Path, PurePosixPath
 
 from flask import current_app, url_for
 
-from app.contracts.task_types import CONSISTENCY_TASK_TYPE
-from app.tasks.submission import _consistency_task_title
+from app.contracts.task_types import CONSISTENCY_TASK_TYPE, consistency_task_title
 
 
 def frontend_assets() -> dict:
@@ -48,5 +47,5 @@ def frontend_assets() -> dict:
 
 def task_display_title(task, full=False):
     if task["task_type"] == CONSISTENCY_TASK_TYPE:
-        return _consistency_task_title(task, full)
+        return consistency_task_title(task, full)
     return task["original_filename"]

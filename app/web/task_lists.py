@@ -3,6 +3,7 @@ import uuid
 from flask import render_template, request, url_for
 
 from app.checks.catalog import get_enabled_check_items
+from app.contracts.records import row_value
 from app.contracts.task_types import (
     DOCUMENT_TASK_TYPE,
     LANGUAGE_CONSISTENCY_TASK_TYPE,
@@ -26,7 +27,7 @@ from app.reporting.suppression import (
 )
 from app.tasks.activity import activity_label, task_activities
 from app.web.auth import _auth_mode, has_permission
-from app.web.common import _row_value, _task_endpoint
+from app.web.common import _task_endpoint
 from app.web.constants import (
     DEFAULT_TASKS_PER_PAGE,
     STATUS_LABELS,
@@ -349,11 +350,11 @@ def _task_status_payload_row(row, suppression_version: str) -> dict:
     payload = {
         "id": row["id"],
         "status": status,
-        "status_label": _row_value(
+        "status_label": row_value(
             row, "status_label", STATUS_LABELS.get(status, status)
         ),
         "progress": int(row["progress"] or 0),
-        "owner_profile_label": _row_value(row, "owner_profile_label", ""),
+        "owner_profile_label": row_value(row, "owner_profile_label", ""),
     }
     if status in {"queued", "running", "canceling"}:
         review = _task_review_progress(status, 0, 0, 0)
@@ -367,9 +368,9 @@ def _task_status_payload_row(row, suppression_version: str) -> dict:
     else:
         review = _task_review_progress(
             status,
-            sum(int(_row_value(row, key, 0) or 0) for key in REPORT_ITEM_TYPE_ORDER),
-            int(_row_value(row, "reviewed", 0) or 0),
-            int(_row_value(row, "pending_review", 0) or 0),
+            sum(int(row_value(row, key, 0) or 0) for key in REPORT_ITEM_TYPE_ORDER),
+            int(row_value(row, "reviewed", 0) or 0),
+            int(row_value(row, "pending_review", 0) or 0),
         )
     payload.update(review)
     return payload
@@ -397,10 +398,10 @@ def _task_rows_with_review_progress(rows: list) -> list[dict]:
         )
         stats = stats_by_task.get(int(row["id"]))
         total = sum(
-            int(_row_value(stats, key, 0) or 0) for key in REPORT_ITEM_TYPE_ORDER
+            int(row_value(stats, key, 0) or 0) for key in REPORT_ITEM_TYPE_ORDER
         )
-        reviewed = int(_row_value(stats, "reviewed", 0) or 0)
-        pending_review = int(_row_value(stats, "pending_review", 0) or 0)
+        reviewed = int(row_value(stats, "reviewed", 0) or 0)
+        pending_review = int(row_value(stats, "pending_review", 0) or 0)
         task.update(
             _task_review_progress(
                 str(task.get("status") or ""), total, reviewed, pending_review

@@ -3,6 +3,7 @@ import logging
 from pathlib import Path
 
 from app.checks.language_consistency import compose_language_consistency_text
+from app.contracts.records import json_object, row_value
 from app.contracts.task_types import (
     CONSISTENCY_TASK_TYPE,
     IMAGE_TASK_TYPE,
@@ -35,33 +36,16 @@ from app.models.document_input import compact_model_document_text, validate_mode
 from app.persistence.check_item_pool import LOCAL_CHECK_CODES
 from app.persistence.connection import now_text
 from app.persistence.settings import get_int_setting
-from app.tasks.runtime.artifacts import _path_is_relative_to, _task_image_folder
+from app.tasks.files import _image_folder
+from app.tasks.runtime.artifacts import _path_is_relative_to
 from app.tasks.runtime.state import TaskCanceled
 
 logger = logging.getLogger(__name__)
 
 
-def _task_value(task, key: str):
-    if hasattr(task, "keys") and key in task.keys():
-        return task[key]
-    if isinstance(task, dict):
-        return task.get(key)
-    return None
-
-
-def _document_meta(raw: str | None) -> dict:
-    if not raw:
-        return {}
-    try:
-        value = json.loads(raw)
-    except json.JSONDecodeError:
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
 def _prepare_task_inputs(
     app, db, task, task_type: str, claim_token: str | None, *, cancel_event=None
-) -> tuple[str, str | None]:
+) -> tuple[str, dict]:
     check_extraction_canceled(cancel_event)
     if task_type == IMAGE_TASK_TYPE:
         return _prepare_image_task_inputs(
@@ -74,20 +58,15 @@ def _prepare_task_inputs(
             app, db, task, task_type, claim_token, cancel_event=cancel_event
         )
 
-    document_text = str(_task_value(task, "document_text") or "")
-    document_meta_raw = _task_value(task, "document_meta_json")
+    document_text = str(row_value(task, "document_text") or "")
     if not document_text:
         document_text, document_meta = _build_document_task_inputs(
             app, task, cancel_event=cancel_event
         )
-        document_text, document_meta_raw = _persist_preprocessed_inputs(
-            db,
-            task,
-            document_text,
-            document_meta,
-            claim_token,
+        return _persist_preprocessed_inputs(
+            db, task, document_text, document_meta, claim_token
         )
-    return document_text, document_meta_raw
+    return document_text, json_object(row_value(task, "document_meta_json"))
 
 
 def _build_document_task_inputs(app, task, *, cancel_event=None) -> tuple[str, dict]:
@@ -99,7 +78,7 @@ def _build_document_task_inputs(app, task, *, cancel_event=None) -> tuple[str, d
     if not extracted_text:
         raise RuntimeError("未能从文档中提取到可检查文本")
     document_text = format_document_text(task["original_filename"], extracted_text)
-    document_meta = _document_meta(_task_value(task, "document_meta_json"))
+    document_meta = json_object(row_value(task, "document_meta_json"))
     if task["file_type"] == "pdf":
         if strip_script_markers(document_text) != document_text:
             document_meta["text_semantics"] = {"script_marker_format": "caret_brace_v1"}
@@ -135,12 +114,11 @@ def _validate_document_check_inputs(
 
 def _prepare_image_task_inputs(
     app, db, task, claim_token: str | None, *, cancel_event=None
-) -> tuple[str, str]:
-    document_meta_raw = _task_value(task, "document_meta_json")
-    document_meta = _document_meta(document_meta_raw)
-    images = image_items_from_meta(document_meta_raw)
-    page_images = image_items_from_meta(document_meta_raw, "page_images")
-    document_text = str(_task_value(task, "document_text") or "")
+) -> tuple[str, dict]:
+    document_meta = json_object(row_value(task, "document_meta_json"))
+    images = image_items_from_meta(document_meta)
+    page_images = image_items_from_meta(document_meta, "page_images")
+    document_text = str(row_value(task, "document_text") or "")
     if images or page_images:
         if not document_text:
             document_text = format_image_document_text(
@@ -149,14 +127,14 @@ def _prepare_image_task_inputs(
                 page_images=page_images,
                 page_selection=document_meta.get("page_selection"),
             )
-            document_text, document_meta_raw = _persist_preprocessed_inputs(
+            return _persist_preprocessed_inputs(
                 db,
                 task,
                 document_text,
                 document_meta,
                 claim_token,
             )
-        return document_text, document_meta_raw or "{}"
+        return document_text, document_meta
 
     upload_path = _task_upload_path(app, task)
     output_dir = _task_generated_output_dir(app, task)
@@ -251,11 +229,10 @@ def _prepare_image_task_inputs(
 
 def _prepare_video_task_inputs(
     app, db, task, claim_token: str | None
-) -> tuple[str, str]:
-    document_meta_raw = _task_value(task, "document_meta_json")
-    document_meta = _document_meta(document_meta_raw)
-    frames = image_items_from_meta(document_meta_raw, "frames")
-    document_text = str(_task_value(task, "document_text") or "")
+) -> tuple[str, dict]:
+    document_meta = json_object(row_value(task, "document_meta_json"))
+    frames = image_items_from_meta(document_meta, "frames")
+    document_text = str(row_value(task, "document_text") or "")
     if frames:
         if not document_text:
             document_text = format_video_document_text(
@@ -263,14 +240,14 @@ def _prepare_video_task_inputs(
                 frames,
                 document_meta.get("frame_selection"),
             )
-            document_text, document_meta_raw = _persist_preprocessed_inputs(
+            return _persist_preprocessed_inputs(
                 db,
                 task,
                 document_text,
                 document_meta,
                 claim_token,
             )
-        return document_text, document_meta_raw or "{}"
+        return document_text, document_meta
 
     upload_path = _task_upload_path(app, task)
     output_dir = _task_generated_output_dir(app, task)
@@ -325,28 +302,23 @@ def _prepare_consistency_task_inputs(
     claim_token: str | None,
     *,
     cancel_event=None,
-) -> tuple[str, str | None]:
-    document_text = str(_task_value(task, "document_text") or "")
-    document_meta_raw = _task_value(task, "document_meta_json")
+) -> tuple[str, dict]:
+    document_text = str(row_value(task, "document_text") or "")
     if not document_text:
         document_text, document_meta = _build_consistency_task_inputs(
             app, task, task_type, cancel_event=cancel_event
         )
-        document_text, document_meta_raw = _persist_preprocessed_inputs(
-            db,
-            task,
-            document_text,
-            document_meta,
-            claim_token,
+        return _persist_preprocessed_inputs(
+            db, task, document_text, document_meta, claim_token
         )
-    return document_text, document_meta_raw
+    return document_text, json_object(row_value(task, "document_meta_json"))
 
 
 def _build_consistency_task_inputs(
     app, task, task_type: str, *, cancel_event=None
 ) -> tuple[str, dict]:
-    groups = _extract_consistency_groups(app, task, cancel_event=cancel_event)
-    document_meta = _document_meta(task["document_meta_json"])
+    document_meta = json_object(task["document_meta_json"])
+    groups = _extract_consistency_groups(app, document_meta, cancel_event=cancel_event)
     if task_type == LANGUAGE_CONSISTENCY_TASK_TYPE:
         groups_by_role = {group["role"]: group for group in groups}
         group_a = groups_by_role.get("document_a")
@@ -364,15 +336,15 @@ def _build_consistency_task_inputs(
 
 
 def _extract_consistency_document_text(app, task) -> str:
-    task_type = _task_value(task, "task_type") or CONSISTENCY_TASK_TYPE
+    task_type = row_value(task, "task_type") or CONSISTENCY_TASK_TYPE
     document_text, _document_meta_value = _build_consistency_task_inputs(
         app, task, task_type
     )
     return document_text
 
 
-def _extract_consistency_groups(app, task, *, cancel_event=None) -> list[dict]:
-    groups = document_groups_from_meta(task["document_meta_json"])
+def _extract_consistency_groups(app, document_meta, *, cancel_event=None) -> list[dict]:
+    groups = document_groups_from_meta(document_meta)
     if not groups:
         raise RuntimeError("多文档对照检查缺少文档组信息")
 
@@ -421,7 +393,7 @@ def _format_consistency_document_text(groups: list[dict]) -> str:
 
 
 def _task_upload_path(app, task) -> Path:
-    stored_filename = Path(str(_task_value(task, "stored_filename") or "")).name
+    stored_filename = Path(str(row_value(task, "stored_filename") or "")).name
     if not stored_filename:
         raise RuntimeError("任务缺少源文件信息")
     upload_path = Path(app.config["UPLOAD_FOLDER"]) / stored_filename
@@ -431,9 +403,9 @@ def _task_upload_path(app, task) -> Path:
 
 
 def _task_generated_output_dir(app, task) -> Path:
-    stored_filename = Path(str(_task_value(task, "stored_filename") or "")).name
+    stored_filename = Path(str(row_value(task, "stored_filename") or "")).name
     folder_name = Path(stored_filename).stem or f"task-{task['id']}"
-    return _task_image_folder(app) / folder_name
+    return _image_folder(app) / folder_name
 
 
 def _generated_items_with_relative_path(
@@ -453,7 +425,7 @@ def _reset_generated_output_dir(app, output_dir: Path):
 
 
 def _remove_generated_output_dir(app, output_dir: Path, *, required: bool = False):
-    image_root = _task_image_folder(app)
+    image_root = _image_folder(app)
     if output_dir.resolve() == image_root.resolve() or not _path_is_relative_to(
         output_dir, image_root
     ):
@@ -472,7 +444,7 @@ def _persist_preprocessed_inputs(
     document_text: str,
     document_meta: dict,
     claim_token: str | None,
-) -> tuple[str, str]:
+) -> tuple[str, dict]:
     completed_at = now_text()
     document_meta["preprocessing"] = {
         "status": "completed",
@@ -503,4 +475,4 @@ def _persist_preprocessed_inputs(
     db.commit()
     if updated.rowcount != 1:
         raise TaskCanceled
-    return document_text, document_meta_raw
+    return document_text, document_meta

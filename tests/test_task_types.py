@@ -5,6 +5,7 @@ from pathlib import Path
 
 from flask import Flask
 
+from app.contracts.records import json_object, json_records, row_value
 from app.contracts.task_types import (
     CONSISTENCY_TASK_TYPE,
     IMAGE_TASK_TYPE,
@@ -17,6 +18,20 @@ from app.tasks.runtime.preprocessing import _extract_consistency_document_text
 
 
 class TaskTypesTest(unittest.TestCase):
+    def test_record_readers_tolerate_partial_fields_and_invalid_payloads(self):
+        for raw in (None, "invalid", b"\x80", 2, "[[]]", "[null]", "[" * 3000):
+            self.assertEqual(json_object(raw), {})
+            self.assertEqual(json_records(raw), [])
+        self.assertEqual(json_records('[1, {"code":"a"}]'), [{"code": "a"}])
+        value = {"groups": [{"files": [{"original_filename": "a.pdf"}]}]}
+        self.assertIs(json_object(value), value)
+        self.assertEqual(
+            document_groups_from_meta(value)[0]["files"], value["groups"][0]["files"]
+        )
+        self.assertIsNone(row_value({"n": None}, "n", 3))
+        self.assertEqual(row_value({}, "n", 3), 3)
+        self.assertEqual(row_value(None, "n", 3), 3)
+
     def test_document_groups_from_meta_ignores_invalid_entries(self):
         groups = document_groups_from_meta(
             json.dumps(

@@ -17,12 +17,14 @@ from openpyxl import Workbook, load_workbook
 from werkzeug.datastructures import FileStorage
 from werkzeug.http import parse_options_header
 
+from app.contracts.records import json_records
 from app.contracts.task_types import (
     CONSISTENCY_TASK_TYPE,
     DOCUMENT_TASK_TYPE,
     IMAGE_TASK_TYPE,
     LANGUAGE_CONSISTENCY_TASK_TYPE,
     VIDEO_TASK_TYPE,
+    consistency_task_title,
 )
 from app.documents.extraction.common import DocumentReadError
 from app.infrastructure.config import CONFIG_FILENAME
@@ -37,11 +39,10 @@ from app.reporting.constants import (
     REPORT_EXPORT_SHEET_NAME,
     REPORT_STATS_PREPARATION_VERSION,
 )
-from app.reporting.items import _parse_result_json, _structured_report_items
+from app.reporting.items import _structured_report_items
 from app.reporting.service import _prepare_task_results
 from app.reporting.suppression import refresh_suppression_reviews
 from app.tasks.files import UPLOAD_PATH_SAFE_CHARS, _upload_destination
-from app.tasks.submission import _consistency_task_title
 from app.web import register_routes
 from app.web.formatting import render_markdown
 from app.web.presentation import FRONTEND_INJECTION_FILENAME
@@ -3178,7 +3179,7 @@ class AdminSettingsRouteTest(unittest.TestCase):
             get_db().commit()
 
         with patch(
-            "app.reporting.statistics._parse_result_json", wraps=_parse_result_json
+            "app.reporting.statistics.json_records", wraps=json_records
         ) as parser:
             first = self.client.get("/admin/tasks")
             second = self.client.get("/admin/tasks")
@@ -3467,7 +3468,7 @@ class AdminSettingsRouteTest(unittest.TestCase):
         self.assertEqual(first_review.get_json()["totals"]["pending_review"], 1)
 
         with patch(
-            "app.reporting.statistics._parse_result_json",
+            "app.reporting.statistics.json_records",
             side_effect=AssertionError("轻量接口不应解析报告正文"),
         ):
             status_response = self.client.get(
@@ -9375,11 +9376,11 @@ class AdminSettingsRouteTest(unittest.TestCase):
         }
 
         self.assertEqual(
-            _consistency_task_title(task),
+            consistency_task_title(task),
             "素材文档：需求说明.docx、参数表.xlsx 等3个 / 资料：投标文件.docx",
         )
         self.assertEqual(
-            _consistency_task_title(task, include_all=True),
+            consistency_task_title(task, include_all=True),
             "素材文档：需求说明.docx、参数表.xlsx、会议纪要.pdf / 资料：投标文件.docx",
         )
 

@@ -6,6 +6,7 @@ import re
 
 from app.checks.report_filters import is_no_action_finding
 from app.contracts.limits import MAX_DOCUMENT_CHECK_ROUNDS
+from app.contracts.records import json_records
 from app.reporting.constants import (
     MEDIA_REPORT_ITEM_DETAIL_FIELDS,
     REPORT_ACCEPTANCE_STATUSES,
@@ -41,19 +42,7 @@ def _media_report_item_text(item: dict) -> str:
 
 
 def _raw_task_results(task) -> list[dict]:
-    return _parse_result_json(task["result_json"])
-
-
-def _parse_result_json(result_json) -> list[dict]:
-    if not result_json:
-        return []
-    try:
-        data = json.loads(result_json)
-    except json.JSONDecodeError:
-        return []
-    if not isinstance(data, list):
-        return []
-    return [item for item in data if isinstance(item, dict)]
+    return json_records(task["result_json"])
 
 
 def _result_report_items(

@@ -20,6 +20,7 @@ from app.checks.catalog import (
     _next_check_item_sort_order,
     _reorder_check_items,
 )
+from app.contracts.records import json_object
 from app.contracts.task_types import (
     CONSISTENCY_TASK_TYPE,
     DOCUMENT_TASK_TYPE,
@@ -610,7 +611,7 @@ def _suppression_query(
         terms = unicodedata.normalize("NFKC", keyword).lower().split()
 
         def matches(check_name, task_type, item_json, reason):
-            item = _parse_report_suppression_item_json(item_json)
+            item = json_object(item_json)
             text = " ".join(
                 str(value or "-")
                 for value in (
@@ -698,7 +699,7 @@ def _report_suppression_rule_rows(
     sources = _report_suppression_sources(rows, evidence)
     result = []
     for row in rows:
-        snapshot = _parse_report_suppression_item_json(row["item_json"])
+        snapshot = json_object(row["item_json"])
         rule_sources = sources.get(row["id"], [])
         viewable_task_ids = {
             source["task_id"] for source in rule_sources if source["can_view"]
@@ -773,16 +774,6 @@ def _report_suppression_sources(rows, evidence) -> dict[int, list[dict]]:
             sources, key=lambda source: (not source["can_view"], not source["exists"])
         )
     return result
-
-
-def _parse_report_suppression_item_json(raw: str | None) -> dict:
-    if not raw:
-        return {}
-    try:
-        value = json.loads(raw)
-    except json.JSONDecodeError:
-        return {}
-    return value if isinstance(value, dict) else {}
 
 
 def _settings_endpoint():

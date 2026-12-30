@@ -6,7 +6,7 @@ from markupsafe import Markup
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from app.contracts.check_profiles import task_check_profile
-from app.contracts.task_types import task_type_label
+from app.contracts.task_types import consistency_task_title, task_type_label
 from app.identity.models import UserIdentity, ip_subject
 from app.identity.service import (
     AuthenticationRequired,
@@ -23,7 +23,6 @@ from app.reporting.constants import (
     REPORT_REJECTION_REASONS,
 )
 from app.tasks.files import _task_source_files_available
-from app.tasks.submission import _consistency_task_title
 from app.web.auth import (
     _identity_label,
     _owner_display,
@@ -79,7 +78,7 @@ def register_presentation_routes(app):
 
     app.add_template_global(_owner_meta, "owner_meta")
 
-    app.add_template_global(_consistency_task_title, "consistency_task_title")
+    app.add_template_global(consistency_task_title, "consistency_task_title")
 
     app.add_template_global(_current_relative_url, "current_relative_url")
 

@@ -4,6 +4,7 @@ import re
 import threading
 import time
 
+from app.contracts.records import row_value
 from app.infrastructure.network import outbound_network_config
 from app.models.client import MULTIMODAL_OUTPUT_CONTRACT_MULTI_CHECK
 from app.models.document_input import validate_model_input
@@ -14,13 +15,12 @@ from app.tasks.activity import (
     task_activities,
     update_check_activity,
 )
+from app.tasks.files import _image_folder
 from app.tasks.model_output import ModelOutputRecorder
-from app.tasks.runtime.artifacts import _task_image_folder
 from app.tasks.runtime.common import (
     STREAM_SNAPSHOT_INTERVAL_SECONDS,
     STREAM_SNAPSHOT_MIN_CHAR_GROWTH,
     _issue_output_limit,
-    _task_value,
 )
 from app.tasks.runtime.multimodal_common import (
     IMAGE_DOCUMENT_CONTEXT_MAX_CHARS,
@@ -118,7 +118,7 @@ def run_video_checks(
                 len(batches),
             )
             network = outbound_network_config()
-            image_folder = _task_image_folder(app)
+            image_folder = _image_folder(app)
             if not batches:
                 progress = mark_unit_completed()
                 with snapshots.lock:
@@ -246,7 +246,7 @@ def run_video_checks(
                             "ssl_verify": network["ssl_verify"],
                             "request_timeout": task["request_timeout"],
                             "model_name": task["model_name"],
-                            "reasoning_effort": _task_value(task, "reasoning_effort"),
+                            "reasoning_effort": row_value(task, "reasoning_effort"),
                             "force_disable_thinking": _task_flag(
                                 task, "force_disable_thinking"
                             ),

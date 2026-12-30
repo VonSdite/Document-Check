@@ -3,11 +3,11 @@
 import json
 from contextlib import contextmanager
 
+from app.contracts.records import json_records
 from app.contracts.task_types import IMAGE_TASK_TYPE, VIDEO_TASK_TYPE
 from app.persistence.connection import get_db, now_text
 from app.tasks.activity import RETRYABLE_PHASES, load_activity, save_activity
 from app.tasks.files import TaskFilesBusy, task_file_guard
-from app.tasks.runtime.common import _check_results_from_json
 from app.tasks.runtime.state import _check_result_failed
 from app.tasks.selection import _check_items_from_snapshot, _stored_retry_check_codes
 
@@ -39,7 +39,7 @@ def retry_check_codes_for_task(task) -> list[str]:
         raise TaskRetryError("原任务缺少有效的检查项快照，无法重试。")
     results = {
         str(item.get("code") or "").strip(): item
-        for item in _check_results_from_json(task.get("result_json"))
+        for item in json_records(task.get("result_json"))
     }
     try:
         stored_codes = _stored_retry_check_codes(task)
@@ -113,7 +113,7 @@ def request_task_retry(task_id: int) -> int:
         )
         previous = {
             str(item.get("code") or "").strip(): item
-            for item in _check_results_from_json(task["result_json"])
+            for item in json_records(task["result_json"])
         }
         code_set = set(codes)
         save_activity(
@@ -156,7 +156,7 @@ def request_check_retry(task_id, code, execution):
         except RuntimeError as exc:
             raise CheckRetryError(str(exc)) from exc
         item = state["checks"].get(code) if active else None
-        results = _check_results_from_json(task["result_json"])
+        results = json_records(task["result_json"])
         previous = next((item for item in results if item.get("code") == code), {})
         if item is None:
             phase = "completed"

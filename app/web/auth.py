@@ -15,6 +15,7 @@ from flask import (
     url_for,
 )
 
+from app.contracts.records import row_value
 from app.identity.permissions import ASSIGNABLE_PERMISSIONS, effective_permissions
 from app.identity.service import (
     AuthenticationRequired,
@@ -24,12 +25,7 @@ from app.identity.service import (
     subject_label,
 )
 from app.persistence.settings import get_ip_username, owner_subject_from_ip
-from app.web.common import (
-    _current_relative_url,
-    _row_value,
-    _safe_next_path,
-    _wants_json_response,
-)
+from app.web.common import _current_relative_url, _safe_next_path, _wants_json_response
 from app.web.constants import CONSOLE_USER_ENDPOINTS
 
 logger = logging.getLogger(__name__)
@@ -173,38 +169,38 @@ def _current_user_identity() -> UserIdentity:
 
 
 def _owner_display(task) -> str:
-    ip = str(_row_value(task, "ip") or "").strip()
+    ip = str(row_value(task, "ip") or "").strip()
     subject = (
-        _row_value(task, "effective_owner_subject")
-        or _row_value(task, "owner_subject")
+        row_value(task, "effective_owner_subject")
+        or row_value(task, "owner_subject")
         or owner_subject_from_ip(ip)
     )
     subject = str(subject)
     if subject.startswith("ip:"):
-        current_ip_username = _row_value(task, "current_ip_username")
+        current_ip_username = row_value(task, "current_ip_username")
         if current_ip_username:
             return str(current_ip_username)
-        if not _row_value(task, "ip_username_lookup_complete", False):
+        if not row_value(task, "ip_username_lookup_complete", False):
             current_ip_username = get_ip_username(ip or subject[3:])
             if current_ip_username:
                 return current_ip_username
-    current_owner_name = _row_value(task, "current_owner_name")
+    current_owner_name = row_value(task, "current_owner_name")
     if current_owner_name:
         return str(current_owner_name)
-    owner_name_snapshot = _row_value(task, "owner_name_snapshot")
+    owner_name_snapshot = row_value(task, "owner_name_snapshot")
     if owner_name_snapshot:
         return str(owner_name_snapshot)
-    username_snapshot = _row_value(task, "username_snapshot")
+    username_snapshot = row_value(task, "username_snapshot")
     if username_snapshot:
         return str(username_snapshot)
     return subject_label(subject)
 
 
 def _owner_meta(task) -> str:
-    ip = str(_row_value(task, "ip") or "").strip()
+    ip = str(row_value(task, "ip") or "").strip()
     subject = (
-        _row_value(task, "effective_owner_subject")
-        or _row_value(task, "owner_subject")
+        row_value(task, "effective_owner_subject")
+        or row_value(task, "owner_subject")
         or owner_subject_from_ip(ip)
     )
     subject = str(subject)
@@ -283,7 +279,7 @@ def _check_write_origin():
 def can_manage_task(task) -> bool:
     if is_superadmin() or has_permission("tasks.manage_all"):
         return True
-    owner = _row_value(task, "effective_owner_subject") or _row_value(
+    owner = row_value(task, "effective_owner_subject") or row_value(
         task, "owner_subject"
     )
     try:

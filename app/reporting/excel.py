@@ -8,9 +8,11 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from app.contracts.check_profiles import task_check_profile
+from app.contracts.records import row_value
 from app.contracts.task_types import (
     DOCUMENT_TASK_TYPE,
     VIDEO_TASK_TYPE,
+    task_document_groups,
     task_type_label,
 )
 from app.reporting.constants import (
@@ -46,8 +48,6 @@ from app.reporting.reviews import (
 from app.reporting.service import (
     _prepare_task_results,
     _report_item_fields_for_task,
-    _row_value,
-    _task_document_groups,
     _task_results,
 )
 
@@ -59,7 +59,7 @@ def build_report_workbook(task):
     review = review_context(task, history=history)
     results = _task_results(task, review=review)
     report_totals = _report_item_totals(results)
-    document_groups = _task_document_groups(task)
+    document_groups = task_document_groups(task)
     workbook = Workbook()
     report_sheet = workbook.active
     report_sheet.title = REPORT_EXPORT_SHEET_NAME
@@ -605,8 +605,8 @@ def _fill_report_totals_sheet(sheet, report_totals: dict) -> None:
 
 def _excel_task_context(task, document_groups: list[dict]) -> list:
     return [
-        _row_value(task, "id", ""),
-        task_type_label(_row_value(task, "task_type", DOCUMENT_TASK_TYPE)),
+        row_value(task, "id", ""),
+        task_type_label(row_value(task, "task_type", DOCUMENT_TASK_TYPE)),
         _excel_document_names(task, document_groups),
     ]
 
@@ -620,7 +620,7 @@ def _excel_document_names(task, document_groups: list[dict]) -> str:
                 names.append(name)
     if names:
         return "\n".join(names)
-    return _excel_cell_text(_row_value(task, "original_filename", ""))
+    return _excel_cell_text(row_value(task, "original_filename", ""))
 
 
 def _append_excel_row(sheet, values) -> None:

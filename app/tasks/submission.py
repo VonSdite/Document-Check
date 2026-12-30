@@ -14,7 +14,7 @@ from app.contracts.task_types import (
     IMAGE_TASK_TYPE,
     LANGUAGE_CONSISTENCY_TASK_TYPE,
     VIDEO_TASK_TYPE,
-    document_groups_from_meta,
+    consistency_title_from_groups,
 )
 from app.documents.extraction import allowed_file, extension_of
 from app.documents.skill_packages import skill_metadata
@@ -63,47 +63,6 @@ class SubmissionResult:
 
 
 SUBMISSION_TOKEN_RE = re.compile(r"[0-9a-f]{32}")
-
-
-def _row_value(row, key: str, default=None):
-    if row is None:
-        return default
-    if hasattr(row, "keys") and key in row.keys():
-        return row[key]
-    if isinstance(row, dict):
-        return row.get(key, default)
-    return default
-
-
-def _consistency_task_title(task, include_all: bool = False) -> str:
-    groups = document_groups_from_meta(_row_value(task, "document_meta_json"))
-    title = _consistency_title_from_groups(groups, include_all=include_all)
-    if title:
-        return title
-    return str(
-        _row_value(task, "original_filename", "多文档对照检查") or "多文档对照检查"
-    )
-
-
-def _consistency_title_from_groups(
-    groups: list[dict], *, include_all: bool = False
-) -> str:
-    parts = []
-    for group in groups:
-        names = [
-            Path(str(file_info.get("original_filename") or "")).name.strip()
-            for file_info in group.get("files", [])
-        ]
-        names = [name for name in names if name]
-        if not names:
-            continue
-        label = str(group.get("label") or "文档").strip() or "文档"
-        if include_all or len(names) <= 2:
-            summary = "、".join(names)
-        else:
-            summary = f"{'、'.join(names[:2])} 等{len(names)}个"
-        parts.append(f"{label}：{summary}")
-    return " / ".join(parts)
 
 
 def _enabled_check_item_snapshots(
@@ -538,7 +497,7 @@ def _submit_grouped_task(
         title = (
             f"跨语种检查：{files[0]['original_filename']} / {files[1]['original_filename']}"
             if is_pair
-            else _consistency_title_from_groups(documents)
+            else consistency_title_from_groups(documents)
         )
         source = {
             "original_filename": title,

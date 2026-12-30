@@ -19,6 +19,8 @@ from app.contracts.task_types import (
     DOCUMENT_TASK_TYPE,
     LANGUAGE_CONSISTENCY_TASK_TYPE,
     VIDEO_TASK_TYPE,
+    consistency_task_title,
+    task_document_groups,
 )
 from app.reporting.constants import (
     REPORT_EXPORT_MIMETYPE,
@@ -32,11 +34,9 @@ from app.reporting.reviews import review_report, update_report_item_review
 from app.reporting.rounds import group_cross_check_report_items
 from app.reporting.service import (
     _report_item_fields_for_task,
-    _task_document_groups,
     _task_results,
     _uses_compact_media_report,
 )
-from app.tasks.submission import _consistency_task_title
 from app.web.auth import _current_user_identity, can_manage_task, is_superadmin
 from app.web.constants import MAX_BULK_EXPORT_TASKS
 from app.web.image_review import image_coverage
@@ -62,7 +62,7 @@ def review_actor():
 def _report_download_name(task, extension: str) -> str:
     task_type = task["task_type"] or DOCUMENT_TASK_TYPE
     if task_type == CONSISTENCY_TASK_TYPE:
-        name = _consistency_task_title(task)
+        name = consistency_task_title(task)
     else:
         name = str(task["original_filename"] or "")
         if task_type != LANGUAGE_CONSISTENCY_TASK_TYPE:
@@ -97,7 +97,7 @@ def task_report_context(task, *, progress=None):
         "report_item_fields": _report_item_fields_for_task(task["task_type"]),
         "media_report": _uses_compact_media_report(task["task_type"]),
         "video_report": task["task_type"] == VIDEO_TASK_TYPE,
-        "document_groups": _task_document_groups(task),
+        "document_groups": task_document_groups(task),
         **_cross_check_group_context(results, totals["total"]),
     }
 

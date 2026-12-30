@@ -19,8 +19,6 @@ from app.contracts.limits import (
     normalize_issue_output_limit,
 )
 from app.contracts.task_types import (
-    CONSISTENCY_TASK_TYPE,
-    LANGUAGE_CONSISTENCY_TASK_TYPE,
     task_type_label,
 )
 from app.documents.images import DEFAULT_PDF_PAGE_IMAGE_MAX_PAGES
@@ -40,7 +38,6 @@ from app.tasks.runtime.artifacts import (
     task_file_cache_snapshot,
     task_file_cache_snapshot_async,
 )
-from app.tasks.submission import _consistency_task_title
 from app.web.auth import (
     _ip_username_management_enabled,
     admin_required,
@@ -80,21 +77,9 @@ def register_task_cache_routes(app):
             except TimeoutError:
                 return {"ready": False, "items": []}, 202
             ready = True
-        items = []
-        for item in snapshot["items"]:
-            row = dict(item)
-            if row["task_type"] in {
-                CONSISTENCY_TASK_TYPE,
-                LANGUAGE_CONSISTENCY_TASK_TYPE,
-            }:
-                row["title"] = _consistency_task_title(row)
-            else:
-                row["title"] = str(row["original_filename"] or f"任务 #{row['id']}")
+        for row in snapshot["items"]:
             row["task_type_label"] = task_type_label(row["task_type"])
             row["report_url"] = url_for("admin_task_detail", task_id=row["id"])
-            row.pop("document_meta_json", None)
-            items.append(row)
-        snapshot["items"] = items
         snapshot["ready"] = ready
         return snapshot
 

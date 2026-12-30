@@ -43,6 +43,7 @@ from app.checks.sensitive_terms import (
     sensitive_terms_file_candidates,
 )
 from app.contracts.limits import normalize_check_rounds
+from app.contracts.records import json_object, json_records, row_value
 from app.contracts.task_types import (
     DOCUMENT_TASK_TYPE,
     IMAGE_TASK_TYPE,
@@ -73,11 +74,8 @@ from app.tasks.model_output import ModelOutputRecorder
 from app.tasks.runtime.common import (
     STREAM_SNAPSHOT_INTERVAL_SECONDS,
     STREAM_SNAPSHOT_MIN_CHAR_GROWTH,
-    _check_results_from_json,
-    _document_meta,
     _issue_output_limit,
     _merge_check_results,
-    _task_value,
 )
 from app.tasks.runtime.document_rounds import run_document_rounds
 from app.tasks.runtime.image_checks import _run_image_check_items_concurrently
@@ -165,7 +163,7 @@ class TaskRunner:
                 task_type = task["task_type"] or DOCUMENT_TASK_TYPE
                 retry_check_codes = _stored_retry_check_codes(task)
                 original_results = (
-                    _check_results_from_json(_task_value(task, "result_json"))
+                    json_records(row_value(task, "result_json"))
                     if retry_check_codes is not None
                     else []
                 )
@@ -217,10 +215,11 @@ class TaskRunner:
                 )
                 if cancel_event.is_set() or _cancel_requested(db, task_id, claim_token):
                     raise TaskCanceled
+                document_meta = json_object(document_meta_raw)
                 if task_type == IMAGE_TASK_TYPE:
-                    image_items = image_items_from_meta(document_meta_raw)
+                    image_items = image_items_from_meta(document_meta)
                     page_image_items = image_items_from_meta(
-                        document_meta_raw, "page_images"
+                        document_meta, "page_images"
                     )
                     if not image_items and not page_image_items:
                         raise RuntimeError(
@@ -235,7 +234,7 @@ class TaskRunner:
                         image_items,
                         page_image_items,
                         document_text,
-                        document_meta=_document_meta(document_meta_raw),
+                        document_meta=document_meta,
                         max_workers=max_workers,
                         stream_trace_enabled=get_bool_setting(
                             "llm_stream_trace_enabled", False
@@ -244,7 +243,7 @@ class TaskRunner:
                         base_results=base_results,
                     )
                 elif task_type == VIDEO_TASK_TYPE:
-                    frame_items = image_items_from_meta(document_meta_raw, "frames")
+                    frame_items = image_items_from_meta(document_meta, "frames")
                     if not frame_items:
                         raise RuntimeError("未能从视频中抽取到可检查画面")
                     if not check_items:
@@ -255,7 +254,7 @@ class TaskRunner:
                         check_items,
                         frame_items,
                         document_text,
-                        document_meta=_document_meta(document_meta_raw),
+                        document_meta=document_meta,
                         stream_trace_enabled=get_bool_setting(
                             "llm_stream_trace_enabled", False
                         ),
@@ -285,7 +284,7 @@ class TaskRunner:
                         task,
                         check_items,
                         document_text,
-                        document_meta=_document_meta(document_meta_raw),
+                        document_meta=document_meta,
                         scope=scope,
                         max_workers=max_workers,
                         stream_trace_enabled=get_bool_setting(
@@ -465,7 +464,7 @@ def _run_check_items_concurrently(
     snapshots = TaskSnapshots(app, task, check_items, base_results)
     previous_by_code = {
         result.get("code"): result
-        for result in _check_results_from_json(_task_value(task, "result_json"))
+        for result in json_records(row_value(task, "result_json"))
     }
     model_access = TaskModelAccess(task_id)
     round_progress: dict[str, float] = {}
@@ -483,7 +482,7 @@ def _run_check_items_concurrently(
             for item in check_items
         }
     )
-    task_type = _task_value(task, "task_type") or DOCUMENT_TASK_TYPE
+    task_type = row_value(task, "task_type") or DOCUMENT_TASK_TYPE
     catalog = {
         item["code"]: item for item in _task_check_items(get_db(), task, task_type)
     }
@@ -713,7 +712,7 @@ def _run_check_items_concurrently(
                         "ssl_verify": network["ssl_verify"],
                         "request_timeout": task["request_timeout"],
                         "model_name": task["model_name"],
-                        "reasoning_effort": _task_value(task, "reasoning_effort"),
+                        "reasoning_effort": row_value(task, "reasoning_effort"),
                         "force_disable_thinking": _task_flag(
                             task, "force_disable_thinking"
                         ),

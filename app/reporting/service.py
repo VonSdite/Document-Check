@@ -15,7 +15,6 @@ from app.contracts.task_types import (
     DOCUMENT_TASK_TYPE,
     IMAGE_TASK_TYPE,
     LANGUAGE_CONSISTENCY_TASK_TYPE,
-    document_groups_from_meta,
 )
 from app.persistence.check_item_pool import task_check_code_aliases
 from app.persistence.connection import get_db, now_text, savepoint
@@ -53,20 +52,6 @@ from app.reporting.suppression import (
     _record_report_suppression_hits,
     _report_suppression_versions,
 )
-
-
-def _row_value(row, key: str, default=None):
-    if row is None:
-        return default
-    if hasattr(row, "keys") and key in row.keys():
-        return row[key]
-    if isinstance(row, dict):
-        return row.get(key, default)
-    return default
-
-
-def _task_document_groups(task) -> list[dict]:
-    return document_groups_from_meta(task["document_meta_json"])
 
 
 def _write_task_report_stat_rows(cache_rows: list[tuple], *, sources=None) -> None:

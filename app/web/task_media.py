@@ -11,11 +11,11 @@ from app.contracts.task_types import (
     IMAGE_TASK_TYPE,
     LANGUAGE_CONSISTENCY_TASK_TYPE,
     VIDEO_TASK_TYPE,
+    task_document_groups,
 )
 from app.documents.images import image_path_from_item
 from app.tasks.files import (
     _image_folder,
-    _task_document_groups,
     _task_image_items,
     _task_source_files_available,
     _task_upload_path,
@@ -135,7 +135,7 @@ def _attach_report_media_urls(results: list[dict], task, endpoint: str) -> None:
 
 
 def _download_task_documents_zip(task, fallback_endpoint: str):
-    groups = _task_document_groups(task)
+    groups = task_document_groups(task)
     if not groups:
         flash("文档信息缺失，无法下载。", "error")
         return redirect(

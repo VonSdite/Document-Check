@@ -9,13 +9,16 @@ from unittest.mock import patch
 from flask import Flask
 
 from app.models import client as llm
-from app.tasks.files import _task_upload_paths
 from app.tasks.model_output import (
     ModelOutputRecorder,
     model_output_path,
     read_model_output,
 )
-from app.tasks.runtime.artifacts import _remove_task_artifacts, _task_artifact_usage
+from app.tasks.runtime.artifacts import (
+    _remove_task_artifacts,
+    _task_artifact_paths,
+    _task_artifact_usage,
+)
 from app.tasks.runtime.multimodal_protocol import (
     _run_combined_multimodal_check_with_repair,
 )
@@ -109,8 +112,7 @@ class ModelOutputTest(unittest.TestCase):
         self.record("one", ["check"], "分析")
         path = model_output_path(self.app, 1)
         task = {"id": 1, "stored_filename": "source.txt", "document_meta_json": "{}"}
-        with self.app.app_context():
-            self.assertIn(path, _task_upload_paths(task))
+        self.assertIn(path, _task_artifact_paths(self.app, task))
         self.assertEqual(_task_artifact_usage(self.app, task), (path.stat().st_size, 1))
         _remove_task_artifacts(self.app, task)
         self.assertFalse(path.exists())

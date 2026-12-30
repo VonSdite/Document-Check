@@ -7,19 +7,29 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from app.contracts.task_types import document_groups_from_meta
+from app.contracts.records import json_object, row_value
+from app.contracts.task_types import (
+    CONSISTENCY_TASK_TYPE,
+    LANGUAGE_CONSISTENCY_TASK_TYPE,
+    consistency_task_title,
+)
 from app.documents.images import (
-    default_image_folder,
-    image_items_from_meta,
     image_path_from_item,
 )
-from app.infrastructure.files import describe_failures, remove_file
 from app.infrastructure.files import (
-    remove_empty_directory as cleanup_remove_empty_directory,
+    describe_failures,
+    remove_empty_directory,
+    remove_file,
 )
 from app.persistence.connection import close_db, get_db, now_text
 from app.persistence.settings import get_int_setting
-from app.tasks.files import TaskFilesBusy, task_file_guard
+from app.tasks.files import (
+    TaskFilesBusy,
+    _image_folder,
+    _task_image_items,
+    _task_source_file_paths,
+    task_file_guard,
+)
 from app.tasks.model_output import model_output_path
 
 logger = logging.getLogger(__name__)
@@ -34,21 +44,6 @@ _TASK_FILE_CACHE_STATE_INIT_LOCK = threading.Lock()
 
 class TaskArtifactCleanupError(RuntimeError):
     pass
-
-
-def _task_value(task, key: str):
-    if hasattr(task, "keys") and key in task.keys():
-        return task[key]
-    if isinstance(task, dict):
-        return task.get(key)
-    return None
-
-
-def _task_image_folder(app) -> Path:
-    configured = app.config.get("IMAGE_FOLDER")
-    if configured:
-        return Path(configured)
-    return default_image_folder(app.config["UPLOAD_FOLDER"])
 
 
 def cleanup_expired_task_files(app) -> int:
@@ -204,7 +199,8 @@ def _build_task_file_cache_snapshot(app) -> dict:
         """
     )
     items = []
-    for task in tasks:
+    for row in tasks:
+        task = _with_document_meta(row)
         size_bytes, file_count = _task_artifact_usage(app, task, file_index=file_index)
         if file_count <= 0:
             continue
@@ -214,7 +210,12 @@ def _build_task_file_cache_snapshot(app) -> dict:
                 "id": int(task["id"]),
                 "task_type": task["task_type"],
                 "original_filename": task["original_filename"],
-                "document_meta_json": task["document_meta_json"],
+                "title": (
+                    consistency_task_title(task)
+                    if task["task_type"]
+                    in {CONSISTENCY_TASK_TYPE, LANGUAGE_CONSISTENCY_TASK_TYPE}
+                    else str(task["original_filename"] or f"任务 #{task['id']}")
+                ),
                 "finished_at": finished_at,
                 "size_bytes": size_bytes,
                 "file_count": file_count,
@@ -236,7 +237,7 @@ def _build_task_file_cache_snapshot(app) -> dict:
 def _task_file_cache_file_index(app) -> tuple[dict[str, int], int, int]:
     index: dict[str, int] = {}
     totals = []
-    for root in (Path(app.config["UPLOAD_FOLDER"]), _task_image_folder(app)):
+    for root in (Path(app.config["UPLOAD_FOLDER"]), _image_folder(app)):
         total = 0
         for path, size_bytes in _iter_regular_files(root):
             index[_artifact_path_key(path)] = size_bytes
@@ -332,6 +333,7 @@ def _clean_finished_task(app, task_id, cutoff):
     ).fetchone()
     if task is None:
         return None
+    task = _with_document_meta(task)
     size = _task_artifact_usage(app, task)[0] if cutoff is None else 0
     _remove_task_artifacts(app, task)
     with db:
@@ -350,7 +352,7 @@ def _task_file_retention_days() -> int:
 
 def _remove_task_artifacts(app, task):
     upload_root = Path(app.config["UPLOAD_FOLDER"])
-    image_root = _task_image_folder(app)
+    image_root = _image_folder(app)
     paths = _task_artifact_paths(app, task)
     image_dirs = {
         path.parent
@@ -375,7 +377,7 @@ def _remove_task_artifacts(app, task):
     for image_dir in sorted(
         image_dirs, key=lambda value: len(value.parts), reverse=True
     ):
-        _remove_empty_directory(image_dir)
+        remove_empty_directory(image_dir)
     if failures:
         raise TaskArtifactCleanupError(
             f"任务文件正被其他程序使用，暂时无法清理：{describe_failures(failures)}。"
@@ -383,57 +385,46 @@ def _remove_task_artifacts(app, task):
         )
 
 
-def _task_artifact_paths(app, task) -> list[Path]:
-    upload_root = Path(app.config["UPLOAD_FOLDER"])
-    image_root = _task_image_folder(app)
-    raw_meta = _task_value(task, "document_meta_json")
-    paths = [model_output_path(app, task["id"])]
-    groups = document_groups_from_meta(raw_meta)
-    if groups:
-        for group in groups:
-            for file_info in group["files"]:
-                stored_filename = Path(str(file_info.get("stored_filename") or "")).name
-                if stored_filename:
-                    paths.append(upload_root / stored_filename)
-    else:
-        stored_filename = Path(str(_task_value(task, "stored_filename") or "")).name
-        if stored_filename:
-            paths.append(upload_root / stored_filename)
+def _with_document_meta(task) -> dict:
+    if isinstance(row_value(task, "document_meta_json"), dict):
+        return task
+    row = dict(task)
+    row["document_meta_json"] = json_object(row.get("document_meta_json"))
+    return row
 
-    for image in image_items_from_meta(raw_meta):
+
+def _task_artifact_paths(app, task) -> list[Path]:
+    task = _with_document_meta(task)
+    paths = _task_source_file_paths(task, app=app)
+    paths.append(model_output_path(app, task["id"]))
+    image_root = _image_folder(app)
+    for image in _task_image_items(task):
         image_path = image_path_from_item(image_root, image)
         if image_path is not None:
             paths.append(image_path)
-    for image in image_items_from_meta(raw_meta, "page_images"):
-        image_path = image_path_from_item(image_root, image)
-        if image_path is not None:
-            paths.append(image_path)
-    for image in image_items_from_meta(raw_meta, "frames"):
-        image_path = image_path_from_item(image_root, image)
-        if image_path is not None:
-            paths.append(image_path)
-    return _dedupe_paths(paths)
+    return list(dict.fromkeys(paths))
 
 
 def _task_artifact_usage(
     app, task, *, file_index: dict[str, int] | None = None
 ) -> tuple[int, int]:
     upload_root = Path(app.config["UPLOAD_FOLDER"])
-    image_root = _task_image_folder(app)
+    image_root = _image_folder(app)
     size_bytes = 0
     file_count = 0
     for path in _task_artifact_paths(app, task):
-        if not (
-            _path_is_relative_to(path, upload_root)
-            or _path_is_relative_to(path, image_root)
-        ):
-            continue
+        # 索引仅包含两个运行目录中实际扫描到的常规文件。
         if file_index is not None:
             artifact_size = file_index.get(_artifact_path_key(path))
             if artifact_size is None:
                 continue
             size_bytes += artifact_size
             file_count += 1
+            continue
+        if not (
+            _path_is_relative_to(path, upload_root)
+            or _path_is_relative_to(path, image_root)
+        ):
             continue
         try:
             if path.is_symlink() or not path.is_file():
@@ -445,29 +436,9 @@ def _task_artifact_usage(
     return size_bytes, file_count
 
 
-def _directory_file_size(root: Path) -> int:
-    return sum(size_bytes for _, size_bytes in _iter_regular_files(Path(root)))
-
-
-def _dedupe_paths(paths: list[Path]) -> list[Path]:
-    result = []
-    seen = set()
-    for path in paths:
-        key = str(path)
-        if key in seen:
-            continue
-        seen.add(key)
-        result.append(path)
-    return result
-
-
 def _path_is_relative_to(path: Path, root: Path) -> bool:
     try:
         path.resolve().relative_to(root.resolve())
         return True
     except ValueError:
         return False
-
-
-def _remove_empty_directory(path: Path):
-    return cleanup_remove_empty_directory(path)

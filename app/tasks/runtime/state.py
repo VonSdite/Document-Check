@@ -4,6 +4,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 
+from app.contracts.records import row_value
 from app.persistence.connection import get_db, now_text
 from app.tasks.activity import ACTIVITY_KEY_PREFIX
 
@@ -19,24 +20,12 @@ class TaskCanceled(Exception):
     pass
 
 
-def _task_value(task, key: str):
-    if hasattr(task, "keys") and key in task.keys():
-        return task[key]
-    if isinstance(task, dict):
-        return task.get(key)
-    return None
-
-
 def _task_flag(task, key: str) -> bool:
-    if hasattr(task, "keys") and key in task.keys():
-        return bool(task[key])
-    if isinstance(task, dict):
-        return bool(task.get(key))
-    return False
+    return bool(row_value(task, key))
 
 
 def _task_claim_token(task) -> str | None:
-    value = _task_value(task, "claim_token")
+    value = row_value(task, "claim_token")
     return str(value).strip() if value else None
 
 

@@ -4,6 +4,7 @@ import hashlib
 import json
 from contextlib import contextmanager
 
+from app.contracts.records import json_object
 from app.contracts.task_types import DOCUMENT_TASK_TYPE
 from app.persistence.check_item_pool import task_check_code_aliases
 from app.persistence.connection import get_db, now_text, savepoint
@@ -37,16 +38,6 @@ def _write_scope():
             "UPDATE report_suppression_reviews SET is_current = is_current WHERE 0"
         )
         yield db
-
-
-def _parse_report_suppression_item_json(raw: str | None) -> dict:
-    if not raw:
-        return {}
-    try:
-        value = json.loads(raw)
-    except json.JSONDecodeError:
-        return {}
-    return value if isinstance(value, dict) else {}
 
 
 def _report_suppression_versions(task_types: set[str]) -> dict[str, str]:
@@ -102,7 +93,7 @@ def _enabled_report_suppression_rules(
     )
     rules = {}
     for row in rows:
-        snapshot = _parse_report_suppression_item_json(row["item_json"])
+        snapshot = json_object(row["item_json"])
         description = _report_suppression_description(snapshot)
         if not description:
             continue

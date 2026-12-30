@@ -1,5 +1,3 @@
-import json
-
 from app.contracts.limits import (
     DEFAULT_ISSUE_OUTPUT_LIMIT,
     normalize_issue_output_limit,
@@ -8,18 +6,6 @@ from app.persistence.settings import get_int_setting
 
 STREAM_SNAPSHOT_INTERVAL_SECONDS = 5.0
 STREAM_SNAPSHOT_MIN_CHAR_GROWTH = 256
-
-
-def _check_results_from_json(raw: str | None) -> list[dict]:
-    if not raw:
-        return []
-    try:
-        value = json.loads(raw)
-    except (TypeError, json.JSONDecodeError):
-        return []
-    if not isinstance(value, list):
-        return []
-    return [dict(item) for item in value if isinstance(item, dict)]
 
 
 def _merge_check_results(base_results: list[dict], updates: list[dict]) -> list[dict]:
@@ -53,24 +39,6 @@ def _merge_check_results(base_results: list[dict], updates: list[dict]) -> list[
         else:
             merged.append(dict(result))
     return merged
-
-
-def _task_value(task, key: str):
-    if hasattr(task, "keys") and key in task.keys():
-        return task[key]
-    if isinstance(task, dict):
-        return task.get(key)
-    return None
-
-
-def _document_meta(raw: str | None) -> dict:
-    if not raw:
-        return {}
-    try:
-        value = json.loads(raw)
-    except json.JSONDecodeError:
-        return {}
-    return value if isinstance(value, dict) else {}
 
 
 def _issue_output_limit() -> int:

@@ -214,15 +214,16 @@ def candidate_pdf_pages_for_image_check(
     return sorted(pages)
 
 
-def image_items_from_meta(raw: str | None, key: str = "images") -> list[dict]:
-    if not raw:
-        return []
-    import json
+def image_items_from_meta(raw: str | dict | None, key: str = "images") -> list[dict]:
+    if isinstance(raw, dict):
+        data = raw
+    else:
+        import json
 
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        return []
+        try:
+            data = json.loads(raw) if raw else {}
+        except (ValueError, TypeError, RecursionError):
+            return []
     images = data.get(key) if isinstance(data, dict) else None
     if not isinstance(images, list):
         return []

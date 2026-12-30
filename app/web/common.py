@@ -93,13 +93,3 @@ def _safe_next_path(value, fallback: str | None = None) -> str:
     if script_root and value != script_root and not value.startswith(f"{script_root}/"):
         return fallback
     return value
-
-
-def _row_value(row, key: str, default=None):
-    if row is None:
-        return default
-    if hasattr(row, "keys") and key in row.keys():
-        return row[key]
-    if isinstance(row, dict):
-        return row.get(key, default)
-    return default

@@ -1,5 +1,6 @@
 from flask import current_app
 
+from app.contracts.records import json_records
 from app.contracts.task_types import (
     DOCUMENT_TASK_TYPE,
 )
@@ -10,11 +11,7 @@ from app.reporting.constants import (
     REPORT_STATS_BACKGROUND_BATCH_SIZE,
     REPORT_STATS_INLINE_REBUILD_LIMIT,
 )
-from app.reporting.items import (
-    _finalize_report_counts,
-    _parse_result_json,
-    _report_item_totals,
-)
+from app.reporting.items import _finalize_report_counts, _report_item_totals
 from app.reporting.reviews import final_review_progress
 from app.reporting.service import _prepare_task_results, _write_task_report_stat_rows
 from app.reporting.suppression import (
@@ -193,7 +190,7 @@ def _refresh_stat_ids(task_ids: list[int], versions: dict[str, str]) -> None:
         task_type = str(row["task_type"] or DOCUMENT_TASK_TYPE)
         totals = _report_item_totals(
             _prepare_task_results(
-                _parse_result_json(row["result_json"]),
+                json_records(row["result_json"]),
                 task_type=task_type,
                 task_id=row["id"],
                 suppression_rules=rules_by_type[(task_type, row["check_profile_id"])],
