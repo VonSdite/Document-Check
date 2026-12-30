@@ -8,6 +8,7 @@ from unittest.mock import patch
 from flask import Flask, Response, request, stream_with_context
 
 from app.bootstrap.asgi import create_asgi_app
+from app.bootstrap.wsgi import _RequestResponder
 from app.persistence.connection import close_db, get_db
 
 
@@ -27,6 +28,13 @@ class HttpConcurrencyTest(unittest.IsolatedAsyncioTestCase):
         def upload():
             self.saved.append(request.get_data())
             return "saved"
+
+        @app.post("/lines")
+        def lines():
+            body = request.environ["wsgi.input"]
+            first = body.readline(4)
+            rest = body.readlines()
+            return b"|".join([first, *rest])
 
         @app.get("/download")
         def download():
@@ -58,7 +66,7 @@ class HttpConcurrencyTest(unittest.IsolatedAsyncioTestCase):
 
         scope = {
             "type": "http",
-            "method": "POST" if path == "/upload" else "GET",
+            "method": "POST" if path in {"/upload", "/lines"} else "GET",
             "path": path,
             "http_version": "1.1",
             "query_string": b"",
@@ -72,6 +80,54 @@ class HttpConcurrencyTest(unittest.IsolatedAsyncioTestCase):
         messages = await self.exchange("/")
         self.assertEqual(messages[0]["status"], 200)
         self.assertEqual(messages[1]["body"], b"ready")
+
+    async def test_fixed_response_needs_no_blocking_thread_transfers(self):
+        with patch.object(
+            _RequestResponder,
+            "transfer",
+            side_effect=AssertionError("普通响应跨线程发送"),
+        ):
+            await self.assert_worker_ready()
+
+    async def test_slow_fixed_response_keeps_worker_available_and_can_be_canceled(self):
+        started = asyncio.Event()
+
+        async def block(message):
+            if message["type"] == "http.response.body":
+                started.set()
+                await asyncio.Event().wait()
+
+        pending = asyncio.create_task(self.exchange("/", send=block))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=1)
+            await asyncio.wait_for(self.assert_worker_ready(), timeout=1)
+        finally:
+            pending.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await pending
+
+    async def test_lines_respect_limits_across_chunks_and_unterminated_tail(self):
+        for chunks, expected in (
+            ([b"abc", b"def\ntext\n", b"end"], b"abcd|ef\n|text\n|end"),
+            ([b""], b""),
+            ([b"a\n", b"b"], b"a\n|b"),
+        ):
+            frames = iter(
+                [
+                    {
+                        "type": "http.request",
+                        "body": chunk,
+                        "more_body": i + 1 < len(chunks),
+                    }
+                    for i, chunk in enumerate(chunks)
+                ]
+            )
+
+            async def receive():
+                return next(frames)
+
+            response = await self.exchange("/lines", receive=receive)
+            self.assertEqual(response[1]["body"], expected)
 
     async def test_send_failure_closes_stream_and_releases_worker(self):
         async def disconnect(message):

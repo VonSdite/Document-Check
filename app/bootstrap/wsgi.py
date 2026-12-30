@@ -36,10 +36,44 @@ class _RequestBody(Body):
         self._has_more = message.get("more_body", False)
         return message.get("body", b"")
 
+    def readline(self, limit=-1):
+        while True:
+            end = self.buffer.find(b"\n", 0, limit if limit >= 0 else None)
+            if end >= 0:
+                size = end + 1
+                break
+            if limit >= 0 and len(self.buffer) >= limit:
+                size = limit
+                break
+            if not self._has_more:
+                size = len(self.buffer)
+                break
+            self.buffer.extend(self._receive_more_data())
+        line = bytes(self.buffer[:size])
+        del self.buffer[:size]
+        return line
+
+    def __iter__(self):
+        while line := self.readline():
+            yield line
+
+    def readlines(self, hint=-1):
+        lines = []
+        size = 0
+        for line in self:
+            lines.append(line)
+            size += len(line)
+            if 0 < hint <= size:
+                break
+        return lines
+
 
 class _RequestResponder(WSGIResponder):
     async def __call__(self, scope, receive, send):
         self._send = send
+        self._headers = None
+        self._complete_body = None
+        self._end = None
         self._closed = False
         self._pending = None
         self._lock = threading.Lock()
@@ -49,6 +83,10 @@ class _RequestResponder(WSGIResponder):
             await self.loop.run_in_executor(
                 self.executor, context.run, self.wsgi, environ, self.start_response
             )
+            # 普通页面和轮询由事件循环直接完成输出，流式响应只剩结束标记。
+            for message in self._messages(self._end):
+                async with asyncio.timeout(HTTP_IO_TIMEOUT_SECONDS):
+                    await send(message)
             if self.exc_info is not None:
                 raise self.exc_info[1].with_traceback(self.exc_info[2])
         finally:
@@ -59,7 +97,28 @@ class _RequestResponder(WSGIResponder):
                 pending.cancel()
 
     def send(self, message):
-        self.transfer(self._send, message)
+        if message["type"] == "http.response.start":
+            self._headers = message
+            return
+        if not message.get("more_body"):
+            self._end = message
+            return
+        if self._headers and self._complete_body is None:
+            # 仅保留已经完整生成的定长响应。分块和未知长度的流立即发送并等待背压。
+            length = str(len(message["body"])).encode("ascii")
+            if (b"content-length", length) in self._headers["headers"]:
+                self._complete_body = message
+                return
+        self.transfer(self._send_stream, self._messages(message))
+
+    def _messages(self, last):
+        messages = (self._headers, self._complete_body, last)
+        self._headers = self._complete_body = None
+        return (message for message in messages if message is not None)
+
+    async def _send_stream(self, messages):
+        for message in messages:
+            await self._send(message)
 
     def transfer(self, operation, *args):
         # 每个请求线程只等待一次读或写。锁仅保护登记与关闭，等待期间交还锁。

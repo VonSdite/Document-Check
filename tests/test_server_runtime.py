@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -57,6 +58,7 @@ assert 'gunicorn' not in sys.modules
             self.assertEqual(_runtime_root_dir(), root)
 
         with (
+            patch("app.bootstrap.server.sys", SimpleNamespace(platform="linux")),
             patch("app.bootstrap.server.uvicorn.run", side_effect=check_root) as run,
             patch.dict(os.environ, {"DOCUMENTCHECK_ROOT_DIR": "previous-root"}),
         ):
@@ -77,6 +79,51 @@ assert 'gunicorn' not in sys.modules
             log_config=None,
             proxy_headers=False,
         )
+
+    def test_windows_parent_listens_before_workers_and_closes_socket(self):
+        app = Flask(__name__)
+        root = Path(tempfile.gettempdir()).resolve()
+        app.config.update(ROOT_DIR=root, WEB_THREADS=5, WEB_WORKERS=4)
+        listeners = []
+
+        def verify(config, *, sockets):
+            self.assertEqual(config.workers, 4)
+            self.assertTrue(config.factory)
+            self.assertFalse(config.proxy_headers)
+            self.assertEqual(config.loop, "asyncio")
+            self.assertEqual(config.http, "h11")
+            self.assertEqual(len(sockets), 1)
+            self.assertTrue(
+                sockets[0].getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
+            )
+            listeners.extend(sockets)
+            return Mock()
+
+        with (
+            patch("app.bootstrap.server.sys", SimpleNamespace(platform="win32")),
+            patch(
+                "app.bootstrap.server.Multiprocess", side_effect=verify
+            ) as supervisor,
+            patch.dict(os.environ, {"DOCUMENTCHECK_ROOT_DIR": "previous"}),
+        ):
+            serve_application(app, "127.0.0.1", 0)
+            supervisor.assert_called_once()
+            self.assertEqual(os.environ["DOCUMENTCHECK_ROOT_DIR"], "previous")
+        self.assertEqual(listeners[0].fileno(), -1)
+
+    def test_windows_one_worker_uses_uvicorn_directly(self):
+        app = Flask(__name__)
+        app.config.update(
+            ROOT_DIR=Path(tempfile.gettempdir()), WEB_THREADS=3, WEB_WORKERS=1
+        )
+        with (
+            patch("app.bootstrap.server.sys", SimpleNamespace(platform="win32")),
+            patch("app.bootstrap.server.uvicorn.run") as run,
+            patch("app.bootstrap.server.Multiprocess") as supervisor,
+        ):
+            serve_application(app, "127.0.0.1", 0)
+        supervisor.assert_not_called()
+        self.assertEqual(run.call_args.kwargs["workers"], 1)
 
     def test_supervisor_inherits_runtime_directory(self):
         app = Flask(__name__)
