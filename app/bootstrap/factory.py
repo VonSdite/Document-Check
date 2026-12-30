@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from app.infrastructure.network import register_network_refresh
 from app.infrastructure.runtime import _create_base_app
 from app.persistence.defaults import seed_defaults
 from app.persistence.schema import init_db
@@ -17,6 +18,7 @@ def create_app(root_dir: Path | None = None):
         seed_defaults()
 
     register_observability(app)
+    register_network_refresh(app)
     register_routes(app)
     app.add_template_filter(render_markdown, "markdown")
     return app

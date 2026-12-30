@@ -21,6 +21,7 @@ data/常用词表.*
 
 .env
 config.yaml
+.config.yaml.*.tmp
 config.local.json
 
 node_modules/

@@ -406,8 +406,12 @@ def register_settings_routes(app):
                         "ssl_verify": request.form.get("ssl_verify") == "on",
                     },
                 )
-                current_app.config["NETWORK"] = network
-                suppress_insecure_request_warning(network["ssl_verify"])
+                refresh = current_app.extensions.get("refresh_network")
+                if refresh:
+                    refresh()
+                else:
+                    current_app.config["NETWORK"] = network
+                    suppress_insecure_request_warning(network["ssl_verify"])
                 flash("系统出站网络配置已保存。", "success")
                 return redirect(_settings_url())
 

@@ -1,10 +1,17 @@
+import logging
 import socket
 import struct
+import threading
 
 import urllib3
+import yaml
 from flask import current_app
 
-from app.infrastructure.config import normalize_network_config
+from app.infrastructure.config import (
+    CONFIG_FILENAME,
+    _read_config,
+    normalize_network_config,
+)
 
 try:
     import fcntl
@@ -13,6 +20,36 @@ except ImportError:  # pragma: no cover - Windows fallback.
 
 
 SIOCGIFADDR = 0x8915
+
+
+def register_network_refresh(app):
+    """Web worker 按配置文件版本同步出站策略，任务进程沿用启动快照。"""
+    config_path = app.config["ROOT_DIR"] / CONFIG_FILENAME
+    last_version = None
+    lock = threading.Lock()
+
+    def signature():
+        stat = config_path.stat()
+        return stat.st_mtime_ns, stat.st_size, stat.st_ino
+
+    def refresh_network():
+        nonlocal last_version
+        try:
+            if signature() == last_version:
+                return
+            with lock:
+                version = signature()
+                if version != last_version:
+                    config = _read_config(config_path)
+                    network = normalize_network_config(config.get("network"))
+                    app.config["NETWORK"] = network
+                    suppress_insecure_request_warning(network["ssl_verify"])
+                    last_version = version
+        except (OSError, ValueError, yaml.YAMLError):
+            logging.getLogger(__name__).warning("读取网络配置失败，继续使用当前配置。")
+
+    app.extensions["refresh_network"] = refresh_network
+    app.before_request(refresh_network)
 
 
 def outbound_network_config() -> dict:
@@ -26,11 +63,18 @@ def suppress_insecure_request_warning(ssl_verify: bool) -> None:
 
 
 def access_urls(host: str, port: int) -> list[str]:
-    return [f"http://{address}:{port}" for address in access_addresses(host)]
+    return [
+        f"http://[{address}]:{port}"
+        if ":" in address and not address.startswith("[")
+        else f"http://{address}:{port}"
+        for address in access_addresses(host)
+    ]
 
 
 def access_addresses(host: str) -> list[str]:
     host = str(host or "").strip() or "127.0.0.1"
+    if host == "::":
+        return ["::1"]
     if host != "0.0.0.0":
         return [host]
     return _unique_addresses(

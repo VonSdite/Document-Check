@@ -1,8 +1,12 @@
 import ipaddress
+import os
 import re
 import secrets
+import tempfile
+import time
 from pathlib import Path
 
+import portalocker
 import yaml
 
 DEFAULT_ADMIN_URL = "/console"
@@ -28,34 +32,45 @@ HTTP_HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$")
 
 def load_local_config(root_dir: Path) -> dict:
     config_path = root_dir / CONFIG_FILENAME
-    if not config_path.exists():
-        config = _default_config()
-        _write_config(config_path, config)
+    with _config_lock(root_dir):
+        if not config_path.exists():
+            config = _default_config()
+            _write_config(config_path, config)
+            return config
+        config = _read_config(config_path)
+        original = _dump_config(config)
+        config = _normalize_config(config)
+        if _dump_config(config) != original:
+            _write_config(config_path, config)
         return config
-
-    config = _read_config(config_path)
-    original = _dump_config(config)
-    config = _normalize_config(config)
-    normalized = _dump_config(config)
-    if normalized != original:
-        _write_config(config_path, config)
-    return config
 
 
 def save_network_config(root_dir: Path, value) -> dict:
     config_path = root_dir / CONFIG_FILENAME
-    config = _read_config(config_path) if config_path.exists() else _default_config()
-    config["network"] = normalize_network_config(value)
-    config = _normalize_config(config)
-    _write_config(config_path, config)
-    return config["network"]
+    with _config_lock(root_dir):
+        config = (
+            _read_config(config_path) if config_path.exists() else _default_config()
+        )
+        config["network"] = normalize_network_config(value)
+        config = _normalize_config(config)
+        _write_config(config_path, config)
+        return config["network"]
+
+
+def _config_lock(root_dir: Path):
+    instance = root_dir / "instance"
+    instance.mkdir(parents=True, exist_ok=True)
+    return portalocker.Lock(
+        instance / "config.lock", mode="a+b", timeout=5, check_interval=0.05
+    )
 
 
 def _read_config(config_path: Path) -> dict:
-    with config_path.open("r", encoding="utf-8") as file:
-        config = yaml.safe_load(file) or {}
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    if config is None:
+        return {}
     if not isinstance(config, dict):
-        config = {}
+        raise ValueError("config.yaml 顶层需要使用配置对象。")
     return config
 
 
@@ -111,7 +126,33 @@ def _default_config() -> dict:
 
 
 def _write_config(config_path: Path, config: dict):
-    config_path.write_text(_dump_config(config), encoding="utf-8", newline="\n")
+    """在同一目录完整写入配置，再原子替换目标文件。"""
+    target = config_path.resolve()
+    output = tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        newline="\n",
+        dir=target.parent,
+        prefix=".config.yaml.",
+        suffix=".tmp",
+        delete=False,
+    )
+    temporary = Path(output.name)
+    try:
+        with output:
+            output.write(_dump_config(config))
+            output.flush()
+            os.fsync(output.fileno())
+        for attempt in range(4):
+            try:
+                os.replace(temporary, target)
+                return
+            except PermissionError:
+                if attempt == 3:
+                    raise
+                time.sleep(0.05 * 2**attempt)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _dump_config(config: dict) -> str:
