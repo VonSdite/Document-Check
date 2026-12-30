@@ -9,6 +9,7 @@ const reportStyles = fileURLToPath(new URL('./src/styles/report-export.css', imp
 const output = new URL('../app/web/static/frontend/', import.meta.url)
 
 export default defineConfig({
+  cacheDir: process.env.VITE_CACHE_DIR || fileURLToPath(new URL('../tmp/vite/', import.meta.url)),
   plugins: [
     vue(),
     {

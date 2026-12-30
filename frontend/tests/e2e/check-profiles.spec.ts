@@ -46,7 +46,7 @@ test('方案切换固定执行配置的检查项、保留文件并提交方案�
   await expect(page.locator('.ui-task-composer select[name=profile_id]')).toHaveValue('software')
 })
 
-test('方案从检查项池勾选组合，池中提示词集中维护', async ({ page }) => {
+test('方案从检查项池勾选组合，池中提示词集中维护', async ({ page }, testInfo) => {
   await page.goto('/__frontend__/admin')
   await page.goto('/admin/settings')
   await expect(page.locator('[name=global_concurrency]')).toBeVisible()
@@ -67,7 +67,7 @@ test('方案从检查项池勾选组合，池中提示词集中维护', async ({
   await check.check()
   await composition.getByRole('button', { name: '保存方案', exact: true }).click()
   await expect(check).toBeChecked()
-  await page.screenshot({ path: '../instance/check-pool-desktop.png', fullPage: true })
+  await page.screenshot({ path: testInfo.outputPath('check-pool-desktop.png'), fullPage: true })
   await page.goto('/?profile_id=software')
   const submitted = page.locator(
     `.ui-task-composer input[type=checkbox][name=checks][value="${itemId}"]`,
@@ -113,15 +113,15 @@ test('方案从检查项池勾选组合，池中提示词集中维护', async ({
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     .toBe(true)
-  await page.screenshot({ path: '../instance/check-profiles-mobile.png', fullPage: true })
+  await page.screenshot({ path: testInfo.outputPath('check-profiles-mobile.png'), fullPage: true })
   await page.getByRole('link', { name: '检查项池', exact: true }).click()
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     .toBe(true)
-  await page.screenshot({ path: '../instance/check-pool-mobile.png', fullPage: true })
+  await page.screenshot({ path: testInfo.outputPath('check-pool-mobile.png'), fullPage: true })
 })
 
-test('其他检查页面使用系统检查项且不展示方案选择', async ({ page }) => {
+test('其他检查页面使用系统检查项且不展示方案选择', async ({ page }, testInfo) => {
   await page.goto('/__frontend__/admin')
   for (const path of ['/consistency', '/language-consistency', '/images', '/videos']) {
     await page.goto(`${path}?profile_id=software`)
@@ -142,5 +142,8 @@ test('其他检查页面使用系统检查项且不展示方案选择', async ({
   }
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.screenshot({ path: '../instance/system-check-settings-mobile.png', fullPage: true })
+  await page.screenshot({
+    path: testInfo.outputPath('system-check-settings-mobile.png'),
+    fullPage: true,
+  })
 })

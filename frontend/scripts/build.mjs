@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
 import { readFileSync, readdirSync, realpathSync, unlinkSync } from 'node:fs'
 
-await build()
+await build({ configLoader: 'native' })
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const output = join(root, 'app', 'web', 'static', 'frontend')
 const assets = join(output, 'assets')

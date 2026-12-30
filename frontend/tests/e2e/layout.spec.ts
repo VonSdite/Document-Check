@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 
 test('各工作区在桌面和窄屏下把滚动限制在内容容器中', async ({ page }) => {
@@ -76,7 +77,10 @@ test('各工作区在桌面和窄屏下把滚动限制在内容容器中', async
       if (process.env.REVIEW_LAYOUT && /^[\w-]+$/.test(process.env.REVIEW_LAYOUT)) {
         if (width === 1440 || width === 390)
           await page.screenshot({
-            path: `../instance/layout-review/${process.env.REVIEW_LAYOUT}/${name}-${width}.png`,
+            path: join(
+              process.env.DOCUMENTCHECK_TEST_DIR || '../tmp',
+              `layout-review/${process.env.REVIEW_LAYOUT}/${name}-${width}.png`,
+            ),
             animations: 'disabled',
             fullPage: name === 'report' || name === 'tasks',
           })
@@ -155,7 +159,10 @@ test('管理表单在窄屏可直接操作，确认删除默认聚焦取消并�
     await expect(dialog.getByRole('button', { name: '保存' })).toBeInViewport({ ratio: 1 })
     if (process.env.REVIEW_LAYOUT && /^[\w-]+$/.test(process.env.REVIEW_LAYOUT)) {
       await page.screenshot({
-        path: `../instance/layout-review/${process.env.REVIEW_LAYOUT}/editor-${width}.png`,
+        path: join(
+          process.env.DOCUMENTCHECK_TEST_DIR || '../tmp',
+          `layout-review/${process.env.REVIEW_LAYOUT}/editor-${width}.png`,
+        ),
         animations: 'disabled',
       })
     }

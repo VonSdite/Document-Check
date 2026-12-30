@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 
 test('文件清理按需加载，后台刷新不覆盖新选择，跨页确认只提交一次', async ({ page }) => {
@@ -63,7 +64,10 @@ test('文件清理按需加载，后台刷新不覆盖新选择，跨页确认�
   expect(await wrap.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
   if (process.env.REVIEW_LAYOUT && /^[\w-]+$/.test(process.env.REVIEW_LAYOUT)) {
     await page.screenshot({
-      path: `../instance/layout-review/${process.env.REVIEW_LAYOUT}/cache-320.png`,
+      path: join(
+        process.env.DOCUMENTCHECK_TEST_DIR || '../tmp',
+        `layout-review/${process.env.REVIEW_LAYOUT}/cache-320.png`,
+      ),
       animations: 'disabled',
     })
   }

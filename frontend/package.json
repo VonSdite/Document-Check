@@ -7,11 +7,11 @@
     "node": ">=24.13.0 <25"
   },
   "scripts": {
-    "dev": "vite build --watch",
+    "dev": "vite build --watch --configLoader native",
     "typecheck": "vue-tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
     "lint": "eslint src && prettier --check src tests scripts *.json *.ts *.js",
     "format": "prettier --write src tests scripts *.json *.ts *.js",
-    "test:unit": "vitest run",
+    "test:unit": "vitest run --configLoader native",
     "test:e2e": "playwright test",
     "build": "npm run typecheck && node scripts/build.mjs"
   },

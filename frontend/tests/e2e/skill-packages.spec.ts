@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-test('上传 Skill、查看参考资料、更新版本并加入方案提交', async ({ page }) => {
+test('上传 Skill、查看参考资料、更新版本并加入方案提交', async ({ page }, testInfo) => {
   await page.goto('/__frontend__/admin')
   await page.goto('/admin/rules?tab=items')
   await page.locator('.pool-create-item > summary').click()
@@ -55,7 +55,7 @@ test('上传 Skill、查看参考资料、更新版本并加入方案提交', as
     expect(bounds!.x).toBeGreaterThanOrEqual(0)
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390)
   }
-  await page.screenshot({ path: '../instance/skill-package-mobile.png', fullPage: true })
+  await page.screenshot({ path: testInfo.outputPath('skill-package-mobile.png'), fullPage: true })
 
   await page.goto('/admin/rules?profile_id=software')
   const configured = page.locator(`[name=profile_checks][value="${id}"]`)

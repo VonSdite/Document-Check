@@ -74,7 +74,7 @@ node --test tests/test_task_form_ui.js tests/test_task_list_ui.js tests/test_per
 uv run python -m unittest tests.test_routes tests.test_user_domains tests.test_permissions tests.test_cookie_session_routes tests.test_config tests.test_architecture tests.test_frontend
 ```
 
-浏览器验证使用本机 Chrome 和 `frontend/tests/server.py` 提供的隔离工作区，示例模型请求由测试拦截。测试服务监听 `127.0.0.1:8768`，端口用于测试配置；实际工具的监听地址与端口由本地 `config.yaml` 控制。截图与 trace 保存在忽略的 `instance/frontend-test-results/`。组件测试覆盖文件合并、模型配置边界、草稿关联、请求取消、同源限制及用户资料版本；浏览器测试覆盖任务提交、筛选保留草稿、模型保存、报告标注、规则分页、权限、主题、移动端导航与 HTML 报告离线使用。
+浏览器验证使用本机 Chrome 和 `frontend/tests/server.py` 提供的隔离工作区，示例模型请求由测试拦截。测试服务监听 `127.0.0.1:8768`，端口用于测试配置；实际工具的监听地址与端口由本地 `config.yaml` 控制。截图与 trace 默认按运行标识分开保存到根目录的 `tmp/frontend-test-results/`。使用 `DOCUMENTCHECK_TEST_DIR` 可指定 `tmp/` 内的任务子目录。组件测试覆盖文件合并、模型配置边界、草稿关联、请求取消、同源限制及用户资料版本；浏览器测试覆盖任务提交、筛选保留草稿、模型保存、报告标注、规则分页、权限、主题、移动端导航与 HTML 报告离线使用。
 
 ## 任务创建与记录
 
