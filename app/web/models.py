@@ -6,12 +6,10 @@ from flask import flash, redirect, render_template, request, url_for
 from app.identity.service import UserIdentity
 from app.infrastructure.config import DEFAULT_WEB_THREADS
 from app.infrastructure.network import outbound_network_config
-from app.models.client import (
-    LLMError,
-    normalize_reasoning_effort,
-    test_model_connection,
-)
+from app.models.client import test_model_connection
 from app.models.discovery import ModelDiscoveryError, fetch_models
+from app.models.errors import LLMError
+from app.models.payloads import normalize_reasoning_effort
 from app.models.service import (
     PROVIDER_INPUT_LIMIT_DEFAULT,
     PROVIDER_TIMEOUT_DEFAULT,

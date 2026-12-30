@@ -3,7 +3,7 @@
 import json
 import re
 
-from app.models.client import LLMIncompleteResponseError
+from app.models.errors import LLMIncompleteResponseError
 
 
 def parse_check_report(

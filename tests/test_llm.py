@@ -4,6 +4,8 @@ from threading import Event, Thread
 from unittest.mock import call, patch
 
 import app.models.client as llm
+import app.models.streaming as streaming
+from app.models.prompt_templates import MULTIMODAL_OUTPUT_CONTRACT_MULTI_CHECK
 from tests.fixtures.pdf_tables import normalized_pdf_table
 
 
@@ -76,7 +78,7 @@ class LLMResponseParsingTest(unittest.TestCase):
             lines=['data: {"choices":[{"delta":{"reasoning_content":"分析"}}]}'] * 32001
             + ['data: {"choices":[{"delta":{"content":"检查完成"}}]}', "data: [DONE]"]
         )
-        result = llm._read_stream_response(
+        result = streaming._read_stream_response(
             response, None, on_activity=lambda phase, attempt: phases.append(phase)
         )
         self.assertEqual(result, "检查完成")
@@ -98,7 +100,7 @@ class LLMResponseParsingTest(unittest.TestCase):
                     ]
                 )
                 with self.assertRaises(llm.LLMIncompleteResponseError) as caught:
-                    llm._read_stream_response(response, None)
+                    streaming._read_stream_response(response, None)
                 self.assertEqual(caught.exception.partial_content, content)
                 self.assertIn(f"finish_reason={reason}", str(caught.exception))
 
@@ -112,7 +114,7 @@ class LLMResponseParsingTest(unittest.TestCase):
         with self.assertRaisesRegex(
             llm.LLMIncompleteResponseError, "未收到正常结束标记"
         ) as caught:
-            llm._read_stream_response(response, None)
+            streaming._read_stream_response(response, None)
         self.assertEqual(caught.exception.partial_content, content)
 
     def test_stop_finish_reason_accepts_stream_without_done_marker(self):
@@ -122,7 +124,7 @@ class LLMResponseParsingTest(unittest.TestCase):
                 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
             ]
         )
-        self.assertEqual(llm._read_stream_response(response, None), "检查完成")
+        self.assertEqual(streaming._read_stream_response(response, None), "检查完成")
 
     def test_full_message_with_length_finish_reason_is_incomplete(self):
         response = FakeResponse(
@@ -140,7 +142,7 @@ class LLMResponseParsingTest(unittest.TestCase):
             ]
         )
         with self.assertRaises(llm.LLMIncompleteResponseError) as caught:
-            llm._read_stream_response(response, None)
+            streaming._read_stream_response(response, None)
         self.assertEqual(caught.exception.partial_content, "部分正文")
 
     def test_incomplete_stream_retries_then_returns_only_complete_attempt(self):
@@ -755,9 +757,38 @@ class LLMResponseParsingTest(unittest.TestCase):
             ]
         )
 
-        result = llm._read_stream_response(response, None)
+        result = streaming._read_stream_response(response, None)
 
         self.assertEqual(result, "检查完成")
+
+    def test_keepalive_fields_and_empty_data_are_ignored(self):
+        lines = [
+            "id: 1",
+            "retry: 500",
+            ": heartbeat",
+            "event: message",
+            "data: ",
+            'data: {"choices":[{"delta":{"content":"检查完成"}},{"finish_reason":"length"}]}',
+            "data: [DONE]",
+        ]
+        self.assertEqual(streaming._read_stream_lines(lines, None), "检查完成")
+
+    def test_other_choices_cannot_confirm_a_truncated_first_answer(self):
+        lines = [
+            'data: {"choices":[{"delta":{"content":"部分"}},{"finish_reason":"stop"}]}'
+        ]
+        with self.assertRaises(llm.LLMIncompleteResponseError):
+            streaming._read_stream_lines(lines, None)
+
+    def test_repeated_text_cutoff_matches_window_similarity_threshold(self):
+        for size in streaming._REPEAT_WINDOW_SIZES:
+            left = "a" * size
+            for differences in (0, size // 10, size // 10 + 1, size):
+                right = "x" * differences + "a" * (size - differences)
+                self.assertEqual(
+                    streaming._matches_window(left, right),
+                    (size - differences) / size >= 0.9,
+                )
 
     def test_invalid_choice_shape_is_a_protocol_error_with_or_without_recording(self):
         for choices in ({"unexpected": "value"}, [None], "text", True):
@@ -767,7 +798,9 @@ class LLMResponseParsingTest(unittest.TestCase):
                         lines=["data: " + json.dumps({"choices": choices})]
                     )
                     with self.assertRaisesRegex(llm.LLMError, "choices"):
-                        llm._read_stream_response(response, None, on_output=recording)
+                        streaming._read_stream_response(
+                            response, None, on_output=recording
+                        )
 
     def test_cancel_closes_streaming_response_and_stops_retry(self):
         class BlockingResponse(FakeResponse):
@@ -849,7 +882,7 @@ class LLMResponseParsingTest(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(llm.LLMError, "OpenAI Chat Completions"):
-            llm._read_stream_response(response, None)
+            streaming._read_stream_response(response, None)
 
     def test_reports_reasoning_without_content(self):
         response = FakeResponse(
@@ -861,7 +894,7 @@ class LLMResponseParsingTest(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(llm.LLMError, "reasoning_content"):
-            llm._read_stream_response(response, None)
+            streaming._read_stream_response(response, None)
 
     def test_stops_reasoning_only_stream_when_budget_is_exceeded(self):
         consumed = []
@@ -877,11 +910,11 @@ class LLMResponseParsingTest(unittest.TestCase):
 
         response = FakeResponse(lines=lines())
         with (
-            patch.object(llm, "_REASONING_ONLY_CHUNK_LIMIT", 2),
-            patch.object(llm, "_REASONING_ONLY_CHAR_LIMIT", 10_000),
+            patch.object(streaming, "_REASONING_ONLY_CHUNK_LIMIT", 2),
+            patch.object(streaming, "_REASONING_ONLY_CHAR_LIMIT", 10_000),
             self.assertRaisesRegex(llm.LLMError, "已提前终止本次流式响应"),
         ):
-            llm._read_stream_response(response, None)
+            streaming._read_stream_response(response, None)
 
         self.assertEqual(len(consumed), 2)
 
@@ -895,10 +928,10 @@ class LLMResponseParsingTest(unittest.TestCase):
         )
 
         with (
-            patch.object(llm, "_REASONING_ONLY_CHUNK_LIMIT", 1),
-            patch.object(llm, "_REASONING_ONLY_CHAR_LIMIT", 1),
+            patch.object(streaming, "_REASONING_ONLY_CHUNK_LIMIT", 1),
+            patch.object(streaming, "_REASONING_ONLY_CHAR_LIMIT", 1),
         ):
-            result = llm._read_stream_response(response, None)
+            result = streaming._read_stream_response(response, None)
 
         self.assertEqual(result, "正文")
 
@@ -916,12 +949,14 @@ class LLMResponseParsingTest(unittest.TestCase):
 
         response = FakeResponse(lines=lines())
         with (
-            patch.object(llm, "_DISABLED_THINKING_REASONING_ONLY_CHUNK_LIMIT", 2),
-            patch.object(llm, "_DISABLED_THINKING_REASONING_ONLY_CHAR_LIMIT", 10_000),
-            self.assertLogs("app.models.client", level="WARNING") as logs,
+            patch.object(streaming, "_DISABLED_THINKING_REASONING_ONLY_CHUNK_LIMIT", 2),
+            patch.object(
+                streaming, "_DISABLED_THINKING_REASONING_ONLY_CHAR_LIMIT", 10_000
+            ),
+            self.assertLogs("app.models", level="WARNING") as logs,
             self.assertRaisesRegex(llm.LLMError, "忽略了关闭思考设置"),
         ):
-            llm._read_stream_response(response, None, thinking_disabled=True)
+            streaming._read_stream_response(response, None, thinking_disabled=True)
 
         self.assertEqual(len(consumed), 2)
         joined_logs = "\n".join(logs.output)
@@ -938,10 +973,12 @@ class LLMResponseParsingTest(unittest.TestCase):
         )
 
         with (
-            patch.object(llm, "_DISABLED_THINKING_REASONING_ONLY_CHUNK_LIMIT", 1),
-            patch.object(llm, "_DISABLED_THINKING_REASONING_ONLY_CHAR_LIMIT", 1),
+            patch.object(streaming, "_DISABLED_THINKING_REASONING_ONLY_CHUNK_LIMIT", 1),
+            patch.object(streaming, "_DISABLED_THINKING_REASONING_ONLY_CHAR_LIMIT", 1),
         ):
-            result = llm._read_stream_response(response, None, thinking_disabled=True)
+            result = streaming._read_stream_response(
+                response, None, thinking_disabled=True
+            )
 
         self.assertEqual(result, "正文")
 
@@ -953,7 +990,7 @@ class LLMResponseParsingTest(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(llm.LLMError, "model not found"):
-            llm._read_stream_response(response, None)
+            streaming._read_stream_response(response, None)
 
     def test_raises_service_error_from_success_false_json(self):
         response = FakeResponse(
@@ -963,7 +1000,7 @@ class LLMResponseParsingTest(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(llm.LLMError, "模型调用超时"):
-            llm._read_stream_response(response, None)
+            streaming._read_stream_response(response, None)
 
     def test_reports_provider_capacity_error_from_http_error_body(self):
         body = {
@@ -979,7 +1016,7 @@ class LLMResponseParsingTest(unittest.TestCase):
         )
 
         with self.assertRaises(llm.LLMError) as context:
-            llm._read_stream_response(response, None)
+            streaming._read_stream_response(response, None)
         message = str(context.exception)
         self.assertIn("模型服务繁忙或触发限流", message)
         self.assertIn("降低系统同时执行任务数", message)
@@ -990,7 +1027,7 @@ class LLMResponseParsingTest(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(llm.LLMError, "模型服务返回 400：invalid model"):
-            llm._read_stream_response(response, None)
+            streaming._read_stream_response(response, None)
 
     def test_retries_stream_when_stream_has_no_content(self):
         fake_session = FakeSession(
@@ -1085,7 +1122,7 @@ class LLMResponseParsingTest(unittest.TestCase):
 
         with (
             patch.object(llm.requests, "Session", return_value=fake_session),
-            patch.object(llm, "_MAX_STREAM_CONTENT_CHARS", 20),
+            patch.object(streaming, "_MAX_STREAM_CONTENT_CHARS", 20),
         ):
             with self.assertRaisesRegex(llm.LLMError, "超过字符上限"):
                 llm.run_check(
@@ -1121,7 +1158,7 @@ class LLMResponseParsingTest(unittest.TestCase):
         with (
             patch.object(llm.requests, "Session", return_value=fake_session),
             patch.object(llm.time, "sleep") as sleep,
-            self.assertLogs("app.models.client", level="WARNING") as logs,
+            self.assertLogs("app.models", level="WARNING") as logs,
         ):
             result = llm.run_check(
                 api_base="https://llm.example.test/v1/chat/completions",
@@ -1168,8 +1205,10 @@ class LLMResponseParsingTest(unittest.TestCase):
 
         with (
             patch.object(llm.requests, "Session", return_value=fake_session),
-            patch.object(llm, "_DISABLED_THINKING_REASONING_ONLY_CHUNK_LIMIT", 2),
-            patch.object(llm, "_DISABLED_THINKING_REASONING_ONLY_CHAR_LIMIT", 10_000),
+            patch.object(streaming, "_DISABLED_THINKING_REASONING_ONLY_CHUNK_LIMIT", 2),
+            patch.object(
+                streaming, "_DISABLED_THINKING_REASONING_ONLY_CHAR_LIMIT", 10_000
+            ),
             patch.object(llm.time, "sleep") as sleep,
         ):
             result = llm.run_check(
@@ -1272,7 +1311,7 @@ class LLMResponseParsingTest(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(llm.LLMError, "reasoning"):
-            llm._read_stream_response(response, None)
+            streaming._read_stream_response(response, None)
 
     def test_reads_plain_stream_chunks_without_data_prefix(self):
         response = FakeResponse(
@@ -1283,7 +1322,7 @@ class LLMResponseParsingTest(unittest.TestCase):
             ).splitlines()
         )
 
-        result = llm._read_stream_response(response, None)
+        result = streaming._read_stream_response(response, None)
 
         self.assertEqual(result, "检查完成")
 
@@ -1676,7 +1715,7 @@ class LLMResponseParsingTest(unittest.TestCase):
                 batch_index=1,
                 batch_count=2,
                 issue_output_limit=33,
-                output_contract=llm.MULTIMODAL_OUTPUT_CONTRACT_MULTI_CHECK,
+                output_contract=MULTIMODAL_OUTPUT_CONTRACT_MULTI_CHECK,
             )
 
         self.assertEqual(result, "图文检查完成")
@@ -1750,7 +1789,7 @@ class LLMResponseParsingTest(unittest.TestCase):
 
         with (
             patch.object(llm.requests, "Session", return_value=fake_session),
-            self.assertLogs("app.models.client", level="INFO") as logs,
+            self.assertLogs("app.models", level="INFO") as logs,
         ):
             result = llm.run_check(
                 api_base="http://example.test/v1/chat/completions",

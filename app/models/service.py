@@ -1,7 +1,7 @@
 import json
 
-from app.models.client import normalize_reasoning_effort
 from app.models.endpoints import normalize_chat_completions_endpoint
+from app.models.payloads import normalize_reasoning_effort
 from app.persistence.connection import get_db, now_text
 
 PROVIDER_TIMEOUT_DEFAULT = 600

@@ -160,3 +160,13 @@ def record_model_progress():
     transfer = _active.get()
     if transfer is not None:
         transfer.progress()
+
+
+def _force_utf8_response(response):
+    response.encoding = "utf-8"
+
+
+def _close_response(response):
+    close = getattr(response, "close", None)
+    if close:
+        close()

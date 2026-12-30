@@ -2,7 +2,7 @@
 
 import json
 
-from app.models.client import LLMError, LLMIncompleteResponseError
+from app.models.errors import LLMError, LLMIncompleteResponseError
 from app.reporting.items import _result_report_items
 from app.reporting.rounds import build_round_result
 from app.tasks.runtime.report_validation import parse_check_report

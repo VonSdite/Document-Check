@@ -34,13 +34,13 @@ ASGI 适配器在每个 WSGI 请求线程内创建独立 Flask 应用上下文�
 
 报告准备阶段按 `source_items` 的轮次和归一化条目序号核对原始来源，在可完整还原的字段上选取同一来源的完整简洁描述、影响和建议。判定分歧优先使用待确认来源，建议目标冲突时展示复核提示；各轮版本按相同文本归组并保留来源标签。简洁表述作为展示元数据供页面、跨检查项概览、HTML 和 Excel 使用，合并匹配、抑制规则、条目标识和复核继续使用完整字段。`tests/test_round_presentation.py` 验证来源定位、条件保留、数值分歧、完整字段回退及归组稳定性，路由测试覆盖页面和导出。
 
-`models/client.py` 校验模型响应的结束信号，正常流式响应接受 `[DONE]` 或 `finish_reason=stop`，完整消息响应兼容省略结束标记。异常结束原因通过 `LLMIncompleteResponseError` 携带部分正文，自动重试仍失败时保留该正文。`tasks/runtime/report_validation.py` 为单轮与多轮提供完整 JSON 和条目结构校验，单轮兼容完整文本报告。单轮失败记录 `output_incomplete` 和具体错误，报告展示可恢复的完整条目；多轮失败保存原始回复，成功轮次继续参与合并。
+`models/streaming.py` 按首个候选答案解析响应，校验结束信号。正常流式响应接受 `[DONE]` 或 `finish_reason=stop`，完整消息响应兼容省略结束标记。异常结束原因通过 `LLMIncompleteResponseError` 携带部分正文，自动重试仍失败时保留该正文。`tasks/runtime/report_validation.py` 为单轮与多轮提供完整 JSON 和条目结构校验，单轮兼容完整文本报告。单轮失败记录 `output_incomplete` 和具体错误，报告展示可恢复的完整条目；多轮失败保存原始回复，成功轮次继续参与合并。
 
 `LLMError.retryable` 标识模型错误是否可自动重试。HTTP 408、409、425、429 和临时 5xx 错误、连接中断及超时最多重试两次；HTTP 501、505、511、其他 4xx、确定的请求配置错误及证书校验失败直接返回。HTTP 错误体和 HTTP 200 服务错误中的类型、错误码及明确错误消息共同识别鉴权、模型、参数、上下文及余额或配额等永久性错误；业务包装层的数字 `code` 保持业务含义。参数兼容回退先调整请求，永久性错误再停止原请求的自动重试及当前检查项的后续轮次。部分正文随错误保留，手动重试补跑失败和未执行轮次。`tests/test_llm_retries.py` 覆盖请求次数、等待、兼容回退、临时错误恢复及多模态入口，轮次测试验证任务状态和手动补跑。
 
 `models/session_pool.py` 按目标服务、代理和证书校验策略复用会话，每池有 16 个独占槽位。生成请求按读取超时等待槽位，连通性测试按连接超时等待。排队时每 0.1 秒检查取消与鉴权失败信号。创建失败归还槽位，归还会话时清空 Cookie。空闲池按最近访问顺序保留至多 64 个，活跃请求持有的池持续可用。
 
-`models/timeouts.py` 为模型生成、连通性测试和模型列表拉取统一构造 Requests 的 `(connect_timeout, read_timeout)`：连接等待上限为 10 秒，并尊重调用方更短的超时；读取等待使用 `request_timeout`，模型生成默认 600 秒。读取超时包含等待响应头和流式数据间隔，持续收到数据时请求可以超过该时长。日志和错误信息区分连接与读取超时，临时超时沿用有界重试。回归验证各模型入口、重试请求及模型管理请求的两类超时参数。
+`models/timeouts.py` 为模型生成、连通性测试和模型列表拉取统一构造 Requests 的 `(connect_timeout, read_timeout)`：连接等待上限为 10 秒，并尊重调用方更短的超时；读取等待使用 `request_timeout`，模型生成默认 600 秒。`models/transport.py` 将每次请求绑定到自己的连接，取消和超时可以中断等待响应头、读取响应体的线程。收到正文或推理内容时刷新等待期限，保活注释单独到来时沿用当前期限。日志和错误信息区分连接与读取超时，临时超时沿用有界重试。回归验证各模型入口、重试请求及模型管理请求的两类超时参数。
 
 `persistence/schema.py` 在初始化时一次性将所有提供商的读取超时统一设为 600 秒，覆盖所有用户及启用、停用状态。完成标记与配置更新共用保存点，失败时一并回滚，并发启动仅执行一次。后续启动保留用户调整，任务快照持续使用提交时的读取超时。
 
@@ -137,7 +137,7 @@ HTTP 请求、会话、页面渲染和跳转由 `web` 与认证适配器负责�
 - `TaskSubmission` 承载文件列表、方案标识、检查项、模型选择和提交令牌。`submit_document_task` 等提交服务返回 `SubmissionResult`，Web 层将消息和任务类型转换为提示与页面跳转。
 - `identity.models.UserIdentity` 是独立的身份数据类型。模型查询显式接收用户主体，任务提交使用身份快照保存归属信息。
 - `identity/permissions.py` 定义五项可分配管理权限；`persistence/permissions.py` 登记用户并保存授权，`web/auth.py` 在每个请求检查管理能力和任务范围。系统设置与用户授权使用独立的超级管理员登录。具体边界见 [用户权限](permissions.md)。
-- `models.service` 管理提供商与模型配置，`models.client` 管理模型协议请求，`models.discovery` 管理模型列表发现。
+- `models.service` 管理提供商与模型配置，`models.discovery` 管理模型列表发现。模型请求由 `models.client` 组织，`payloads` 负责提供商参数，`prompt_templates` 维护输出契约，`provider_errors` 识别错误与重试条件，`streaming` 校验流式输出。`session_pool` 管理会话额度，`transport` 负责单次连接等待和中断。
 - `reporting.reviews.update_report_item_review(task, data)` 接收复核数据，`reporting.excel.build_report_workbook(task)` 返回工作簿内容；下载响应由 `web.reports` 构造。
 - `reporting.statistics.refresh_stale_report_stats_batch()` 在后台应用上下文中运行。监督器直接调用报告模块。
 - `documents.extraction` 按文件类型分派，具体格式由 `pdf.py`、`docx.py`、`spreadsheets.py` 和 `markup.py` 实现。

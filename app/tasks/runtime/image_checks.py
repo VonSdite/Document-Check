@@ -5,8 +5,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from app.contracts.records import row_value
 from app.infrastructure.network import outbound_network_config
-from app.models.client import MULTIMODAL_OUTPUT_CONTRACT_MULTI_CHECK
 from app.models.document_input import validate_model_input
+from app.models.prompt_templates import MULTIMODAL_OUTPUT_CONTRACT_MULTI_CHECK
 from app.persistence.connection import get_db
 from app.tasks.activity import (
     finish_check_activity,

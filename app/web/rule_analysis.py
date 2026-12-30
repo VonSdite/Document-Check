@@ -7,7 +7,8 @@ import time
 from flask import current_app, jsonify, request, url_for
 
 from app.infrastructure.network import outbound_network_config
-from app.models.client import LLMError, run_rule_analysis
+from app.models.client import run_rule_analysis
+from app.models.errors import LLMError
 from app.models.service import _find_enabled_model, get_enabled_models
 from app.persistence.connection import get_db, now_text
 from app.tasks.rule_analysis import SYSTEM, parse_report, prepare

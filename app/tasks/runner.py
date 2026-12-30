@@ -52,8 +52,9 @@ from app.documents.extraction.common import DocumentReadError
 from app.documents.images import image_items_from_meta
 from app.documents.text_semantics import strip_script_markers
 from app.infrastructure.network import outbound_network_config
-from app.models.client import LLMError, LLMIncompleteResponseError, run_check
+from app.models.client import run_check
 from app.models.document_input import compact_model_document_text
+from app.models.errors import LLMError, LLMIncompleteResponseError
 from app.persistence.connection import get_db, now_text
 from app.persistence.settings import get_bool_setting, get_int_setting
 from app.reporting.items import _result_report_items

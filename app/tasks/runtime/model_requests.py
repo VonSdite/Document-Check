@@ -4,7 +4,7 @@ import logging
 import threading
 import time
 
-from app.models.client import LLMError
+from app.models.errors import LLMError
 
 logger = logging.getLogger(__name__)
 

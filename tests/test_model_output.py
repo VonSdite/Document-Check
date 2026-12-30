@@ -9,6 +9,7 @@ from unittest.mock import patch
 from flask import Flask
 
 from app.models import client as llm
+from app.models import streaming
 from app.tasks.model_output import (
     ModelOutputRecorder,
     model_output_path,
@@ -356,6 +357,6 @@ class ModelOutputTest(unittest.TestCase):
                 consumed += 1
                 yield 'data: {"choices":[{"delta":{"reasoning_content":"a"}}]}'
 
-        with self.assertRaises(llm._ReasoningOnlyResponseError):
-            llm._read_stream_lines(lines(), None)
+        with self.assertRaises(streaming._ReasoningOnlyResponseError):
+            streaming._read_stream_lines(lines(), None)
         self.assertEqual(consumed, 64000)
