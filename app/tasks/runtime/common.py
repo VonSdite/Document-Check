@@ -4,7 +4,7 @@ from app.contracts.limits import (
     DEFAULT_ISSUE_OUTPUT_LIMIT,
     normalize_issue_output_limit,
 )
-from app.persistence.settings import get_setting
+from app.persistence.settings import get_int_setting
 
 STREAM_SNAPSHOT_INTERVAL_SECONDS = 5.0
 STREAM_SNAPSHOT_MIN_CHAR_GROWTH = 256
@@ -75,18 +75,8 @@ def _document_meta(raw: str | None) -> dict:
 
 def _issue_output_limit() -> int:
     return normalize_issue_output_limit(
-        _int_setting("issue_output_limit", DEFAULT_ISSUE_OUTPUT_LIMIT)
+        get_int_setting("issue_output_limit", DEFAULT_ISSUE_OUTPUT_LIMIT)
     )
-
-
-def _int_setting(key: str, default: int) -> int:
-    value = get_setting(key, default)
-    if value is None:
-        return default
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _ordered_results(

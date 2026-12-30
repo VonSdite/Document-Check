@@ -237,7 +237,8 @@ app/                              Python 命名空间包
     auth.py                       认证路由与权限
     task_routes.py                用户与管理员任务路由、页面及操作入口
     models.py                     模型配置请求适配
-    settings.py                   系统设置
+    settings.py                   检查方案、检查项与误报规则
+    runtime_settings.py           运行参数、文件缓存及 IP 标记
     overview.py                   管理概览
     task_lists.py                 分页列表与状态响应
     task_queries.py               范围校验与任务按需读取

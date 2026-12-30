@@ -1,12 +1,10 @@
 import json
 import unicodedata
 import uuid
-from ipaddress import ip_address
 
 from flask import (
     Response,
     abort,
-    current_app,
     flash,
     redirect,
     render_template,
@@ -22,11 +20,6 @@ from app.checks.catalog import (
     _next_check_item_sort_order,
     _reorder_check_items,
 )
-from app.contracts.limits import (
-    MAX_DOCUMENT_CHECK_ROUNDS,
-    MAX_ISSUE_OUTPUT_LIMIT,
-    normalize_issue_output_limit,
-)
 from app.contracts.task_types import (
     CONSISTENCY_TASK_TYPE,
     DOCUMENT_TASK_TYPE,
@@ -36,18 +29,14 @@ from app.contracts.task_types import (
     VIDEO_TASK_TYPE,
     task_type_label,
 )
-from app.documents.images import DEFAULT_PDF_PAGE_IMAGE_MAX_PAGES
 from app.documents.skill_packages import (
     load_skill_package,
     skill_archive_path,
     skill_metadata,
     store_skill_package,
 )
-from app.infrastructure.config import save_network_config
-from app.infrastructure.network import suppress_insecure_request_warning
 from app.persistence.check_item_pool import (
     LOCAL_CHECK_CODES,
-    document_check_pool,
     profile_check_ids,
     save_profile_check_items,
 )
@@ -61,26 +50,12 @@ from app.persistence.defaults import (
     default_check_item_codes,
     reset_default_check_item_prompt,
 )
-from app.persistence.settings import (
-    document_check_round_settings,
-    get_bool_setting,
-    get_setting,
-    set_ip_username,
-    set_setting,
-)
 from app.reporting.suppression import (
     VERIFIED_RULE_SQL,
     enable_suppression_rule,
     refresh_suppression_reviews,
     suppression_evidence,
 )
-from app.tasks.files import _int_setting
-from app.tasks.runtime.artifacts import (
-    cleanup_task_file_cache,
-    task_file_cache_snapshot,
-    task_file_cache_snapshot_async,
-)
-from app.tasks.submission import _consistency_task_title
 from app.web.auth import (
     _current_user_identity,
     _ip_username_management_enabled,
@@ -89,73 +64,40 @@ from app.web.auth import (
     is_superadmin,
     permission_required,
 )
-from app.web.common import _max_task_processes, _wants_json_response
-from app.web.constants import (
-    CHECK_ITEM_CONCURRENCY_DEFAULT,
-    ISSUE_OUTPUT_LIMIT_DEFAULT,
-    TASK_FILE_RETENTION_DAYS_DEFAULT,
-)
+from app.web.common import _wants_json_response
 from app.web.rule_analysis import register_rule_analysis
+from app.web.runtime_settings import (
+    RUNTIME_ACTIONS,
+    change_runtime_settings,
+    ip_settings_page,
+    register_task_cache_routes,
+    runtime_settings_context,
+)
 from app.web.task_lists import _bounded_page, _page_arg, _pagination, _per_page_arg
 
 
 def register_settings_routes(app):
     admin_prefix = app.config["ADMIN_URL"]
     register_rule_analysis(app, _analysis_scope)
+    register_task_cache_routes(app)
 
     @app.route(f"{admin_prefix}/prompts", methods=["GET", "POST"])
     @admin_required
     def admin_prompts():
         return redirect(_settings_url())
 
-    @app.get(f"{admin_prefix}/settings/task-cache")
-    @admin_required
-    def admin_task_file_cache():
-        app = current_app._get_current_object()
-        if request.args.get("background") == "1":
-            snapshot, ready = task_file_cache_snapshot_async(app)
-        else:
-            snapshot = task_file_cache_snapshot(app)
-            ready = True
-        items = []
-        for item in snapshot["items"]:
-            row = dict(item)
-            if row["task_type"] in {
-                CONSISTENCY_TASK_TYPE,
-                LANGUAGE_CONSISTENCY_TASK_TYPE,
-            }:
-                row["title"] = _consistency_task_title(row)
-            else:
-                row["title"] = str(row["original_filename"] or f"任务 #{row['id']}")
-            row["task_type_label"] = task_type_label(row["task_type"])
-            row["report_url"] = url_for("admin_task_detail", task_id=row["id"])
-            row.pop("document_meta_json", None)
-            items.append(row)
-        snapshot["items"] = items
-        snapshot["ready"] = ready
-        return snapshot
-
-    @app.post(f"{admin_prefix}/settings/task-cache/cleanup")
-    @admin_required
-    def admin_cleanup_task_file_cache():
-        data = request.get_json(silent=True)
-        if not isinstance(data, dict) or not isinstance(data.get("task_ids"), list):
-            return {"ok": False, "error": "请选择需要清理的任务。"}, 400
-        task_ids = []
-        for value in data["task_ids"]:
-            try:
-                task_id = int(value)
-            except (TypeError, ValueError):
-                continue
-            if task_id > 0 and task_id not in task_ids:
-                task_ids.append(task_id)
-        if not task_ids:
-            return {"ok": False, "error": "请选择需要清理的任务。"}, 400
-        return {"ok": True, **cleanup_task_file_cache(current_app, task_ids)}
-
     @app.route(f"{admin_prefix}/settings", methods=["GET", "POST"])
     @admin_required
     def admin_settings():
+        if request.method == "POST":
+            action = request.form.get("action", "concurrency")
+            if action in RUNTIME_ACTIONS:
+                return change_runtime_settings(action)
+        elif (
+            request.args.get("tab", "").strip() == "ip_users"
+            and _ip_username_management_enabled()
+        ):
+            return ip_settings_page()
         return settings_response()
 
     @app.route(f"{admin_prefix}/rules", methods=["GET", "POST"])
@@ -294,145 +236,6 @@ def register_settings_routes(app):
             action = request.form.get("action", "concurrency")
             if rules_only and action not in rule_actions:
                 abort(403, description="运行设置仅限超级管理员修改。")
-            if action == "concurrency":
-                try:
-                    global_concurrency = int(
-                        request.form.get("global_concurrency", "3")
-                    )
-                    user_concurrency = max(
-                        1, int(request.form.get("user_concurrency", "1"))
-                    )
-                    check_item_concurrency = max(
-                        1,
-                        int(
-                            request.form.get(
-                                "check_item_concurrency",
-                                str(CHECK_ITEM_CONCURRENCY_DEFAULT),
-                            )
-                        ),
-                    )
-                    image_page_check_max_pages = max(
-                        1,
-                        int(
-                            request.form.get(
-                                "image_page_check_max_pages",
-                                str(DEFAULT_PDF_PAGE_IMAGE_MAX_PAGES),
-                            )
-                        ),
-                    )
-                    issue_output_limit = normalize_issue_output_limit(
-                        int(
-                            request.form.get(
-                                "issue_output_limit", str(ISSUE_OUTPUT_LIMIT_DEFAULT)
-                            )
-                        )
-                    )
-                    task_file_retention_days = max(
-                        0,
-                        int(
-                            request.form.get(
-                                "task_file_retention_days",
-                                str(TASK_FILE_RETENTION_DAYS_DEFAULT),
-                            )
-                        ),
-                    )
-                    round_settings = document_check_round_settings()
-                    document_check_rounds = int(
-                        request.form.get(
-                            "document_check_rounds", round_settings["default"]
-                        )
-                    )
-                    document_check_max_rounds = int(
-                        request.form.get(
-                            "document_check_max_rounds", round_settings["maximum"]
-                        )
-                    )
-                except ValueError:
-                    flash(
-                        "任务设置必须是整数，任务文件保留天数可为 0，其余必须为正整数。",
-                        "error",
-                    )
-                    return redirect(_settings_url())
-                max_task_processes = _max_task_processes()
-                if (
-                    not 1
-                    <= document_check_rounds
-                    <= document_check_max_rounds
-                    <= MAX_DOCUMENT_CHECK_ROUNDS
-                ):
-                    flash(
-                        f"单文档检查轮数需满足：1 ≤ 默认轮数 ≤ 最大轮数 ≤ {MAX_DOCUMENT_CHECK_ROUNDS}。",
-                        "error",
-                    )
-                    return redirect(_settings_url())
-                if not 1 <= global_concurrency <= max_task_processes:
-                    flash(
-                        f"系统同时执行任务数必须在 1 到 {max_task_processes} 之间。",
-                        "error",
-                    )
-                    return redirect(_settings_url())
-                set_setting("global_concurrency", global_concurrency)
-                set_setting("user_concurrency", user_concurrency)
-                set_setting("check_item_concurrency", check_item_concurrency)
-                set_setting("image_page_check_max_pages", image_page_check_max_pages)
-                set_setting("issue_output_limit", issue_output_limit)
-                set_setting("task_file_retention_days", task_file_retention_days)
-                set_setting("document_check_rounds", document_check_rounds)
-                set_setting("document_check_max_rounds", document_check_max_rounds)
-                flash("任务设置已保存。", "success")
-                return redirect(_settings_url())
-
-            if action == "diagnostics":
-                llm_stream_trace_enabled = (
-                    request.form.get("llm_stream_trace_enabled") == "on"
-                )
-                set_setting("llm_stream_trace_enabled", llm_stream_trace_enabled)
-                if _wants_json_response():
-                    return {"llm_stream_trace_enabled": llm_stream_trace_enabled}
-                flash("定位日志设置已保存。", "success")
-                return redirect(_settings_url())
-
-            if action == "network":
-                proxy_mode = request.form.get("proxy_mode", "direct")
-                proxy = request.form.get("proxy", "")
-                if proxy_mode == "custom" and not str(proxy or "").strip():
-                    flash("自定义代理模式需要填写代理地址。", "error")
-                    return redirect(_settings_url())
-                network = save_network_config(
-                    current_app.config["ROOT_DIR"],
-                    {
-                        "proxy_mode": proxy_mode,
-                        "proxy": proxy,
-                        "ssl_verify": request.form.get("ssl_verify") == "on",
-                    },
-                )
-                refresh = current_app.extensions.get("refresh_network")
-                if refresh:
-                    refresh()
-                else:
-                    current_app.config["NETWORK"] = network
-                    suppress_insecure_request_warning(network["ssl_verify"])
-                flash("系统出站网络配置已保存。", "success")
-                return redirect(_settings_url())
-
-            if action == "ip_username":
-                if not _ip_username_management_enabled():
-                    abort(404)
-                ip = request.form.get("ip", "").strip()
-                username = request.form.get("username", "").strip()
-                if not _valid_ip(ip):
-                    if _wants_json_response():
-                        return {"ok": False, "error": "请输入有效的 IP 地址。"}, 400
-                    flash("请输入有效的 IP 地址。", "error")
-                    return redirect(url_for("admin_settings", tab="ip_users"))
-                set_ip_username(ip, username)
-                if _wants_json_response():
-                    return {"ok": True, "ip": ip, "username": username}
-                flash(
-                    "IP 用户名已保存。" if username else "IP 用户名已清除。", "success"
-                )
-                return redirect(url_for("admin_settings", tab="ip_users"))
-
             if action == "report_suppression_rule":
                 rule_id = request.form.get("rule_id", "")
                 operation = request.form.get("operation", "")
@@ -704,7 +507,6 @@ def register_settings_routes(app):
             for group in check_item_groups
             if group["task_type"] in allowed_task_types
         ]
-        settings_tab = "general" if rules_only else _settings_tab()
         (
             report_suppression_keyword,
             report_suppression_status,
@@ -724,43 +526,13 @@ def register_settings_routes(app):
             can_analyze_rules=is_superadmin(),
             profiles=check_profiles() if rules_only else [],
             selected_profile=dict(profile) if profile else {},
-            pool_items=document_check_pool(db) if rules_only else [],
+            pool_items=check_item_groups[0]["items"] if rules_only else [],
             selected_pool_ids=profile_check_ids(profile_id) if rules_only else set(),
             rules_tab="items" if request.args.get("tab") == "items" else "profiles",
             rules_only=rules_only,
             active_nav="rules" if rules_only else "settings",
             check_item_groups=check_item_groups,
-            global_concurrency=min(
-                _max_task_processes(),
-                max(1, _int_setting("global_concurrency", 3)),
-            ),
-            max_task_processes=_max_task_processes(),
-            user_concurrency=get_setting("user_concurrency", 1),
-            check_item_concurrency=get_setting(
-                "check_item_concurrency", CHECK_ITEM_CONCURRENCY_DEFAULT
-            ),
-            image_page_check_max_pages=get_setting(
-                "image_page_check_max_pages", DEFAULT_PDF_PAGE_IMAGE_MAX_PAGES
-            ),
-            issue_output_limit=get_setting(
-                "issue_output_limit", ISSUE_OUTPUT_LIMIT_DEFAULT
-            ),
-            max_issue_output_limit=MAX_ISSUE_OUTPUT_LIMIT,
-            document_round_settings=document_check_round_settings(),
-            max_document_check_rounds=MAX_DOCUMENT_CHECK_ROUNDS,
-            task_file_retention_days=get_setting(
-                "task_file_retention_days", TASK_FILE_RETENTION_DAYS_DEFAULT
-            ),
-            network=current_app.config["NETWORK"],
-            llm_stream_trace_enabled=get_bool_setting(
-                "llm_stream_trace_enabled", False
-            ),
-            settings_tab=settings_tab,
-            ip_username_management_enabled=not rules_only
-            and _ip_username_management_enabled(),
-            ip_username_rows=_ip_username_rows()
-            if not rules_only and _ip_username_management_enabled()
-            else [],
+            **({} if rules_only else runtime_settings_context()),
             report_suppression_rules=report_suppression_rules,
             report_suppression_pagination=report_suppression_pagination,
             report_suppression_keyword=report_suppression_keyword,
@@ -1011,53 +783,6 @@ def _parse_report_suppression_item_json(raw: str | None) -> dict:
     except json.JSONDecodeError:
         return {}
     return value if isinstance(value, dict) else {}
-
-
-def _settings_tab() -> str:
-    tab = request.args.get("tab", "general").strip()
-    if tab == "ip_users" and _ip_username_management_enabled():
-        return tab
-    return "general"
-
-
-def _valid_ip(value: str) -> bool:
-    try:
-        ip_address(str(value or "").strip())
-    except ValueError:
-        return False
-    return True
-
-
-def _ip_username_rows():
-    return (
-        get_db()
-        .execute(
-            """
-        WITH known_ips AS (
-            SELECT ip
-            FROM tasks
-            WHERE ip IS NOT NULL
-              AND ip != ''
-              AND instr(COALESCE(owner_subject, 'ip:' || ip), 'ip:') = 1
-            UNION
-            SELECT ip FROM ip_usernames
-        )
-        SELECT
-            k.ip,
-            COALESCE(u.username, '') AS username,
-            COUNT(t.id) AS task_count,
-            MAX(t.created_at) AS last_task_at
-        FROM known_ips k
-        LEFT JOIN ip_usernames u ON u.ip = k.ip
-        LEFT JOIN tasks t
-            ON t.ip = k.ip
-           AND instr(COALESCE(t.owner_subject, 'ip:' || t.ip), 'ip:') = 1
-        GROUP BY k.ip, u.username
-        ORDER BY COALESCE(MAX(t.created_at), '') DESC, k.ip ASC
-        """
-        )
-        .fetchall()
-    )
 
 
 def _settings_endpoint():

@@ -34,7 +34,7 @@ from app.infrastructure.files import remove_directory_tree
 from app.models.document_input import compact_model_document_text, validate_model_input
 from app.persistence.check_item_pool import LOCAL_CHECK_CODES
 from app.persistence.connection import now_text
-from app.persistence.settings import get_setting
+from app.persistence.settings import get_int_setting
 from app.tasks.runtime.artifacts import _path_is_relative_to, _task_image_folder
 from app.tasks.runtime.state import TaskCanceled
 
@@ -57,16 +57,6 @@ def _document_meta(raw: str | None) -> dict:
     except json.JSONDecodeError:
         return {}
     return value if isinstance(value, dict) else {}
-
-
-def _int_setting(key: str, default: int) -> int:
-    value = get_setting(key, default)
-    if value is None:
-        return default
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _prepare_task_inputs(
@@ -218,7 +208,7 @@ def _prepare_image_task_inputs(
             source_filename=task["original_filename"],
             max_pages=max(
                 1,
-                _int_setting(
+                get_int_setting(
                     "image_page_check_max_pages", DEFAULT_PDF_PAGE_IMAGE_MAX_PAGES
                 ),
             ),

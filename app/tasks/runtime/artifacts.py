@@ -17,7 +17,7 @@ from app.infrastructure.files import (
     remove_empty_directory as cleanup_remove_empty_directory,
 )
 from app.persistence.connection import get_db, now_text
-from app.persistence.settings import get_setting
+from app.persistence.settings import get_int_setting
 from app.tasks.files import TaskFilesBusy, task_file_guard
 from app.tasks.model_output import model_output_path
 
@@ -42,16 +42,6 @@ def _task_value(task, key: str):
     return None
 
 
-def _int_setting(key: str, default: int) -> int:
-    value = get_setting(key, default)
-    if value is None:
-        return default
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
-
-
 def _task_image_folder(app) -> Path:
     configured = app.config.get("IMAGE_FOLDER")
     if configured:
@@ -61,7 +51,7 @@ def _task_image_folder(app) -> Path:
 
 def cleanup_expired_task_files(app) -> int:
     retention_days = _task_file_retention_days()
-    if retention_days <= 0:
+    if retention_days <= 0 or retention_days >= datetime.now().toordinal():
         return 0
 
     cutoff = (datetime.now() - timedelta(days=retention_days)).strftime(
@@ -340,7 +330,7 @@ def _clean_finished_task(app, task_id, cutoff):
 
 def _task_file_retention_days() -> int:
     return max(
-        0, _int_setting("task_file_retention_days", DEFAULT_TASK_FILE_RETENTION_DAYS)
+        0, get_int_setting("task_file_retention_days", DEFAULT_TASK_FILE_RETENTION_DAYS)
     )
 
 

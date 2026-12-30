@@ -55,7 +55,7 @@ from app.infrastructure.network import outbound_network_config
 from app.models.client import LLMError, LLMIncompleteResponseError, run_check
 from app.models.document_input import compact_model_document_text
 from app.persistence.connection import get_db, now_text
-from app.persistence.settings import get_bool_setting
+from app.persistence.settings import get_bool_setting, get_int_setting
 from app.reporting.items import _result_report_items
 from app.tasks.activity import (
     CHECK_CANCELED_MESSAGE,
@@ -75,7 +75,6 @@ from app.tasks.runtime.common import (
     STREAM_SNAPSHOT_MIN_CHAR_GROWTH,
     _check_results_from_json,
     _document_meta,
-    _int_setting,
     _issue_output_limit,
     _merge_check_results,
     _task_value,
@@ -186,7 +185,7 @@ class TaskRunner:
                     )
                 max_workers = max(
                     1,
-                    _int_setting(
+                    get_int_setting(
                         "check_item_concurrency", DEFAULT_CHECK_ITEM_CONCURRENCY
                     ),
                 )

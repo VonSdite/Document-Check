@@ -10,7 +10,7 @@ import portalocker
 import psutil
 
 from app.persistence.connection import get_db, now_text
-from app.persistence.settings import get_setting
+from app.persistence.settings import get_int_setting
 from app.tasks.activity import activity_key
 from app.tasks.processes import (
     TaskProcess,
@@ -266,9 +266,9 @@ class TaskSupervisor:
 
             global_limit = min(
                 self.max_processes,
-                max(1, _setting_int("global_concurrency", 3)),
+                max(1, get_int_setting("global_concurrency", 3)),
             )
-            user_limit = max(1, _setting_int("user_concurrency", 1))
+            user_limit = max(1, get_int_setting("user_concurrency", 1))
             running_total = db.execute(
                 "SELECT COUNT(*) AS total FROM tasks WHERE status IN ('running', 'canceling')"
                 + managed_clause,
@@ -657,13 +657,6 @@ def _process_is_alive(process) -> bool:
     if callable(poll):
         return poll() is None
     return process.is_alive()
-
-
-def _setting_int(key: str, default: int) -> int:
-    try:
-        return int(get_setting(key, default))
-    except (TypeError, ValueError):
-        return default
 
 
 def _recover_owned_task(

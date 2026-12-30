@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ProcessPoolExecutor
@@ -17,6 +18,9 @@ from app.infrastructure.network import (
     outbound_network_config,
     register_network_refresh,
 )
+from app.persistence.connection import close_db, get_db
+from app.persistence.settings import get_setting, set_setting, set_settings
+from tests import test_routes as fixtures
 
 
 class ConfigConcurrencyTest(unittest.TestCase):
@@ -91,3 +95,61 @@ class ConfigConcurrencyTest(unittest.TestCase):
     def test_access_url_formats_ipv6_and_wildcard(self):
         self.assertEqual(access_urls("::1", 5432), ["http://[::1]:5432"])
         self.assertEqual(access_urls("::", 5432), ["http://[::1]:5432"])
+
+
+class RuntimeSettingsTest(unittest.TestCase):
+    def setUp(self):
+        case = fixtures.AdminSettingsRouteTest()
+        case.setUp()
+        self.addCleanup(case.tearDown)
+        self.app = case.app
+        self.app.teardown_appcontext(close_db)
+        self.client = case.client
+
+    def test_write_failure_keeps_all_previous_limits(self):
+        with self.app.app_context():
+            db = get_db()
+            db.execute(
+                "CREATE TRIGGER fail_limit BEFORE UPDATE ON settings "
+                "WHEN NEW.key='user_concurrency' BEGIN SELECT RAISE(ABORT, 'test failure'); END"
+            )
+            with self.assertRaises(sqlite3.IntegrityError):
+                set_settings({"global_concurrency": 4, "user_concurrency": 2})
+            self.assertFalse(db.in_transaction)
+            self.assertEqual(get_setting("global_concurrency"), 3)
+            self.assertEqual(get_setting("user_concurrency"), 1)
+
+    def test_partial_settings_post_keeps_other_values_and_rejects_bad_limits(self):
+        with self.app.app_context():
+            set_setting("user_concurrency", 2)
+        self.client.post(
+            "/admin/settings",
+            data={"action": "concurrency", "document_check_rounds": 2},
+        )
+        self.client.post(
+            "/admin/settings",
+            data={
+                "action": "concurrency",
+                "user_concurrency": -1,
+                "global_concurrency": 4,
+            },
+        )
+        with self.app.app_context():
+            self.assertEqual(get_setting("document_check_rounds"), 2)
+            self.assertEqual(get_setting("user_concurrency"), 2)
+            self.assertEqual(get_setting("global_concurrency"), 3)
+
+    def test_ip_page_only_reads_its_own_section(self):
+        with (
+            patch(
+                "app.web.settings._report_suppression_rule_rows",
+                side_effect=AssertionError("多余的误报查询"),
+            ),
+            patch(
+                "app.web.settings._check_items_for_task_type",
+                side_effect=AssertionError("多余的检查项查询"),
+            ),
+        ):
+            page = self.client.get("/admin/settings?tab=ip_users")
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("设置 IP 显示名称", page.text)

@@ -5,7 +5,7 @@ from app.contracts.limits import (
     MAX_DOCUMENT_CHECK_ROUNDS,
     normalize_check_rounds,
 )
-from app.persistence.connection import get_db, now_text
+from app.persistence.connection import get_db, now_text, savepoint
 from app.persistence.permissions import register_subject
 
 
@@ -15,28 +15,51 @@ def delete_task_record(db, task_id: int):
     return db.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
 
 
+def set_settings(values: dict):
+    """一次提交相关设置，读取者始终看到完整的一组值。"""
+    now = now_text()
+    rows = [
+        (key, json.dumps(value, ensure_ascii=False), now)
+        for key, value in values.items()
+    ]
+    with savepoint(get_db()) as db:
+        db.executemany(
+            """
+            INSERT INTO settings(key, value, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            rows,
+        )
+
+
 def set_setting(key: str, value):
-    db = get_db()
-    db.execute(
-        """
-        INSERT INTO settings(key, value, updated_at)
-        VALUES (?, ?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-        """,
-        (key, json.dumps(value, ensure_ascii=False), now_text()),
-    )
-    db.commit()
+    set_settings({key: value})
+
+
+def get_settings(defaults: dict):
+    values = defaults.copy()
+    if defaults:
+        placeholders = ",".join("?" for _ in defaults)
+        for row in get_db().execute(
+            f"SELECT key, value FROM settings WHERE key IN ({placeholders})",
+            tuple(defaults),
+        ):
+            try:
+                values[row["key"]] = json.loads(row["value"])
+            except (TypeError, json.JSONDecodeError):
+                continue
+    return values
 
 
 def get_setting(key: str, default=None):
-    row = (
-        get_db().execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
-    )
-    if row is None:
-        return default
+    return get_settings({key: default})[key]
+
+
+def get_int_setting(key: str, default: int) -> int:
     try:
-        return json.loads(row["value"])
-    except json.JSONDecodeError:
+        return int(get_setting(key, default))
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
@@ -55,16 +78,23 @@ def get_bool_setting(key: str, default: bool = False) -> bool:
     return default
 
 
-def document_check_round_settings() -> dict[str, int]:
+def document_check_round_settings(values=None) -> dict[str, int]:
+    if values is None:
+        values = get_settings(
+            {
+                "document_check_max_rounds": MAX_DOCUMENT_CHECK_ROUNDS,
+                "document_check_rounds": DEFAULT_DOCUMENT_CHECK_ROUNDS,
+            }
+        )
     maximum = normalize_check_rounds(
-        get_setting("document_check_max_rounds", MAX_DOCUMENT_CHECK_ROUNDS),
+        values["document_check_max_rounds"],
         default=MAX_DOCUMENT_CHECK_ROUNDS,
         maximum=MAX_DOCUMENT_CHECK_ROUNDS,
     )
     return {
         "maximum": maximum,
         "default": normalize_check_rounds(
-            get_setting("document_check_rounds", DEFAULT_DOCUMENT_CHECK_ROUNDS),
+            values["document_check_rounds"],
             default=min(DEFAULT_DOCUMENT_CHECK_ROUNDS, maximum),
             maximum=maximum,
         ),

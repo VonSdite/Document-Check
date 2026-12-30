@@ -7,7 +7,7 @@ from app.documents.images import (
     page_numbers_from_image_item,
     page_sections_from_document_text,
 )
-from app.tasks.runtime.common import _int_setting
+from app.persistence.settings import get_int_setting
 
 DEFAULT_IMAGE_CHECK_BATCH_SIZE = 4
 MAX_IMAGE_CHECK_BATCH_SIZE = 4
@@ -21,7 +21,7 @@ def _image_check_batch_size() -> int:
         1,
         min(
             MAX_IMAGE_CHECK_BATCH_SIZE,
-            _int_setting("image_check_batch_size", DEFAULT_IMAGE_CHECK_BATCH_SIZE),
+            get_int_setting("image_check_batch_size", DEFAULT_IMAGE_CHECK_BATCH_SIZE),
         ),
     )
 

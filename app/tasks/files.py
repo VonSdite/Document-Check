@@ -20,7 +20,6 @@ from app.documents.images import (
 )
 from app.infrastructure.files import remove_file
 from app.persistence.connection import now_text
-from app.persistence.settings import get_setting
 from app.tasks.model_output import model_output_path
 
 logger = logging.getLogger(__name__)
@@ -148,16 +147,6 @@ def _image_folder() -> Path:
     if configured:
         return Path(configured)
     return default_image_folder(current_app.config["UPLOAD_FOLDER"])
-
-
-def _int_setting(key: str, default: int) -> int:
-    value = get_setting(key, default)
-    if value is None:
-        return default
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _clean_upload_filename(filename: str, file_type: str) -> str:
