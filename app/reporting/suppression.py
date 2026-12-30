@@ -3,7 +3,7 @@
 import json
 from contextlib import contextmanager
 
-from app.persistence.connection import get_db, now_text
+from app.persistence.connection import get_db, now_text, savepoint
 
 REVIEW_MIGRATION_KEY = "report_suppression_final_review_v1"
 VERIFIED_RULE_SQL = """EXISTS (
@@ -15,18 +15,11 @@ VERIFIED_RULE_SQL = """EXISTS (
 
 @contextmanager
 def _write_scope():
-    db = get_db()
-    db.execute("SAVEPOINT suppression_reviews")
-    try:
+    with savepoint(get_db()) as db:
         db.execute(
             "UPDATE report_suppression_reviews SET is_current = is_current WHERE 0"
         )
         yield db
-    except Exception:
-        db.execute("ROLLBACK TO suppression_reviews")
-        raise
-    finally:
-        db.execute("RELEASE suppression_reviews")
 
 
 def record_confirmed_suppression(task, result, item, state):

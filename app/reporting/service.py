@@ -26,7 +26,7 @@ from app.contracts.task_types import (
     document_groups_from_meta,
 )
 from app.persistence.check_item_pool import task_check_code_aliases
-from app.persistence.connection import get_db, now_text
+from app.persistence.connection import get_db, now_text, savepoint
 from app.reporting.constants import (
     MEDIA_REPORT_ITEM_DETAIL_FIELDS,
     MEDIA_REPORT_ITEM_FIELDS,
@@ -80,19 +80,24 @@ def _parse_report_suppression_item_json(raw: str | None) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def _write_task_report_stat_rows(cache_rows: list[tuple], *, commit=True) -> None:
+def _write_task_report_stat_rows(cache_rows: list[tuple], *, sources=None) -> None:
     if not cache_rows:
         return
-    db = get_db()
-    db.executemany(
-        """
+    # 后台统计在事务外计算。仅为仍对应原报告的任务发布结果，精确区分同秒更新。
+    guard = ""
+    if sources is not None:
+        guard = "FROM tasks t WHERE t.id=? AND t.updated_at=? AND t.result_json IS ?"
+        cache_rows = [(*row, row[0], row[1], sources[row[0]]) for row in cache_rows]
+    with savepoint(get_db()) as db:
+        db.executemany(
+            f"""
             INSERT INTO task_report_stats(
                 task_id, source_updated_at, suppression_version,
                 issue_count, suggestion_count, non_issue_count,
                 accepted_count, rejected_count, suppressed_count,
                 reviewed_item_count, pending_review_item_count, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? {guard}
             ON CONFLICT(task_id) DO UPDATE SET
                 source_updated_at = excluded.source_updated_at,
                 suppression_version = excluded.suppression_version,
@@ -106,14 +111,12 @@ def _write_task_report_stat_rows(cache_rows: list[tuple], *, commit=True) -> Non
                 pending_review_item_count = excluded.pending_review_item_count,
                 updated_at = excluded.updated_at
         """,
-        cache_rows,
-    )
-    if commit:
-        db.commit()
+            cache_rows,
+        )
 
 
 def _cache_prepared_task_report_stats(
-    task, prepared_results: list[dict], source_updated_at: str, *, commit=True
+    task, prepared_results: list[dict], source_updated_at: str
 ) -> None:
     task_type = str(task["task_type"] or DOCUMENT_TASK_TYPE)
     suppression_version = _report_suppression_versions({task_type}).get(
@@ -130,7 +133,6 @@ def _cache_prepared_task_report_stats(
                 now_text(),
             )
         ],
-        commit=commit,
     )
 
 
@@ -542,8 +544,7 @@ def _record_report_suppression_hits(task_id, results):
         )
         for (rule_id, code, item_id), item in hits.items()
     ]
-    db.execute("SAVEPOINT suppression_hits")
-    try:
+    with savepoint(db):
         counts = {}
         for rule_id, code, item_id, payload in pending:
             inserted = db.execute(
@@ -561,11 +562,6 @@ def _record_report_suppression_hits(task_id, results):
             "UPDATE report_suppression_rules SET hit_count = hit_count + ?, last_hit_at = ? WHERE id = ?",
             [(count, now, rule_id) for rule_id, count in counts.items()],
         )
-    except Exception:
-        db.execute("ROLLBACK TO suppression_hits")
-        raise
-    finally:
-        db.execute("RELEASE suppression_hits")
 
 
 def _maybe_create_report_suppression_candidate(
@@ -1752,7 +1748,7 @@ def _save_reviewed_results(task, results):
         profile_id=task["check_profile_id"],
         check_code_aliases=task_check_code_aliases(task),
     )
-    _cache_prepared_task_report_stats(task, prepared, updated, commit=False)
+    _cache_prepared_task_report_stats(task, prepared, updated)
     return prepared
 
 

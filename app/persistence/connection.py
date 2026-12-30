@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime
 
 from flask import current_app, g
@@ -24,3 +25,16 @@ def close_db(_error=None):
     db = g.pop("db", None)
     if db is not None:
         db.close()
+
+
+@contextmanager
+def savepoint(db):
+    """原子提交一组语句，已有外层事务时由调用方决定最终提交。"""
+    db.execute("SAVEPOINT document_check_write")
+    try:
+        yield db
+    except BaseException:
+        db.execute("ROLLBACK TO document_check_write")
+        raise
+    finally:
+        db.execute("RELEASE document_check_write")

@@ -211,4 +211,6 @@ def _refresh_stat_ids(task_ids: list[int], versions: dict[str, str]) -> None:
                 now_text(),
             )
         )
-    _write_task_report_stat_rows(cache_rows)
+    _write_task_report_stat_rows(
+        cache_rows, sources={row["id"]: row["result_json"] for row in rows}
+    )

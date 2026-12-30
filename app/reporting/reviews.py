@@ -3,6 +3,7 @@
 import hashlib
 import json
 from contextlib import contextmanager
+from itertools import batched
 
 from app.checks.report_filters import report_filter_reason, review_filter_scope
 from app.contracts.task_types import (
@@ -10,7 +11,7 @@ from app.contracts.task_types import (
     DOCUMENT_TASK_TYPE,
     LANGUAGE_CONSISTENCY_TASK_TYPE,
 )
-from app.persistence.connection import get_db, now_text
+from app.persistence.connection import get_db, now_text, savepoint
 from app.reporting.constants import (
     REPORT_ITEM_FIELDS,
     REPORT_ITEM_TYPES,
@@ -79,20 +80,33 @@ def item_fingerprint(item):
 
 
 def review_events(task_id):
+    return _review_histories([task_id]).get(task_id, {})
+
+
+def _review_histories(task_ids, *, progress_only=False):
+    columns = (
+        "id, task_id, result_code, item_id, stage, decision, initial_review_id, item_hash, acceptance_json"
+        if progress_only
+        else "*"
+    )
+    placeholders = ",".join("?" for _ in task_ids)
     rows = get_db().execute(
-        "SELECT * FROM report_review_events WHERE task_id = ? ORDER BY id", (task_id,)
+        f"SELECT {columns} FROM report_review_events WHERE task_id IN ({placeholders}) ORDER BY id",
+        task_ids,
     )
     grouped = {}
     for row in rows:
         event = dict(row)
         event["acceptance"] = json.loads(event["acceptance_json"])
-        event["item"] = json.loads(event["item_json"])
-        event["decision_label"] = (
-            FINAL_DECISIONS.get(event["decision"], event["decision"])
-            if event["stage"] == "final"
-            else event["acceptance"]["acceptance_label"]
-        )
-        grouped.setdefault((event["result_code"], event["item_id"]), []).append(event)
+        if not progress_only:
+            event["item"] = json.loads(event["item_json"])
+            event["decision_label"] = (
+                FINAL_DECISIONS.get(event["decision"], event["decision"])
+                if event["stage"] == "final"
+                else event["acceptance"]["acceptance_label"]
+            )
+        key = (event["result_code"], event["item_id"])
+        grouped.setdefault(event["task_id"], {}).setdefault(key, []).append(event)
     return grouped
 
 
@@ -183,12 +197,11 @@ def review_context(task, *, history=None):
             ):
                 continue
             current_keys.add((code, item["id"]))
-            item.update(_normalize_report_acceptance(acceptances.get(item["id"])))
+            acceptance = _normalize_report_acceptance(acceptances.get(item["id"]))
+            item.update(acceptance)
             item["type_label"] = REPORT_ITEM_TYPES[item["type"]]
             item["review"] = item_review_state(
-                item,
-                _normalize_report_acceptance(acceptances.get(item["id"])),
-                history.get((code, item["id"]), []),
+                item, acceptance, history.get((code, item["id"]), [])
             )
             counts["total"] += 1
             counts["initial_count"] += int(item["review"]["initial"] is not None)
@@ -312,45 +325,80 @@ def final_review_progress(task_ids, *, refresh=True):
     missing = (
         [task_id for task_id in task_ids if task_id not in cached] if refresh else []
     )
-    for task_id in missing:
-        # 短事务保证报告版本、审核记录与缓存属于同一个数据库快照。
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            task = db.execute(
-                "SELECT id, task_type, status, result_json FROM tasks WHERE id = ?",
-                (task_id,),
-            ).fetchone()
-            if task is None:
-                continue
-            cached[task_id] = _write_final_review_progress(task)
+    for batch in batched(missing, 16):
+        cached.update(_refresh_final_review_batch(batch))
     return {task_id: present_progress(counts) for task_id, counts in cached.items()}
 
 
-def _write_final_review_progress(task):
-    counts = review_context(task)["progress"]
-    get_db().execute(
-        "INSERT OR REPLACE INTO task_final_review_stats "
-        "(task_id, total, initial_count, required_count, confirmed, returned, deferred, pending, status, preparation_version) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            task["id"],
-            *(
-                counts[k]
-                for k in (
-                    "total",
-                    "initial_count",
-                    "required_count",
-                    "confirmed",
-                    "returned",
-                    "deferred",
-                    "pending",
-                    "status",
-                )
-            ),
-            REPORT_STATS_PREPARATION_VERSION,
+def _refresh_final_review_batch(task_ids):
+    """在写锁外批量计算，发布时同时核对任务结果和最近的审核事件。"""
+    db = get_db()
+    progress = {}
+    for _ in range(2):
+        placeholders = ",".join("?" for _ in task_ids)
+        tasks = db.execute(
+            f"SELECT id, task_type, status, result_json FROM tasks WHERE id IN ({placeholders})",
+            task_ids,
+        ).fetchall()
+        histories = _review_histories(task_ids, progress_only=True)
+        prepared = []
+        for task in tasks:
+            task_id = task["id"]
+            context = review_context(task, history=histories.get(task_id, {}))
+            progress[task_id] = context["progress"]
+            prepared.append((task, context["progress"], int(context["review_version"])))
+        changed = []
+        with savepoint(db):
+            for task, counts, version in prepared:
+                if not _store_final_progress(task, counts, version):
+                    changed.append(task["id"])
+        if not changed:
+            break
+        task_ids = changed
+    return progress
+
+
+def _store_final_progress(task, counts, version=None):
+    params = (
+        task["id"],
+        *(
+            counts[k]
+            for k in (
+                "total",
+                "initial_count",
+                "required_count",
+                "confirmed",
+                "returned",
+                "deferred",
+                "pending",
+                "status",
+            )
         ),
+        REPORT_STATS_PREPARATION_VERSION,
     )
-    return counts
+    guard = ""
+    if version is not None:
+        guard = (
+            " FROM tasks t WHERE t.id=? AND t.task_type IS ? AND t.status=? AND t.result_json IS ? "
+            "AND (SELECT COALESCE(MAX(id),0) FROM report_review_events WHERE task_id=t.id) = ?"
+        )
+        params += (
+            task["id"],
+            task["task_type"],
+            task["status"],
+            task["result_json"],
+            version,
+        )
+    return (
+        get_db()
+        .execute(
+            "INSERT OR REPLACE INTO task_final_review_stats "
+            "(task_id, total, initial_count, required_count, confirmed, returned, deferred, pending, status, preparation_version) "
+            "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?" + guard,
+            params,
+        )
+        .rowcount
+    )
 
 
 @contextmanager
@@ -370,7 +418,7 @@ def review_transaction(task_id):
             "SELECT id, task_type, status, result_json FROM tasks WHERE id = ?",
             (task_id,),
         ).fetchone()
-        _write_final_review_progress(updated_task)
+        _store_final_progress(updated_task, review_context(updated_task)["progress"])
 
 
 def saved_review_state(result, item, history):
