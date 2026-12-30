@@ -19,8 +19,6 @@ from app.tasks.runtime.common import (
     STREAM_SNAPSHOT_INTERVAL_SECONDS,
     STREAM_SNAPSHOT_MIN_CHAR_GROWTH,
     _issue_output_limit,
-    _merge_check_results,
-    _ordered_results,
     _task_value,
 )
 from app.tasks.runtime.image_evidence import coverage, image_report, resource_inputs
@@ -39,14 +37,12 @@ from app.tasks.runtime.multimodal_protocol import (
     _split_combined_check_output,
     _unresolved_check_codes,
 )
+from app.tasks.runtime.snapshots import TaskSnapshots
 from app.tasks.runtime.state import (
     TaskCanceled,
     _cancel_requested,
-    _progress_heartbeat,
-    _save_intermediate_results,
     _task_claim_token,
     _task_flag,
-    _update_progress,
 )
 
 logger = logging.getLogger(__name__)
@@ -105,62 +101,18 @@ def _run_image_check_items_concurrently(
         raise RuntimeError("没有可检查的 PDF 页面截图或图片资源")
     total_units = max(1, sum(max(1, len(group["batches"])) for group in groups))
     completed_units = 0
-    completed_by_code: dict[str, dict] = {}
-    partial_by_code: dict[str, dict] = {}
-    base_results = list(base_results or [])
+    snapshots = TaskSnapshots(app, task, check_items, base_results)
     incomplete_codes: set[str] = set()
-    result_lock = threading.Lock()
-    save_lock = threading.Lock()
     cancel_event = cancel_event or threading.Event()
-    heartbeat_stop = threading.Event()
-    heartbeat = threading.Thread(
-        target=_progress_heartbeat,
-        args=(
-            app,
-            task_id,
-            heartbeat_stop,
-            5,
-            89,
-            task["request_timeout"],
-            claim_token,
-        ),
-        daemon=True,
-        name=f"task-image-heartbeat-{task_id}",
-    )
-    with save_lock:
-        db = get_db()
-        if base_results:
-            _save_intermediate_results(
-                db,
-                task_id,
-                base_results,
-                f"正在重试 {total} 个未完成检查项。",
-                5,
-                claim_token,
-            )
-        else:
-            _update_progress(db, task_id, 5, claim_token)
-    heartbeat.start()
-
-    def save_snapshot(db, summary: str, progress: int):
-        with result_lock:
-            current_results = _ordered_results(
-                check_items, completed_by_code, partial_by_code
-            )
-            snapshot = _merge_check_results(base_results, current_results)
-        with save_lock:
-            _save_intermediate_results(
-                db, task_id, snapshot, summary, progress, claim_token
-            )
 
     def current_progress() -> int:
-        with result_lock:
+        with snapshots.lock:
             units = completed_units
         return 5 + int(units / total_units * 85)
 
     def mark_unit_completed() -> int:
         nonlocal completed_units
-        with result_lock:
+        with snapshots.lock:
             completed_units += 1
             return 5 + int(completed_units / total_units * 85)
 
@@ -218,7 +170,7 @@ def _run_image_check_items_concurrently(
                 if cancel_event.is_set() or _cancel_requested(db, task_id, claim_token):
                     raise TaskCanceled
 
-                with result_lock:
+                with snapshots.lock:
                     sections = (
                         _split_combined_check_output(content, items, fill_missing=False)
                         if content
@@ -234,7 +186,7 @@ def _run_image_check_items_concurrently(
                             manual_notes=manual_notes,
                         )
                         if result_text:
-                            partial_by_code[item["code"]] = {
+                            snapshots.partial[item["code"]] = {
                                 "code": item["code"],
                                 "name": item["name"],
                                 "result": result_text,
@@ -244,23 +196,23 @@ def _run_image_check_items_concurrently(
                             }
                             finished = batch_results_by_code[item["code"]]
                             if finished and not item_content:
-                                partial_by_code[item["code"]]["structured_report"] = (
+                                snapshots.partial[item["code"]]["structured_report"] = (
                                     image_report(finished, manual_notes)
                                 )
                         elif not batch_results_by_code[item["code"]]:
-                            partial_by_code.pop(item["code"], None)
+                            snapshots.partial.pop(item["code"], None)
 
                 last_stream_write = now
                 last_stream_chars = len(content)
-                save_snapshot(db, summary, current_progress())
+                snapshots.save(db, summary, current_progress())
 
             network = outbound_network_config()
             image_folder = _task_image_folder(app)
             if not batches:
                 progress = mark_unit_completed()
-                with result_lock:
+                with snapshots.lock:
                     for item in items:
-                        completed_by_code[item["code"]] = {
+                        snapshots.completed[item["code"]] = {
                             "code": item["code"],
                             "name": item["name"],
                             "image_coverage": coverage(group, []),
@@ -270,9 +222,9 @@ def _run_image_check_items_concurrently(
                                 manual_notes=manual_notes,
                             ),
                         }
-                        partial_by_code.pop(item["code"], None)
-                    completed_count = len(completed_by_code)
-                save_snapshot(
+                        snapshots.partial.pop(item["code"], None)
+                    completed_count = len(snapshots.completed)
+                snapshots.save(
                     db,
                     f"已完成 {completed_count}/{total} 个图片检查项，继续检查中。",
                     progress,
@@ -357,7 +309,7 @@ def _run_image_check_items_concurrently(
                         "check_canceled": ensure_active,
                     },
                 )
-                with result_lock:
+                with snapshots.lock:
                     incomplete_codes.update(_unresolved_check_codes(sections, items))
                 for item in items:
                     section = sections[item["code"]]
@@ -370,22 +322,17 @@ def _run_image_check_items_concurrently(
                             or _format_combined_json_result(item, section),
                         }
                     )
-                progress = mark_unit_completed()
+                mark_unit_completed()
                 save_partial(
                     None,
                     "",
                     f"已完成 {target_label}：{batch_index}/{batch_count} 个图文批次",
                     force=True,
                 )
-                save_snapshot(
-                    db,
-                    f"正在进行图片检查，已完成 {completed_units}/{total_units} 个图文批次。",
-                    progress,
-                )
 
-            with result_lock:
+            with snapshots.lock:
                 for item in items:
-                    completed_by_code[item["code"]] = {
+                    snapshots.completed[item["code"]] = {
                         "code": item["code"],
                         "name": item["name"],
                         "image_coverage": coverage(
@@ -400,9 +347,13 @@ def _run_image_check_items_concurrently(
                             manual_notes=manual_notes,
                         ),
                     }
-                    partial_by_code.pop(item["code"], None)
-                completed_count = len(completed_by_code)
-            save_snapshot(
+                    if item["code"] in incomplete_codes:
+                        snapshots.completed[item["code"]]["error"] = (
+                            "补偿后仍有图片批次缺少此检查项的结果。"
+                        )
+                    snapshots.partial.pop(item["code"], None)
+                completed_count = len(snapshots.completed)
+            snapshots.save(
                 db,
                 f"已完成 {completed_count}/{total} 个图片检查项，继续检查中。",
                 current_progress(),
@@ -431,23 +382,19 @@ def _run_image_check_items_concurrently(
     )
     futures = []
     try:
+        snapshots.start()
         futures = [
             executor.submit(run_group, index, group)
             for index, group in enumerate(groups, start=1)
         ]
         for future in as_completed(futures):
             future.result()
-        with result_lock:
-            ordered = _ordered_results(check_items, completed_by_code, {})
+        ordered = snapshots.ordered()
         if len(ordered) != total:
             raise RuntimeError("部分图文检查项未完成")
         if incomplete_codes:
             raise RuntimeError(
                 f"部分图片检查项补偿后仍未返回有效结果：{','.join(sorted(incomplete_codes))}"
-            )
-        for result in ordered:
-            finish_check_activity(
-                task_id, claim_token, result["code"], failed=bool(result.get("error"))
             )
         return ordered
     except Exception:
@@ -456,8 +403,7 @@ def _run_image_check_items_concurrently(
             future.cancel()
         raise
     finally:
-        heartbeat_stop.set()
-        heartbeat.join(timeout=2)
+        snapshots.close()
         executor.shutdown(wait=True, cancel_futures=True)
 
 

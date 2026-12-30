@@ -73,7 +73,8 @@ def run_document_rounds(
         previous_items = result["structured_report"]["items"]
         return result
 
-    on_update(snapshot())
+    latest = snapshot()
+    on_update(latest)
     for number in range(1, planned + 1):
         if number in retained:
             continue
@@ -82,6 +83,7 @@ def run_document_rounds(
             number, sum(entry.get("status") == "completed" for entry in rounds)
         )
         content = ""
+        stop = False
         try:
             content = run_round(number)
             report = parse_check_report(sanitize(content))
@@ -98,9 +100,7 @@ def run_document_rounds(
             if isinstance(exc, LLMError) and exc.authentication_failed:
                 failure["authentication_failed"] = True
             rounds.append(failure)
-            if isinstance(exc, LLMError) and not exc.retryable:
-                on_update(snapshot())
-                break
+            stop = isinstance(exc, LLMError) and not exc.retryable
         else:
             rounds.append(
                 {
@@ -110,8 +110,11 @@ def run_document_rounds(
                     "report": report,
                 }
             )
-        on_update(snapshot())
-    return snapshot()
+        latest = snapshot()
+        on_update(latest)
+        if stop:
+            break
+    return latest
 
 
 def _report_items(code, report):

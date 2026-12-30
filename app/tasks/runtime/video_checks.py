@@ -3,7 +3,6 @@ import logging
 import re
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from app.infrastructure.network import outbound_network_config
 from app.models.client import MULTIMODAL_OUTPUT_CONTRACT_MULTI_CHECK
@@ -21,8 +20,6 @@ from app.tasks.runtime.common import (
     STREAM_SNAPSHOT_INTERVAL_SECONDS,
     STREAM_SNAPSHOT_MIN_CHAR_GROWTH,
     _issue_output_limit,
-    _merge_check_results,
-    _ordered_results,
     _task_value,
 )
 from app.tasks.runtime.multimodal_common import (
@@ -41,20 +38,18 @@ from app.tasks.runtime.multimodal_protocol import (
     _split_combined_check_output,
     _unresolved_check_codes,
 )
+from app.tasks.runtime.snapshots import TaskSnapshots
 from app.tasks.runtime.state import (
     TaskCanceled,
     _cancel_requested,
-    _progress_heartbeat,
-    _save_intermediate_results,
     _task_claim_token,
     _task_flag,
-    _update_progress,
 )
 
 logger = logging.getLogger(__name__)
 
 
-def _run_video_check_items_concurrently(
+def run_video_checks(
     app,
     task,
     check_items: list[dict],
@@ -62,7 +57,6 @@ def _run_video_check_items_concurrently(
     document_text: str,
     *,
     document_meta: dict | None,
-    max_workers: int,
     stream_trace_enabled: bool,
     cancel_event: threading.Event | None = None,
     base_results: list[dict] | None = None,
@@ -87,62 +81,18 @@ def _run_video_check_items_concurrently(
     check_groups = _check_item_groups(check_items)
     total_units = max(1, len(batches) * max(1, len(check_groups)))
     completed_units = 0
-    completed_by_code: dict[str, dict] = {}
-    partial_by_code: dict[str, dict] = {}
-    base_results = list(base_results or [])
+    snapshots = TaskSnapshots(app, task, check_items, base_results)
     incomplete_codes: set[str] = set()
-    result_lock = threading.Lock()
-    save_lock = threading.Lock()
     cancel_event = cancel_event or threading.Event()
-    heartbeat_stop = threading.Event()
-    heartbeat = threading.Thread(
-        target=_progress_heartbeat,
-        args=(
-            app,
-            task_id,
-            heartbeat_stop,
-            5,
-            89,
-            task["request_timeout"],
-            claim_token,
-        ),
-        daemon=True,
-        name=f"task-video-heartbeat-{task_id}",
-    )
-    with save_lock:
-        db = get_db()
-        if base_results:
-            _save_intermediate_results(
-                db,
-                task_id,
-                base_results,
-                f"正在重试 {total} 个未完成检查项。",
-                5,
-                claim_token,
-            )
-        else:
-            _update_progress(db, task_id, 5, claim_token)
-    heartbeat.start()
-
-    def save_snapshot(db, summary: str, progress: int):
-        with result_lock:
-            current_results = _ordered_results(
-                check_items, completed_by_code, partial_by_code
-            )
-            snapshot = _merge_check_results(base_results, current_results)
-        with save_lock:
-            _save_intermediate_results(
-                db, task_id, snapshot, summary, progress, claim_token
-            )
 
     def current_progress() -> int:
-        with result_lock:
+        with snapshots.lock:
             units = completed_units
         return 5 + int(units / total_units * 85)
 
     def mark_unit_completed() -> int:
         nonlocal completed_units
-        with result_lock:
+        with snapshots.lock:
             completed_units += 1
             return 5 + int(completed_units / total_units * 85)
 
@@ -171,14 +121,14 @@ def _run_video_check_items_concurrently(
             image_folder = _task_image_folder(app)
             if not batches:
                 progress = mark_unit_completed()
-                with result_lock:
+                with snapshots.lock:
                     for item in check_items:
                         structured_report = _merge_video_batch_reports(
                             item["code"],
                             [],
                             skipped_frames=skipped_frames,
                         )
-                        completed_by_code[item["code"]] = {
+                        snapshots.completed[item["code"]] = {
                             "code": item["code"],
                             "name": item["name"],
                             "result": _format_multimodal_image_check_result(
@@ -189,9 +139,9 @@ def _run_video_check_items_concurrently(
                             "batch_reports": [],
                             "issue_output_limit": issue_output_limit,
                         }
-                        partial_by_code.pop(item["code"], None)
-                    completed_count = len(completed_by_code)
-                save_snapshot(
+                        snapshots.partial.pop(item["code"], None)
+                    completed_count = len(snapshots.completed)
+                snapshots.save(
                     db,
                     f"已完成 {completed_count}/{total} 个视频检查项。",
                     progress,
@@ -226,7 +176,7 @@ def _run_video_check_items_concurrently(
                     ):
                         raise TaskCanceled
 
-                    with result_lock:
+                    with snapshots.lock:
                         sections = (
                             _split_combined_check_output(
                                 content, items, fill_missing=False
@@ -243,17 +193,17 @@ def _run_video_check_items_concurrently(
                                 skipped_images=skipped_frames,
                             )
                             if result_text:
-                                partial_by_code[item["code"]] = {
+                                snapshots.partial[item["code"]] = {
                                     "code": item["code"],
                                     "name": item["name"],
                                     "result": result_text,
                                 }
                             elif not batch_results_by_code[item["code"]]:
-                                partial_by_code.pop(item["code"], None)
+                                snapshots.partial.pop(item["code"], None)
 
                     last_stream_write = now
                     last_stream_chars = len(content)
-                    save_snapshot(db, summary, current_progress())
+                    snapshots.save(db, summary, current_progress())
 
                 logger.info(
                     "任务视频多模态检查组开始 task_id=%s group=%s/%s checks=%s",
@@ -331,7 +281,7 @@ def _run_video_check_items_concurrently(
                             "check_canceled": ensure_active,
                         },
                     )
-                    with result_lock:
+                    with snapshots.lock:
                         incomplete_codes.update(
                             _unresolved_check_codes(sections, items)
                         )
@@ -350,20 +300,15 @@ def _run_video_check_items_concurrently(
                                 "structured_report": structured_report,
                             }
                         )
-                    progress = mark_unit_completed()
+                    mark_unit_completed()
                     save_partial(
                         None,
                         "",
                         f"已完成视频帧检查：检查组 {group_index}/{len(check_groups)}，批次 {batch_index}/{len(batches)}",
                         force=True,
                     )
-                    save_snapshot(
-                        db,
-                        f"正在进行视频检查，已完成 {completed_units}/{total_units} 个检查组批次。",
-                        progress,
-                    )
 
-                with result_lock:
+                with snapshots.lock:
                     for item in items:
                         batch_results = batch_results_by_code[item["code"]]
                         structured_report = _merge_video_batch_reports(
@@ -371,7 +316,7 @@ def _run_video_check_items_concurrently(
                             batch_results,
                             skipped_frames=skipped_frames,
                         )
-                        completed_by_code[item["code"]] = {
+                        snapshots.completed[item["code"]] = {
                             "code": item["code"],
                             "name": item["name"],
                             "result": _format_multimodal_image_check_result(
@@ -384,9 +329,13 @@ def _run_video_check_items_concurrently(
                             ),
                             "issue_output_limit": issue_output_limit,
                         }
-                        partial_by_code.pop(item["code"], None)
-                    completed_count = len(completed_by_code)
-                save_snapshot(
+                        if item["code"] in incomplete_codes:
+                            snapshots.completed[item["code"]]["error"] = (
+                                "补偿后仍有视频批次缺少此检查项的结果。"
+                            )
+                        snapshots.partial.pop(item["code"], None)
+                    completed_count = len(snapshots.completed)
+                snapshots.save(
                     db,
                     f"已完成 {completed_count}/{total} 个视频检查项。",
                     current_progress(),
@@ -409,16 +358,10 @@ def _run_video_check_items_concurrently(
                 len(batches),
             )
 
-    executor = ThreadPoolExecutor(
-        max_workers=1, thread_name_prefix=f"task-video-check-{task_id}"
-    )
-    futures = []
     try:
-        futures = [executor.submit(run_checks)]
-        for future in as_completed(futures):
-            future.result()
-        with result_lock:
-            ordered = _ordered_results(check_items, completed_by_code, {})
+        snapshots.start()
+        run_checks()
+        ordered = snapshots.ordered()
         if len(ordered) != total:
             raise RuntimeError("部分视频检查项未完成")
         if incomplete_codes:
@@ -430,15 +373,8 @@ def _run_video_check_items_concurrently(
                 task_id, claim_token, result["code"], failed=bool(result.get("error"))
             )
         return ordered
-    except Exception:
-        cancel_event.set()
-        for future in futures:
-            future.cancel()
-        raise
     finally:
-        heartbeat_stop.set()
-        heartbeat.join(timeout=2)
-        executor.shutdown(wait=True, cancel_futures=True)
+        snapshots.close()
 
 
 def _combined_video_check_prompt(check_items: list[dict]) -> str:

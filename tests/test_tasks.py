@@ -311,7 +311,7 @@ class TaskExecutionTest(unittest.TestCase):
     def test_pending_cancellation_and_retry_finish_queue_bookkeeping_while_busy(self):
         from app.tasks.activity import request_check_cancellation, task_activities
         from app.tasks.retries import request_check_retry
-        from app.tasks.runner import _save_intermediate_results, take_check_retries
+        from app.tasks.runner import take_check_retries
 
         checks = [
             {"id": 101, "code": "first", "name": "第一项", "prompt": "检查"},
@@ -361,7 +361,10 @@ class TaskExecutionTest(unittest.TestCase):
 
         with (
             patch("app.tasks.runner.run_check", side_effect=model),
-            patch("app.tasks.runner._save_intermediate_results", side_effect=save),
+            patch(
+                "app.tasks.runtime.snapshots._save_intermediate_results",
+                side_effect=save,
+            ),
             patch("app.tasks.runner.take_check_retries", side_effect=take),
         ):
             thread = Thread(target=run)

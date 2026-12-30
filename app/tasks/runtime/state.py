@@ -136,7 +136,7 @@ def _update_progress(db, task_id: int, progress: int, claim_token: str | None = 
     db.execute(
         """
         UPDATE tasks
-        SET progress = ?, updated_at = ?
+        SET progress = MAX(progress, ?), updated_at = ?
         WHERE id = ? AND status = 'running'
           AND (? IS NULL OR claim_token = ?)
         """,
@@ -153,53 +153,29 @@ def _save_intermediate_results(
     progress: int,
     claim_token: str | None = None,
 ):
-    updated_at = now_text()
-    db.execute(
-        """
-        UPDATE tasks
-        SET summary = ?,
-            progress = MAX(progress, ?),
-            updated_at = ?
-        WHERE id = ? AND status = 'running'
-          AND (? IS NULL OR claim_token = ?)
-        """,
-        (
-            summary,
-            progress,
-            updated_at,
-            task_id,
-            claim_token,
-            claim_token,
-        ),
-    )
-    db.execute(
-        """
-        INSERT INTO task_live_results(task_id, result_json, summary, progress, updated_at)
-        SELECT ?, ?, ?, ?, ?
-        WHERE EXISTS (
-            SELECT 1
-            FROM tasks
-            WHERE id = ? AND status = 'running'
-              AND (? IS NULL OR claim_token = ?)
+    payload = json.dumps(results, ensure_ascii=False)
+    version = datetime.now().isoformat(sep=" ", timespec="microseconds")
+    with db:
+        updated = db.execute(
+            """
+            UPDATE tasks SET summary = ?, progress = MAX(progress, ?), updated_at = ?
+            WHERE id = ? AND status = 'running' AND (? IS NULL OR claim_token = ?)
+            """,
+            (summary, progress, now_text(), task_id, claim_token, claim_token),
         )
-        ON CONFLICT(task_id) DO UPDATE SET
-            result_json = excluded.result_json,
-            summary = excluded.summary,
-            progress = MAX(task_live_results.progress, excluded.progress),
-            updated_at = excluded.updated_at
-        """,
-        (
-            task_id,
-            json.dumps(results, ensure_ascii=False),
-            summary,
-            progress,
-            updated_at,
-            task_id,
-            claim_token,
-            claim_token,
-        ),
-    )
-    db.commit()
+        if updated.rowcount:
+            db.execute(
+                """
+                INSERT INTO task_live_results(task_id, result_json, summary, progress, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(task_id) DO UPDATE SET
+                    result_json = excluded.result_json,
+                    summary = excluded.summary,
+                    progress = MAX(task_live_results.progress, excluded.progress),
+                    updated_at = excluded.updated_at
+                """,
+                (task_id, payload, summary, progress, version),
+            )
 
 
 def _progress_heartbeat(
@@ -249,7 +225,6 @@ def _mark_canceled(db, task_id: int, claim_token: str | None = None):
                 (SELECT summary FROM task_live_results WHERE task_id = tasks.id), summary
             ),
             api_key = NULL,
-            retry_check_codes_json = NULL,
             claim_token = NULL,
             lease_expires_at = NULL,
             updated_at = ?,
@@ -357,9 +332,11 @@ def _build_summary(results: list[dict]) -> str:
 
 def _check_result_failed(result: dict) -> bool:
     rounds = result.get("round_summary", {})
-    return bool(str(result.get("error") or "").strip()) or (
-        bool(rounds) and rounds.get("completed", 0) < rounds.get("planned", 0)
-    )
+    return bool(
+        result.get("execution_incomplete")
+        or result.get("canceled")
+        or str(result.get("error") or "").strip()
+    ) or (bool(rounds) and rounds.get("completed", 0) < rounds.get("planned", 0))
 
 
 def _failed_check_results(results: list[dict]) -> list[dict]:
