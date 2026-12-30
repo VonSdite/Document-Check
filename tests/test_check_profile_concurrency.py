@@ -3,6 +3,7 @@
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from unittest.mock import patch
 
 from bs4 import BeautifulSoup
 
@@ -138,3 +139,53 @@ class ProfileConcurrencyTest(unittest.TestCase):
             self.assertNotIn("prompt", query)
             self.assertNotIn("skill_package_json", query)
             self.assertNotIn("select *", query)
+
+    def test_check_item_edit_and_reset_detect_same_second_changes(self):
+        page = self.client.get("/admin/rules?tab=items")
+        soup = BeautifulSoup(page.text, "html.parser")
+        form = soup.select_one("[data-check-item-detail] form")
+        number = form.select_one("[name=item_id]")["value"]
+        version = form.select_one("[name=item_version]")["value"]
+        with self.app.app_context(), get_db() as db:
+            db.execute(
+                "UPDATE check_items SET prompt='另一页面更新' WHERE id=?", (number,)
+            )
+        for reset in ("0", "1"):
+            response = self.client.post(
+                "/admin/rules?tab=items",
+                data={
+                    "action": "prompt",
+                    "profile_id": "default",
+                    "item_id": number,
+                    "item_version": version,
+                    "reset_prompt": reset,
+                    "name": "旧页面",
+                    "prompt": "旧内容",
+                    "enabled": "on",
+                },
+                headers={"X-Requested-With": "fetch"},
+            )
+            self.assertEqual(response.status_code, 409)
+            self.assertIn("已被更新", response.get_json()["error"])
+        with self.app.app_context():
+            latest = (
+                get_db()
+                .execute("SELECT prompt FROM check_items WHERE id=?", (number,))
+                .fetchone()
+            )
+            self.assertEqual(latest[0], "另一页面更新")
+
+    def test_pool_tab_skips_suppression_and_profile_composition_reads(self):
+        with (
+            patch(
+                "app.web.settings.suppression_context",
+                side_effect=AssertionError("加载误报"),
+            ),
+            patch(
+                "app.web.settings.profile_pool_choices",
+                side_effect=AssertionError("加载方案勾选"),
+            ),
+        ):
+            response = self.client.get("/admin/rules?tab=items")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("data-check-item-table", response.text)

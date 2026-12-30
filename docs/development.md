@@ -223,6 +223,8 @@ Windows 和 Linux 使用相同的 Uvicorn 与 a2wsgi 依赖。默认单进程运
 
 ## 报告复核与统计
 
+管理设置由 `web/settings.py` 按页签组织。运行参数和文件清理位于 `web/runtime_settings.py`，检查项、排序及 Skill 包位于 `web/check_items.py`，误报规则及筛选范围位于 `web/suppression_rules.py`。页面保存方案时携带版本号，保存、重置和删除检查项时携带内容版本。写入期间核对当前状态，过期请求保留数据库中的新内容。排序只更新发生位次变化的检查项。
+
 `reporting/structured_json.py` 解析结构化回复并提取完整条目。`items.py` 归一化报告字段、标识与审核结论，`matching.py` 提供相似度、去重与展示排序。`review_state.py` 读取审核事件并计算条目状态，`suppression.py` 核对终审依据并处理误报命中。`service.py` 组合展示规则，`reviews.py` 负责审核写入与进度缓存，`statistics.py` 负责批量刷新和汇总统计。
 
 `checks/report_filters.py` 分别完整匹配影响和修改建议中的无需处理结论，以逻辑“或”返回 `no_action` 过滤原因。判定支持中英文字段及多轮合并值；建议中的条件、否定、疑问、摘录和附加修改要求保留各自含义，空建议本身作为缺省值处理。无独立字段结论时，描述和建议全部属于无需处理或适用检查范围内的补充说明也可返回过滤原因。`checks/guardrails.py` 在结构化报告中保留这些条目，并保存 `report_filter` 的规则版本、检查范围、条目序号和原因。任务结果也记录过滤审计，覆盖纯文本及多轮合并结果。多轮聚合保留无需处理条目，并与问题、建议分别归组；各轮来源和条目标识可继续用于复核。

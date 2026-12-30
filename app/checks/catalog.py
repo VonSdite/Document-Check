@@ -9,18 +9,6 @@ from app.persistence.check_item_pool import document_check_pool
 from app.persistence.connection import get_db, now_text
 
 
-def _check_item_task_type(value: str | None) -> str:
-    if value == CONSISTENCY_TASK_TYPE:
-        return CONSISTENCY_TASK_TYPE
-    if value == LANGUAGE_CONSISTENCY_TASK_TYPE:
-        return LANGUAGE_CONSISTENCY_TASK_TYPE
-    if value == IMAGE_TASK_TYPE:
-        return IMAGE_TASK_TYPE
-    if value == VIDEO_TASK_TYPE:
-        return VIDEO_TASK_TYPE
-    return DOCUMENT_TASK_TYPE
-
-
 def _check_item_code_prefix(task_type: str) -> str:
     if task_type == CONSISTENCY_TASK_TYPE:
         return "custom-consistency"

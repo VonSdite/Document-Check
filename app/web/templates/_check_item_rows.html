@@ -24,6 +24,7 @@
         {% if rules_only %}<input type="hidden" name="tab" value="items">{% endif %}
         <input type="hidden" name="action" value="delete_check_item">
           <input type="hidden" name="item_id" value="{{ item.id }}">
+          <input type="hidden" name="item_version" value="{{ item.item_version }}">
           <button class="check-item-delete-button" type="submit" data-confirm-click="确认删除该扩展检查项？已创建的历史任务报告不会被删除。" aria-label="删除扩展检查项：{{ item.name }}">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
               <path d="M3 6h18"></path>
@@ -50,6 +51,7 @@
         {% if rules_only %}<input type="hidden" name="tab" value="items">{% endif %}
         <input type="hidden" name="action" value="prompt">
         <input type="hidden" name="item_id" value="{{ item.id }}">
+        <input type="hidden" name="item_version" value="{{ item.item_version }}">
         <div class="form-grid">
           <label>检查项名称<input name="name" value="{{ item.name }}" required></label>
           <div class="form-field">

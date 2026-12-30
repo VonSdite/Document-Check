@@ -142,11 +142,11 @@ class RuntimeSettingsTest(unittest.TestCase):
     def test_ip_page_only_reads_its_own_section(self):
         with (
             patch(
-                "app.web.settings._report_suppression_rule_rows",
+                "app.web.suppression_rules._report_suppression_rule_rows",
                 side_effect=AssertionError("多余的误报查询"),
             ),
             patch(
-                "app.web.settings._check_items_for_task_type",
+                "app.web.check_items._check_items_for_task_type",
                 side_effect=AssertionError("多余的检查项查询"),
             ),
         ):
