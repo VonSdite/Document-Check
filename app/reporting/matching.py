@@ -2,6 +2,7 @@
 
 import re
 from difflib import SequenceMatcher
+from functools import cached_property
 
 from app.contracts.limits import normalize_issue_output_limit
 from app.reporting.constants import (
@@ -12,25 +13,51 @@ from app.reporting.constants import (
 from app.reporting.items import _normalize_report_evidence_refs
 
 
+class ReportDescription:
+    """单次匹配中共享规范文本、字符集合和候选规则的序列索引。"""
+
+    def __init__(self, value):
+        self.text = _normalize_report_description(value)
+
+    @cached_property
+    def characters(self):
+        return set(self.text)
+
+    @cached_property
+    def bigrams(self):
+        return _report_description_ngrams(self.text, 2)
+
+    @cached_property
+    def _matcher(self):
+        return SequenceMatcher(None, "", self.text)
+
+    def similarity(self, other: "ReportDescription", *, minimum: float = 0.0) -> float:
+        if not self.text or not other.text:
+            return 0.0
+        if self.text == other.text:
+            return 1.0
+        shorter, longer = sorted((self.text, other.text), key=len)
+        if len(shorter) >= 6 and shorter in longer:
+            return 0.95
+        if len(shorter) < 4:
+            return 0.0
+        score = max(
+            _report_description_dice(self.characters, other.characters) * 0.9,
+            _report_description_dice(self.bigrams, other.bigrams),
+        )
+        # 序列相似度的上界只用于排除无法改善当前最佳结果的候选。
+        bound = max(score, minimum)
+        if 2 * len(shorter) / (len(shorter) + len(longer)) <= bound:
+            return score
+        matcher = other._matcher
+        matcher.set_seq1(self.text)
+        if matcher.quick_ratio() <= bound:
+            return score
+        return max(score, matcher.ratio())
+
+
 def _report_description_similarity(left, right) -> float:
-    left_text = _normalize_report_description(left)
-    right_text = _normalize_report_description(right)
-    if not left_text or not right_text:
-        return 0.0
-    if left_text == right_text:
-        return 1.0
-    shorter, longer = sorted((left_text, right_text), key=len)
-    if len(shorter) >= 6 and shorter in longer:
-        return 0.95
-    if len(shorter) < 4:
-        return 0.0
-    sequence_score = SequenceMatcher(None, left_text, right_text).ratio()
-    character_score = _report_description_dice(set(left_text), set(right_text)) * 0.9
-    bigram_score = _report_description_dice(
-        _report_description_ngrams(left_text, 2),
-        _report_description_ngrams(right_text, 2),
-    )
-    return max(sequence_score, character_score, bigram_score)
+    return ReportDescription(left).similarity(ReportDescription(right))
 
 
 def _normalize_report_description(value) -> str:
@@ -96,7 +123,11 @@ def _merge_report_field_values(left, right) -> str:
     right_text = str(right or "").strip()
     if not left_text:
         return right_text
-    if not right_text or right_text in left_text:
+    if (
+        not right_text
+        or left_text == right_text
+        or f"；{right_text}；" in f"；{left_text}；"
+    ):
         return left_text
     return f"{left_text}；{right_text}"
 

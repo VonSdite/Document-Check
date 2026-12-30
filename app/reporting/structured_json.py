@@ -8,7 +8,9 @@ from app.reporting.constants import REPORT_ITEM_TYPES, REPORT_JSON_ITEM_KEYS
 
 def _parse_structured_report_json(text: str, depth: int = 0):
     text = str(text or "").strip()
-    if not text:
+    if not text or depth > 3:
+        return None
+    if not text.startswith('"') and "{" not in text and "[" not in text:
         return None
     for candidate in _structured_json_candidates(text):
         parsed = _load_structured_json_candidate(candidate, depth)
@@ -18,13 +20,12 @@ def _parse_structured_report_json(text: str, depth: int = 0):
 
 
 def _load_structured_json_candidate(candidate: str, depth: int):
-    if depth > 3:
-        return None
-    variants = _json_candidate_variants(candidate)
-    for variant in variants:
+    variants = []
+    for variant in _json_candidate_variants(candidate):
         try:
             parsed = json.loads(variant)
-        except (TypeError, json.JSONDecodeError):
+        except (TypeError, ValueError, RecursionError):
+            variants.append(variant)
             continue
         if isinstance(parsed, str):
             nested = _parse_structured_report_json(parsed, depth + 1)
@@ -57,7 +58,7 @@ def _parse_truncated_structured_report_candidate(candidate: str) -> dict | None:
     _, array_start, item_key = min(item_array_matches)
     try:
         payload = json.loads(f"{text[: array_start + 1]}]}}")
-    except (TypeError, json.JSONDecodeError):
+    except (TypeError, ValueError, RecursionError):
         return None
     if not isinstance(payload, dict):
         return None
@@ -74,7 +75,7 @@ def _parse_truncated_structured_report_candidate(candidate: str) -> dict | None:
             break
         try:
             item, end = decoder.raw_decode(text, position)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             break
         if isinstance(item, (dict, str)):
             items.append(item)
@@ -86,19 +87,20 @@ def _parse_truncated_structured_report_candidate(candidate: str) -> dict | None:
     return payload
 
 
-def _json_candidate_variants(candidate: str) -> list[str]:
-    raw = str(candidate or "").strip()
-    if not raw:
-        return []
+def _json_candidate_variants(raw: str):
+    # 正常报告在首次解析后返回，修复步骤按需执行。
+    yield raw
     variants = [raw]
-    repaired = _escape_json_string_control_chars(raw)
-    if repaired != raw:
-        variants.append(repaired)
+    if any(char in raw for char in "\r\n\t"):
+        repaired = _escape_json_string_control_chars(raw)
+        if repaired != raw:
+            yield repaired
+            variants.append(repaired)
     for variant in tuple(variants):
         repaired = _repair_common_json_model_errors(variant)
-        if repaired != variant and repaired not in variants:
+        if repaired not in variants:
+            yield repaired
             variants.append(repaired)
-    return variants
 
 
 def _repair_common_json_model_errors(text: str) -> str:
@@ -135,8 +137,9 @@ def _escape_json_string_control_chars(text: str) -> str:
     return "".join(result)
 
 
-def _structured_json_candidates(text: str) -> list[str]:
-    candidates = [text]
+def _structured_json_candidates(text: str):
+    yield text
+    candidates = []
     for match in re.finditer(
         r"```(?:json)?\s*(.*?)```", text, flags=re.IGNORECASE | re.DOTALL
     ):
@@ -150,11 +153,9 @@ def _structured_json_candidates(text: str) -> list[str]:
     if array_start >= 0 and array_end > array_start:
         candidates.append(text[array_start : array_end + 1])
 
-    seen = set()
-    unique = []
+    seen = {text}
     for candidate in candidates:
         candidate = str(candidate or "").strip()
         if candidate and candidate not in seen:
             seen.add(candidate)
-            unique.append(candidate)
-    return unique
+            yield candidate

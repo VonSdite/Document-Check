@@ -16,8 +16,8 @@ from app.reporting.constants import (
 )
 from app.reporting.items import _normalize_report_item_type, _result_report_items
 from app.reporting.matching import (
+    ReportDescription,
     _normalize_suppression_text,
-    _report_description_similarity,
 )
 from app.reporting.review_state import REVIEW_TASK_COLUMNS, review_context
 
@@ -52,9 +52,13 @@ def _report_suppression_versions(task_types: set[str]) -> dict[str, str]:
         get_db()
         .execute(
             f"""
-        SELECT task_type, COUNT(*) AS total, COALESCE(SUM(id), 0) AS id_sum, MAX(updated_at) AS latest
-        FROM report_suppression_rules r
-        WHERE enabled = 1 AND task_type IN ({placeholders}) AND {VERIFIED_RULE_SQL}
+        SELECT task_type, GROUP_CONCAT(id || '@' || updated_at, ',') AS membership
+        FROM (
+            SELECT task_type,id,updated_at
+            FROM report_suppression_rules r
+            WHERE enabled = 1 AND task_type IN ({placeholders}) AND {VERIFIED_RULE_SQL}
+            ORDER BY task_type, updated_at, id
+        )
         GROUP BY task_type
         """,
             tuple(sorted(task_types)),
@@ -62,9 +66,9 @@ def _report_suppression_versions(task_types: set[str]) -> dict[str, str]:
         .fetchall()
     )
     for row in rows:
+        signature = hashlib.sha256(row["membership"].encode("utf-8")).hexdigest()
         versions[str(row["task_type"])] = (
-            f"{REPORT_STATS_PREPARATION_VERSION}|"
-            f"{int(row['total'] or 0)}:{int(row['id_sum'] or 0)}:{row['latest'] or ''}"
+            f"{REPORT_STATS_PREPARATION_VERSION}|{signature}"
         )
     return versions
 
@@ -86,6 +90,7 @@ def _enabled_report_suppression_rules(
         SELECT id, check_code, reason, item_json
         FROM report_suppression_rules r
         WHERE task_type = ? AND profile_id = ? AND enabled = 1 AND {VERIFIED_RULE_SQL}
+        ORDER BY id
         """,
             (task_type, profile_id),
         )
@@ -110,13 +115,20 @@ def _enabled_report_suppression_rules(
 def _apply_report_suppression(
     report_items: list[dict], rules: list[dict]
 ) -> tuple[list[dict], list[dict]]:
-    if not rules:
+    if not rules or not report_items:
         return report_items, []
+
+    # 每批规则只构造一次索引，同分时保留排在前面的规则。
+    by_description = {}
+    for rule in rules:
+        description = ReportDescription(rule.get("description"))
+        if description.text:
+            by_description.setdefault(description.text, (rule, description))
 
     visible_items = []
     suppressed_items = []
     for item in report_items:
-        rule, similarity = _matching_report_suppression_rule(item, rules)
+        rule, similarity = _matching_report_suppression_rule(item, by_description)
         if rule is None:
             visible_items.append(item)
             continue
@@ -129,17 +141,18 @@ def _apply_report_suppression(
 
 
 def _matching_report_suppression_rule(
-    item: dict, rules: list[dict]
+    item: dict, by_description: dict[str, tuple[dict, ReportDescription]]
 ) -> tuple[dict | None, float]:
-    description = _report_suppression_description(item)
-    if not description:
+    description = ReportDescription(_report_suppression_description(item))
+    if not description.text:
         return None, 0.0
+    exact = by_description.get(description.text)
+    if exact is not None:
+        return exact[0], 1.0
     best_rule = None
     best_similarity = 0.0
-    for rule in rules:
-        similarity = _report_description_similarity(
-            description, rule.get("description")
-        )
+    for rule, candidate in by_description.values():
+        similarity = description.similarity(candidate, minimum=best_similarity)
         if similarity > best_similarity:
             best_rule = rule
             best_similarity = similarity

@@ -29,7 +29,7 @@ def parse_check_report(
             candidate = candidate[report_start.start() :]
     try:
         report = json.loads(candidate)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, RecursionError) as exc:
         raise _invalid_report(content, f"{label}未返回完整的结构化报告") from exc
     if (
         not isinstance(report, dict)
@@ -40,7 +40,7 @@ def parse_check_report(
     if any(
         not isinstance(item.get("description"), str)
         or not item["description"].strip()
-        or item.get("status") not in {"issue", "suggestion", "non_issue"}
+        or item.get("status") not in ("issue", "suggestion", "non_issue")
         for item in report["items"]
     ):
         raise _invalid_report(content, f"{label}报告的问题条目缺少描述或有效判定")

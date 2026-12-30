@@ -45,19 +45,29 @@ def _raw_task_results(task) -> list[dict]:
     return json_records(task["result_json"])
 
 
-def _result_report_items(
-    result: dict, structured_report: dict | None = None
-) -> list[dict]:
+def _result_report_items(result: dict) -> list[dict]:
+    items, _ = _split_result_items(result, _result_structured_report(result))
+    return items
+
+
+def _split_result_items(result, structured_report) -> tuple[list[dict], list[dict]]:
     code = str(result.get("code") or "")
     if structured_report is None:
-        structured_report = _result_structured_report(result)
-    if structured_report is not None:
-        return [
-            item
-            for item in _structured_report_items(code, structured_report)
-            if not _is_dictionary_status_item(result.get("executor_code") or code, item)
-        ]
+        return _legacy_report_items(result, code), []
+    rows = _structured_report_items(code, structured_report)
+    executor = result.get("executor_code") or code
+    if executor not in REPORT_DICTIONARY_STATUS_CATEGORIES:
+        return rows, []
+    items, status = [], []
+    for item in rows:
+        if _is_dictionary_status_item(executor, item):
+            status.append(item)
+        else:
+            items.append(item)
+    return items, status
 
+
+def _legacy_report_items(result: dict, code: str) -> list[dict]:
     text = str(result.get("result") or "").strip()
     if not text:
         return []

@@ -23,6 +23,7 @@ class ReportingConcurrencyTest(unittest.TestCase):
         self.app = case.app
         self.app.teardown_appcontext(close_db)
         self.task_id = case._insert_task()
+        self.case = case
         self.rule_id = case._insert_suppression_rules(1)[0]
         self.description = "交付文档中仍然保留内部备注"
         self.results = [
@@ -177,6 +178,25 @@ class ReportingConcurrencyTest(unittest.TestCase):
         self.assertLessEqual(
             sum(query.lstrip().startswith("SELECT") for query in sql), 5
         )
+
+    def test_same_second_rule_swaps_with_identical_counts_and_id_sums_change_version(
+        self,
+    ):
+        ids = self.case._insert_suppression_rules(4, profile_id="software")
+        db = get_db()
+
+        def active(first, second):
+            with db:
+                db.execute(
+                    "UPDATE report_suppression_rules SET enabled=(id IN (?, ?)), updated_at='2026-11-05 10:00:00'",
+                    (first, second),
+                )
+            return _report_suppression_versions({"document_check"})
+
+        outer = active(ids[0], ids[3])
+        inner = active(ids[1], ids[2])
+        self.assertNotEqual(outer, inner)
+        self.assertEqual(outer, active(ids[0], ids[3]))
 
     def test_reopening_report_is_readonly_and_leaves_writer_available(self):
         version = _report_suppression_versions({"document_check"})

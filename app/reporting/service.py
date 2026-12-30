@@ -21,22 +21,19 @@ from app.persistence.connection import get_db, now_text, savepoint
 from app.reporting.constants import (
     MEDIA_REPORT_ITEM_FIELDS,
     REPORT_COUNT_KEYS,
-    REPORT_DICTIONARY_STATUS_CATEGORIES,
     REPORT_ITEM_FIELDS,
     REPORT_ITEM_TYPES,
 )
 from app.reporting.items import (
     _count_report_items,
     _finalize_report_counts,
-    _is_dictionary_status_item,
     _media_report_item_text,
     _normalize_report_acceptance,
     _raw_task_results,
     _report_item_totals,
-    _result_report_items,
     _result_report_summary,
     _result_structured_report,
-    _structured_report_items,
+    _split_result_items,
 )
 from app.reporting.matching import (
     _deduplicate_report_items,
@@ -167,21 +164,10 @@ def _prepare_task_results(
     for result in results:
         item = dict(result)
         result_code = str(item.get("code") or "")
-        executor_code = item.get("executor_code") or result_code
         structured_report = _result_structured_report(item)
-        dictionary_status_items = (
-            [
-                report_item
-                for report_item in _structured_report_items(
-                    result_code, structured_report
-                )
-                if _is_dictionary_status_item(executor_code, report_item)
-            ]
-            if structured_report is not None
-            and executor_code in REPORT_DICTIONARY_STATUS_CATEGORIES
-            else []
+        report_items, dictionary_status_items = _split_result_items(
+            item, structured_report
         )
-        report_items = _result_report_items(item, structured_report)
         dictionary_status_ids = {entry["id"] for entry in dictionary_status_items}
         filtered_report_items = []
         review_scope = (
