@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -21,6 +22,7 @@ from app.bootstrap.server import (
     WindowsWorkerLoop,
     WindowsWorkers,
     _SharedListener,
+    _watch_web_parent,
     serve_application,
 )
 from app.bootstrap.supervisor import _stop_on_stdin_close
@@ -71,7 +73,7 @@ assert 'gunicorn' not in sys.modules
             serve_application(app, "127.0.0.1", 12345)
             self.assertEqual(os.environ["DOCUMENTCHECK_ROOT_DIR"], "previous-root")
         run.assert_called_once_with(
-            "app.bootstrap.asgi:create_asgi_app",
+            "app.bootstrap.server:create_worker_app",
             factory=True,
             host="127.0.0.1",
             port=12345,
@@ -95,6 +97,7 @@ assert 'gunicorn' not in sys.modules
 
         def verify(config, *, sockets):
             self.assertEqual(config.workers, 4)
+            self.assertEqual(config.app, "app.bootstrap.server:create_worker_app")
             self.assertTrue(config.factory)
             self.assertFalse(config.proxy_headers)
             self.assertIs(config.get_loop_factory(), WindowsWorkerLoop)
@@ -193,6 +196,30 @@ assert 'gunicorn' not in sys.modules
             [0, 2],
         )
 
+    def test_parent_loss_signals_only_current_worker_and_bounds_stalled_shutdown(self):
+        for closed in (False, True):
+            parent, loop = Mock(), Mock()
+            if closed:
+                loop.call_soon_threadsafe.side_effect = RuntimeError("事件循环已关闭")
+            events = []
+            parent.join.side_effect = lambda: events.append("parent exited")
+            with (
+                self.subTest(closed=closed),
+                patch(
+                    "app.bootstrap.server.time.sleep",
+                    side_effect=lambda delay: events.append(delay),
+                ),
+                patch(
+                    "app.bootstrap.server.os._exit",
+                    side_effect=lambda code: events.append(code),
+                ),
+            ):
+                _watch_web_parent(parent, loop)
+            loop.call_soon_threadsafe.assert_called_once_with(
+                signal.raise_signal, signal.SIGTERM
+            )
+            self.assertEqual(events, ["parent exited", 15, 1])
+
     def test_windows_one_worker_uses_uvicorn_directly(self):
         app = Flask(__name__)
         app.config.update(
@@ -206,6 +233,7 @@ assert 'gunicorn' not in sys.modules
             serve_application(app, "127.0.0.1", 0)
         supervisor.assert_not_called()
         self.assertEqual(run.call_args.kwargs["workers"], 1)
+        self.assertEqual(run.call_args.args[0], "app.bootstrap.asgi:create_asgi_app")
 
     def test_supervisor_inherits_runtime_directory(self):
         app = Flask(__name__)

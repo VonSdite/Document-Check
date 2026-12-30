@@ -1,9 +1,12 @@
 import asyncio
 import logging
+import multiprocessing
 import os
 import select
+import signal
 import socket
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -81,11 +84,42 @@ class WindowsWorkers(Multiprocess):
                 worker.process.join(timeout=2)
 
 
+def _watch_web_parent(parent, loop):
+    """等待启动本 worker 的进程句柄，父进程异常退出时收回当前进程。"""
+    parent.join()
+    try:
+        loop.call_soon_threadsafe(signal.raise_signal, signal.SIGTERM)
+    except RuntimeError:
+        # 事件循环已关闭，仍有阻塞线程时沿用相同的退出期限。
+        pass
+    time.sleep(WEB_EXIT_GRACE_SECONDS)
+    os._exit(1)
+
+
+def create_worker_app():
+    """在多进程服务中先监测父进程，再装配应用。"""
+    from app.bootstrap.asgi import create_asgi_app
+
+    parent = multiprocessing.parent_process()
+    if parent is not None:
+        threading.Thread(
+            target=_watch_web_parent,
+            args=(parent, asyncio.get_running_loop()),
+            name="web-parent",
+            daemon=True,
+        ).start()
+    return create_asgi_app()
+
+
 def serve_application(app, host: str, port: int) -> None:
     previous_root = os.environ.get("DOCUMENTCHECK_ROOT_DIR")
     os.environ["DOCUMENTCHECK_ROOT_DIR"] = str(app.config["ROOT_DIR"])
     try:
-        factory = "app.bootstrap.asgi:create_asgi_app"
+        factory = (
+            "app.bootstrap.server:create_worker_app"
+            if app.config["WEB_WORKERS"] > 1
+            else "app.bootstrap.asgi:create_asgi_app"
+        )
         options = dict(
             factory=True,
             host=host,

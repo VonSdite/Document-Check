@@ -29,7 +29,11 @@ class ServerIntegrationTest(unittest.TestCase):
             with self.subTest(workers=workers), tempfile.TemporaryDirectory() as root:
                 self._check_server(Path(root), workers)
 
-    def _check_server(self, root, workers):
+    def test_lost_web_parent_releases_workers_and_listener(self):
+        with tempfile.TemporaryDirectory(dir=tempfile.gettempdir()) as root:
+            self._check_server(Path(root), 2, lose_parent=True)
+
+    def _check_server(self, root, workers, *, lose_parent=False):
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
@@ -89,6 +93,30 @@ class ServerIntegrationTest(unittest.TestCase):
                     self.assertEqual(normalized["logging"]["console_level"], "WARNING")
 
                     self._exercise_workers(base_url, root, workers)
+                    if lose_parent:
+                        client.close()
+                        descendants = psutil.Process(process.pid).children(
+                            recursive=True
+                        )
+                        process.kill()
+                        process.wait(timeout=5)
+                        self._wait_until(
+                            lambda: not self._alive(descendants), timeout=8
+                        )
+                        self.assertFalse(
+                            (root / "instance/task-supervisor.json").exists()
+                        )
+                        with socket.socket() as replacement:
+                            replacement.setsockopt(
+                                socket.SOL_SOCKET, socket.SO_REUSEADDR, 1
+                            )
+                            replacement.bind(("127.0.0.1", port))
+                            replacement.listen()
+                        log = (root / "instance/logs/app.log").read_text(
+                            encoding="utf-8"
+                        )
+                        self.assertEqual(log.count("Finished server process"), workers)
+                        return
                     if workers == 1:
                         self._exercise_slow_uploads(client, base_url, root, port)
                     else:
