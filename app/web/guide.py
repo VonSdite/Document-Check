@@ -46,7 +46,7 @@ def _guide_response():
         task_type = topic if topic in TASK_TYPE_LABELS else DOCUMENT_TASK_TYPE
         action = (
             TASK_TYPE_LABELS[task_type],
-            _task_list_endpoint(is_superadmin(), task_type),
+            _task_list_endpoint(task_type),
         )
     elif topic in ("models", "rules", "review", "admin"):
         label, endpoint = {

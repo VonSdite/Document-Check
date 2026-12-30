@@ -223,8 +223,7 @@ app/                              Python 命名空间包
     statistics.py                 统计聚合与后台刷新
   web/
     auth.py                       认证路由与权限
-    user_tasks.py                 用户任务路由
-    admin_tasks.py                管理任务路由
+    task_routes.py                用户与管理员任务路由、页面及操作入口
     models.py                     模型配置请求适配
     settings.py                   系统设置
     overview.py                   管理概览

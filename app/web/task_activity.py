@@ -182,7 +182,7 @@ def present_check_activity(task, results, progress):
     return results
 
 
-def cancel_check(task):
+def cancel_check_request(task):
     if task["task_type"] not in SINGLE_CANCEL_TASK_TYPES:
         return {"error": "图片和视频使用合并请求，请通过任务列表取消整个任务。"}, 400
     data = request.get_json(silent=True) or {}
@@ -200,7 +200,7 @@ def cancel_check(task):
     return {"status": phase, "code": code}
 
 
-def retry_check(task):
+def retry_check_request(task):
     if task["task_type"] not in SINGLE_CANCEL_TASK_TYPES and task["status"] in {
         "queued",
         "running",

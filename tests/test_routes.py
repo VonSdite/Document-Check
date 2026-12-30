@@ -668,7 +668,7 @@ class AdminSettingsRouteTest(unittest.TestCase):
         record({"kind": "thinking", "text": "分析", "stream": "one", "attempt": 1})
         record({"kind": "end", "stream": "one", "attempt": 1})
         with patch(
-            "app.web.admin_tasks.task_report_context",
+            "app.web.task_routes.task_report_context",
             side_effect=AssertionError("loaded report"),
         ):
             response = self.client.get(f"/admin/tasks/{task_id}/model-output")
@@ -719,11 +719,7 @@ class AdminSettingsRouteTest(unittest.TestCase):
                     side_effect=AssertionError("read output"),
                 ),
                 patch(
-                    "app.web.admin_tasks.task_report_context",
-                    side_effect=AssertionError("read report"),
-                ),
-                patch(
-                    "app.web.user_tasks.task_report_context",
+                    "app.web.task_routes.task_report_context",
                     side_effect=AssertionError("read report"),
                 ),
             ):
@@ -831,7 +827,7 @@ class AdminSettingsRouteTest(unittest.TestCase):
         self.assertFalse(soup.select_one("[data-cancel-check]").has_attr("hidden"))
         revision = soup.select_one("[data-task-detail]")["data-detail-revision"]
         with patch(
-            "app.web.admin_tasks.task_report_context",
+            "app.web.task_routes.task_report_context",
             side_effect=AssertionError("report rerendered"),
         ):
             response = self.client.get(

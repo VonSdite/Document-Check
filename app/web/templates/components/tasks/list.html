@@ -1,35 +1,47 @@
-<div class="admin-metric-groups" data-refresh-region="stats" data-permission-signature="{{ task_permission_signature() }}" data-refresh-active="{{ '1' if totals.queued or totals.running else '0' }}" data-refresh-url="{{ refresh_url }}">
+{% if management %}
+<div class="admin-metric-groups" data-refresh-region="stats" data-permission-signature="{{ task_permission_signature() }}" data-refresh-active="{{ '1' if stats.queued or stats.running else '0' }}" data-refresh-url="{{ refresh_url }}">
 {% if has_permission("stats.view_all") %}
   <section class="admin-metric-group">
     <h2 class="admin-metric-group-title">任务概况</h2>
     <div class="admin-metric-grid">
-      <div class="metric"><span>全部</span><strong data-task-stat="tasks">{{ totals.tasks }}</strong></div>
-      <div class="metric"><span>排队</span><strong data-task-stat="queued">{{ totals.queued }}</strong></div>
-      <div class="metric"><span>检查中</span><strong data-task-stat="running">{{ totals.running }}</strong></div>
-      <div class="metric"><span>已完成 / 部分完成</span><strong><span data-task-stat="completed">{{ totals.completed }}</span> / <span data-task-stat="partial">{{ totals.partial }}</span></strong></div>
-      <div class="metric"><span>用户数</span><strong>{{ totals.users }}</strong></div>
+      <div class="metric"><span>全部</span><strong data-task-stat="tasks">{{ stats.tasks }}</strong></div>
+      <div class="metric"><span>排队</span><strong data-task-stat="queued">{{ stats.queued }}</strong></div>
+      <div class="metric"><span>检查中</span><strong data-task-stat="running">{{ stats.running }}</strong></div>
+      <div class="metric"><span>已完成 / 部分完成</span><strong><span data-task-stat="completed">{{ stats.completed }}</span> / <span data-task-stat="partial">{{ stats.partial }}</span></strong></div>
+      <div class="metric"><span>用户数</span><strong>{{ stats.users }}</strong></div>
     </div>
   </section>
 
   <section class="admin-metric-group">
     <h2 class="admin-metric-group-title">AI 结果统计</h2>
     <div class="admin-metric-grid">
-      <div class="metric"><span>AI问题</span><strong data-admin-report-count="issue">{{ totals.report_items.issue }}</strong></div>
-      <div class="metric"><span>AI建议</span><strong data-admin-report-count="suggestion">{{ totals.report_items.suggestion }}</strong></div>
-      <div class="metric"><span>AI非问题</span><strong data-admin-report-count="non_issue">{{ totals.report_items.non_issue }}</strong></div>
-      <div class="metric"><span>AI合计</span><strong data-admin-report-count="total">{{ totals.report_items.total }}</strong></div>
+      <div class="metric"><span>AI问题</span><strong data-admin-report-count="issue">{{ stats.report_items.issue }}</strong></div>
+      <div class="metric"><span>AI建议</span><strong data-admin-report-count="suggestion">{{ stats.report_items.suggestion }}</strong></div>
+      <div class="metric"><span>AI非问题</span><strong data-admin-report-count="non_issue">{{ stats.report_items.non_issue }}</strong></div>
+      <div class="metric"><span>AI合计</span><strong data-admin-report-count="total">{{ stats.report_items.total }}</strong></div>
     </div>
   </section>
 
   <section class="admin-metric-group">
     <h2 class="admin-metric-group-title">AI 质量指标</h2>
     <div class="admin-metric-grid">
-      <div class="metric"><span>问题检出率</span><strong data-admin-report-count="issue_item_ratio">{{ totals.report_items.issue_item_ratio }}</strong></div>
-      <div class="metric"><span>整体结论认可率</span><strong data-admin-report-count="conclusion_acceptance_rate">{{ totals.report_items.conclusion_acceptance_rate }}</strong></div>
+      <div class="metric"><span>问题检出率</span><strong data-admin-report-count="issue_item_ratio">{{ stats.report_items.issue_item_ratio }}</strong></div>
+      <div class="metric"><span>整体结论认可率</span><strong data-admin-report-count="conclusion_acceptance_rate">{{ stats.report_items.conclusion_acceptance_rate }}</strong></div>
     </div>
   </section>
 {% endif %}
 </div>
+
+{% else %}
+<section class="metric-grid five" data-refresh-region="stats" data-permission-signature="{{ task_permission_signature() }}" data-refresh-active="{{ '1' if stats.queued or stats.running else '0' }}" data-refresh-url="{{ refresh_url }}">
+  <div class="metric"><span>全部</span><strong data-task-stat="tasks">{{ stats.total }}</strong></div>
+  <div class="metric"><span>排队</span><strong data-task-stat="queued">{{ stats.queued }}</strong></div>
+  <div class="metric"><span>检查中</span><strong data-task-stat="running">{{ stats.running }}</strong></div>
+  <div class="metric"><span>已完成</span><strong data-task-stat="completed">{{ stats.completed }}</strong></div>
+  <div class="metric"><span>部分完成</span><strong data-task-stat="partial">{{ stats.partial }}</strong></div>
+</section>
+
+{% endif %}
 
 <section class="panel" data-task-list-panel>
   {% if not list_partial %}
@@ -37,7 +49,7 @@
     <h2>任务记录</h2>
     <div class="task-panel-actions">
       {{ task_bulk.download_form() }}
-      {{ task_bulk.delete_form(tasks, 'admin') }}
+      {{ task_bulk.delete_form(tasks, 'admin' if management else 'user') }}
       {% include "_task_refresh_controls.html" %}
     </div>
   </div>
@@ -47,12 +59,12 @@
   <div data-refresh-region="task-list" data-list-url="{{ list_url }}">
   {% if tasks %}
   <div class="table-wrap">
-    <table class="admin-task-table">
+    <table class="{{ 'admin-task-table' if management else 'task-table' }}">
       <thead>
         <tr>
-          {{ task_bulk.select_header(tasks, management=true) }}
+          {{ task_bulk.select_header(tasks, management=management) }}
           <th>文档</th>
-          <th>归属</th>
+          {% if management %}<th>归属</th>{% endif %}
           <th>模型</th>
           <th>检查状态</th>
           <th>标注进度</th>
@@ -62,9 +74,10 @@
       </thead>
       <tbody>
         {% for task in tasks %}
+        {% set manageable = not management or can_manage_task(task) %}
         {% set source_files_available = task_source_files_available(task) %}
-        <tr data-task-id="{{ task.id }}" data-task-status="{{ task.status }}" data-task-review-key="{{ task.review_key }}" data-task-final-review-key="{{ task.final_review.key }}" data-owner-profile-label="{{ task.owner_profile_label }}">
-          {{ task_bulk.select_cell(task, management=true) }}
+        <tr data-task-id="{{ task.id }}" data-task-status="{{ task.status }}" data-task-review-key="{{ task.review_key }}" data-task-final-review-key="{{ task.final_review.key }}"{% if management %} data-owner-profile-label="{{ task.owner_profile_label }}"{% endif %}>
+          {{ task_bulk.select_cell(task, management=management) }}
           <td class="task-file-cell">
             <div class="task-file-line">
               <a class="strong-link task-report-link" href="{{ url_for(task_endpoint('task_detail'), task_id=task.id) }}" target="_blank" rel="noopener" title="查看报告：{{ task_display_title(task, true) }}">{{ task_display_title(task) }}</a>
@@ -79,11 +92,13 @@
             {% set profile = task_check_profile(task) %}{% if profile %}<div class="subline">{{ profile.name }}</div>{% endif %}
             <div class="subline">{{ task.file_type }} · {{ (task.file_size / 1024)|round(1) }} KB{% if not source_files_available %}<span class="source-file-status source-file-status-missing">原文件已清理或缺失</span>{% endif %}</div>
           </td>
+          {% if management %}
           <td class="task-owner-cell">
             {{ owner_display(task) }}
             {% set owner_meta_text = owner_meta(task) %}
             {% if owner_meta_text %}<div class="subline">{{ owner_meta_text }}</div>{% endif %}
           </td>
+          {% endif %}
           <td class="task-model-cell">{{ task.provider_name or "-" }} / {{ task.model_name }}</td>
           <td class="task-status-cell">
             <span class="status-pill status-{{ task.status }}">{{ task.status_label or status_labels[task.status] }}</span>
@@ -94,20 +109,21 @@
           <td class="right">
             <div class="task-actions">
               <a class="small-button" href="{{ url_for(task_endpoint('task_detail'), task_id=task.id) }}" target="_blank" rel="noopener">查看</a>
-              {% if can_manage_task(task) and task.status in ["partial", "failed", "canceled"] and not task.source_files_cleaned_at %}
+              {% if manageable and task.status in ["partial", "failed", "canceled"] and not task.source_files_cleaned_at %}
               <form method="post" action="{{ url_for(task_endpoint('retry_task'), task_id=task.id) }}" data-prevent-double-submit="true">
                 <input type="hidden" name="next" value="{{ current_relative_url() }}">
                 <button class="small-button" type="submit">重试</button>
               </form>
               {% endif %}
-              {% if can_manage_task(task) and task.status in ["queued", "running"] %}
+              {% if manageable and task.status in ["queued", "running"] %}
               <form method="post" action="{{ url_for(task_endpoint('cancel_task'), task_id=task.id) }}">
                 <input type="hidden" name="next" value="{{ current_relative_url() }}">
                 <button class="small-button warn" type="submit">取消</button>
               </form>
               {% endif %}
-              {% if can_manage_task(task) and task.status in ["completed", "partial", "failed", "canceled"] %}
+              {% if manageable and task.status in ["completed", "partial", "failed", "canceled"] %}
               <form method="post" action="{{ url_for(task_endpoint('delete_task'), task_id=task.id) }}" data-confirm="确认删除该任务？删除后不可恢复。">
+                <input type="hidden" name="next" value="{{ current_relative_url() }}">
                 <button class="small-button danger" type="submit">删除</button>
               </form>
               {% endif %}

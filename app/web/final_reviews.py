@@ -18,7 +18,6 @@ from app.reporting.service import (
     _uses_compact_media_report,
 )
 from app.web.auth import (
-    _check_write_origin,
     has_permission,
     permission_required,
 )
@@ -97,7 +96,6 @@ def register_final_review_routes(app):
         task = _get_task_or_404(task_id) if is_superadmin() else _get_user_task(task_id)
         if request.method == "POST":
             actor = review_actor()
-            _check_write_origin()
             data = request.get_json(silent=True) if request.is_json else request.form
             if not isinstance(data, dict) and not request.form:
                 abort(400)

@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 def register_auth_routes(app):
     admin_prefix = app.config["ADMIN_URL"]
+    app.before_request(_check_write_origin)
 
     @app.before_request
     def require_superadmin_for_console():
@@ -77,8 +78,10 @@ def register_auth_routes(app):
             username = request.form.get("username", "")
             password = request.form.get("password", "")
             ok = hmac.compare_digest(
-                username, current_app.config["ADMIN_USERNAME"]
-            ) and hmac.compare_digest(password, current_app.config["ADMIN_PASSWORD"])
+                username.encode(), current_app.config["ADMIN_USERNAME"].encode()
+            ) and hmac.compare_digest(
+                password.encode(), current_app.config["ADMIN_PASSWORD"].encode()
+            )
             if ok:
                 session["admin_logged_in"] = True
                 flash("管理员已登录。", "success")
@@ -293,7 +296,6 @@ def permission_required(permission: str, *, page: bool = False):
     def decorate(view):
         @wraps(view)
         def wrapped(*args, **kwargs):
-            _check_write_origin()
             if is_superadmin():
                 return admin_required(view)(*args, **kwargs)
             try:

@@ -149,22 +149,20 @@ def available_check_profiles(task_type):
         return []
     db = get_db()
     profiles = check_profiles(enabled_only=True)
-    items = [
-        dict(row)
-        for row in db.execute(
-            """SELECT c.id, m.profile_id, c.name, c.description, 1 AS default_selected
-            FROM check_items c JOIN check_profile_items m ON m.check_item_id = c.id
-            WHERE c.task_type = ? AND c.enabled = 1 AND c.pool_item_id = c.id ORDER BY c.sort_order, c.id""",
-            (task_type,),
-        )
-    ]
+    by_profile = {profile["id"]: [] for profile in profiles}
+    for row in db.execute(
+        """SELECT c.id, m.profile_id, c.name, c.description, 1 AS default_selected
+        FROM check_items c JOIN check_profile_items m ON m.check_item_id = c.id
+        JOIN check_profiles p ON p.id = m.profile_id AND p.enabled = 1
+        WHERE c.task_type = ? AND c.enabled = 1 AND c.pool_item_id = c.id ORDER BY c.sort_order, c.id""",
+        (task_type,),
+    ):
+        if row["profile_id"] in by_profile:
+            by_profile[row["profile_id"]].append(dict(row))
     return [
-        {
-            **profile,
-            "checks": [item for item in items if item["profile_id"] == profile["id"]],
-        }
+        {**profile, "checks": by_profile[profile["id"]]}
         for profile in profiles
-        if any(item["profile_id"] == profile["id"] for item in items)
+        if by_profile[profile["id"]]
     ]
 
 

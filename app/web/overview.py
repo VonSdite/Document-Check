@@ -193,8 +193,14 @@ def _admin_overview_data(start_at: str, end_at: str) -> dict:
     }
 
 
-def _admin_totals(task_type: str = DOCUMENT_TASK_TYPE) -> dict:
+def _admin_totals(task_type: str = DOCUMENT_TASK_TYPE, *, include_stats=True) -> dict:
     db = get_db()
+    if not include_stats:
+        return {
+            "tasks": db.execute(
+                "SELECT COUNT(*) FROM tasks WHERE task_type=?", (task_type,)
+            ).fetchone()[0]
+        }
     row = db.execute(
         """
         SELECT

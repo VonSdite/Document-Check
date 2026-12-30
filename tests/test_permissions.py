@@ -43,6 +43,88 @@ class UserPermissionTest(unittest.TestCase):
                 subject, normalize_permissions(set(permissions))
             )
 
+    def test_console_credentials_support_unicode_and_reject_wrong_password(self):
+        self.app.config.update(ADMIN_USERNAME="文档管理员", ADMIN_PASSWORD="本地测试🔑")
+        for password, status in [("输错密码", 200), ("本地测试🔑", 302)]:
+            response = self.client.post(
+                "/admin/login", data={"username": "文档管理员", "password": password}
+            )
+            self.assertEqual(response.status_code, status)
+            with self.client.session_transaction() as session:
+                self.assertEqual(bool(session.get("admin_logged_in")), status == 302)
+
+    def test_origin_check_is_shared_by_models_console_and_task_writes(self):
+        for path in (
+            "/models",
+            "/models/fetch",
+            "/models/test",
+            "/admin/settings",
+            "/admin/logout",
+            "/admin/login",
+        ):
+            with self.subTest(path=path):
+                response = self.root.post(
+                    path, headers={"Sec-Fetch-Site": "cross-site"}
+                )
+                self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.root.get("/admin/settings").status_code, 200)
+
+    def test_view_all_without_statistics_skips_report_aggregation(self):
+        self.grant("tasks.view_all")
+        task = self.fixture._insert_task(ip="192.0.2.12", status="running")
+        with patch(
+            "app.web.overview._admin_report_item_totals_for_where",
+            side_effect=AssertionError("unneeded global aggregation"),
+        ):
+            for path in ("/", "/?_partial=1"):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertIn('data-refresh-active="1"', response.text)
+                self.assertNotIn("data-admin-report-count", response.text)
+            payload = self.client.get(f"/task-statuses?ids={task}").get_json()
+            self.assertTrue(payload["active"])
+            self.assertEqual(payload["counts"], {})
+
+    def test_retrying_report_is_excluded_from_review_filters(self):
+        task = self.fixture._insert_report_task(status="partial")
+        self.root.get("/admin/tasks")
+        with self.app.app_context(), get_db() as db:
+            db.execute(
+                "UPDATE tasks SET owner_subject=?, status='queued' WHERE id=?",
+                (self.subject, task),
+            )
+        for path in ("/", "/admin/tasks"):
+            page = BeautifulSoup(self.root.get(path).text, "html.parser")
+            self.assertEqual(
+                page.select_one(f'[data-task-id="{task}"]')[
+                    "data-task-review-key"
+                ].split(":")[0],
+                "unavailable",
+            )
+            for status in ("pending", "in_progress", "completed", "empty"):
+                response = self.root.get(
+                    path, query_string={"review_status": status, "_partial": 1}
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertNotIn(f'data-task-id="{task}"', response.text)
+
+    def test_delete_and_cancel_return_to_the_current_task_page(self):
+        for prefix in ("", "/admin"):
+            destination = f"{prefix}/images?keyword=abc&page=2"
+            task = self.fixture._insert_task(task_type="image_check", status="queued")
+            cancel = self.root.post(f"{prefix}/tasks/{task}/cancel")
+            self.assertEqual(cancel.location, f"{prefix}/images")
+            page = self.root.get(f"{prefix}/images?status=canceled")
+            form = BeautifulSoup(page.text, "html.parser").select_one(
+                f'form[action="{prefix}/tasks/{task}/delete"]'
+            )
+            self.assertEqual(
+                form.select_one('[name="next"]')["value"],
+                f"{prefix}/images?status=canceled",
+            )
+            delete = self.root.post(form["action"], data={"next": destination})
+            self.assertEqual(delete.location, destination)
+
     def save(self, subject, permissions, *, headers=None, **extra):
         page = self.root.get("/admin/permissions")
         self.assertEqual(page.status_code, 200)
