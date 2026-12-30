@@ -4,7 +4,7 @@
 {% if field_value %}
 <div class="markdown-body report-cell-text">{{ field_value|markdown }}</div>
 {% endif %}
-{% if field == "excerpt" and source_review_url %}
+{% if field == "excerpt" and source_review_url and field_value %}
 <button type="button" class="secondary-button small-button source-review-trigger" data-source-review data-source-result-code="{{ result.code }}" data-source-item-id="{{ item.id }}">查看原文</button>
 {% endif %}
 {% if field == "media_summary" %}

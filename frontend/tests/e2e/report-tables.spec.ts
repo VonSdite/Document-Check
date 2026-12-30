@@ -125,6 +125,9 @@ for (const [taskType, label] of taskTypes) {
       )
       await rows.last().locator('input[value=rejected]').scrollIntoViewIfNeeded()
       await expect(rows.last().locator('input[value=rejected]')).toBeVisible()
+      expect(
+        await table.locator('..').evaluate((node) => node.scrollWidth - node.clientWidth),
+      ).toBeLessThanOrEqual(1)
       await table.locator('..').screenshot({ path: testInfo.outputPath(`${taskType}-mobile.png`) })
 
       const exported = await page.request.get(`/admin/tasks/${taskId}/export`)
@@ -135,6 +138,13 @@ for (const [taskType, label] of taskTypes) {
         await expect(exportPage.locator('.report-table tbody tr')).toHaveCount(2)
         await expect(exportPage.locator('.report-review-card')).toHaveCount(0)
         await expect(exportPage.locator('.report-table th').first()).toHaveText('条目')
+        await exportPage.setViewportSize({ width: 390, height: 844 })
+        expect(
+          await exportPage
+            .locator('.report-table-wrap')
+            .first()
+            .evaluate((node) => node.scrollWidth - node.clientWidth),
+        ).toBeLessThanOrEqual(1)
       } finally {
         await exportPage.close()
       }
@@ -193,6 +203,40 @@ test('未确认筛选在取消原因选择、补充原因和保存失败时保�
     await expect(rows.last()).toBeVisible()
     await expect(page.locator('[data-report-filter-count]')).toHaveText('显示 1 / 2 条')
   } finally {
+    await page.request.delete('/__frontend__/review-fixture')
+  }
+})
+
+test('连续审核不同条目时迟到响应保留较新汇总', async ({ page }) => {
+  const held = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  try {
+    const fixture = await page.request.post('/__frontend__/review-fixture?mode=ip')
+    const { task_id: taskId } = await fixture.json()
+    await page.goto(`/tasks/${taskId}`)
+    const rows = page.locator('[data-report-item]')
+    await expect(page.locator('[data-report-filter-count]')).toHaveText('显示 2 / 2 条')
+    await page.route(
+      `**/tasks/${taskId}/report-items`,
+      async (route) => {
+        const saved = await route.fetch()
+        held.resolve()
+        await release.promise
+        await route.fulfill({ response: saved })
+      },
+      { times: 1 },
+    )
+    await rows.first().locator('input[value=accepted]').check()
+    await held.promise
+    await rows.last().locator('input[value=accepted]').check()
+    await expect(rows.last().locator('[data-initial-save-status]')).toHaveText('已保存')
+    await expect(page.locator('[data-report-count=accepted]')).toHaveText('2')
+    release.resolve()
+    await expect(rows.first().locator('[data-initial-save-status]')).toHaveText('已保存')
+    await expect(page.locator('[data-report-count=accepted]')).toHaveText('2')
+    await expect(page.locator('[data-report-count=pending_review]')).toHaveText('0')
+  } finally {
+    release.resolve()
     await page.request.delete('/__frontend__/review-fixture')
   }
 })

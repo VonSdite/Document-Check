@@ -61,10 +61,10 @@
 .report-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  justify-content: flex-start;
+  gap: var(--space-2);
   flex-wrap: wrap;
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
 }
 
 .report-export-actions {
@@ -97,15 +97,15 @@
 
 .report-toolbar .report-back-button,
 .report-toolbar .report-export-button {
-  min-height: 44px;
+  min-height: var(--control);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: var(--space-2);
   border-radius: var(--radius);
-  padding: 8px 13px;
-  font-size: 14px;
-  font-weight: 700;
+  padding: 7px 12px;
+  font-size: var(--text-base);
+  font-weight: var(--weight-option);
   line-height: 1.4;
   white-space: nowrap;
   transition:
@@ -116,39 +116,51 @@
     transform 0.15s ease;
 }
 
-.report-back-button {
+.report-back-button,
+.report-export-actions .report-import-button {
   border: 1px solid var(--border);
-  color: var(--primary-strong);
-  background: var(--surface-soft);
-  box-shadow: 0 2px 6px rgba(70, 111, 169, 0.06);
+  color: var(--link);
+  background: var(--surface);
 }
-
-.report-back-button:hover {
-  border-color: var(--border);
-  color: var(--primary-strong);
+.report-back-button:hover,
+.report-export-actions .report-import-button:hover:not(:disabled) {
+  color: var(--link);
   background: var(--selected);
-  box-shadow: 0 5px 12px rgba(70, 111, 169, 0.12);
-  transform: translateY(-1px);
 }
-
-.report-export-button {
-  border-color: transparent;
+.report-export-actions:empty {
+  display: none;
 }
-
-.report-export-button:hover {
-  border-color: transparent;
-  transform: translateY(-1px);
+@media (max-width: 720px) {
+  .report-toolbar {
+    margin-bottom: var(--space-3);
+    gap: 6px;
+  }
+  .report-toolbar .report-back-button,
+  .report-toolbar .report-export-button,
+  .report-toolbar .secondary-button {
+    padding: 6px;
+    font-size: var(--text-xs);
+    min-height: 40px;
+    gap: 4px;
+    flex: 1 0 auto;
+  }
+  .report-export-actions {
+    flex-basis: 100%;
+    justify-content: stretch;
+    gap: 6px;
+  }
+  .report-import-form {
+    flex: 1 0 auto;
+  }
+  .report-toolbar .report-action-icon {
+    width: 14px;
+    height: 14px;
+  }
 }
-
-.report-back-button:focus-visible,
-.report-export-button:focus-visible {
-  outline: 2px solid rgba(85, 127, 189, 0.42);
-  outline-offset: 3px;
-}
-
-.report-back-button:active,
-.report-export-button:active {
-  transform: translateY(0);
+@media (max-width: 365px) {
+  .report-toolbar .report-action-icon {
+    display: none;
+  }
 }
 
 .report-action-icon {
@@ -163,7 +175,35 @@
 }
 
 .report-status-panel {
-  margin-bottom: 20px;
+  container: report-status / inline-size;
+}
+.report-status-panel .panel-head {
+  align-items: center;
+  margin-bottom: 0;
+  min-width: 0;
+}
+.report-status-panel .panel-head > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.report-status-panel .panel-head h2 {
+  margin: 0;
+}
+.report-status-panel .panel-head p {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.report-status-panel .progress {
+  height: 5px;
+  margin-top: var(--space-3);
+}
+.report-status-panel:has(.status-completed, .status-partial, .status-failed, .status-canceled)
+  > .progress {
+  display: none;
 }
 
 .report-suppression-toolbar {
@@ -313,49 +353,79 @@
 }
 
 .report-meta-list {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 18px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 224px), 1fr));
+  gap: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--divider);
+  padding-top: var(--space-4);
+  margin-top: var(--space-3);
 }
-
 .report-meta-list > div {
-  grid-column: span 2;
-  display: block;
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: var(--space-2);
   min-width: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--panel-soft);
+  font-size: var(--text-sm);
+  line-height: 1.55;
 }
-
 .report-meta-list dt {
-  font-size: 12px;
-  line-height: 1.4;
+  color: var(--muted);
+  font-weight: var(--weight-label);
 }
-
 .report-meta-list dd {
-  margin-top: 5px;
+  min-width: 0;
   color: var(--text);
-  font-weight: 650;
-  line-height: 1.5;
+  font-weight: var(--weight-option);
 }
-
-.report-meta-list > .report-file-meta {
-  grid-column: span 4;
+.report-file-meta dd {
+  font-weight: var(--weight-emphasis);
 }
-
-.report-meta-list > .report-document-groups-meta {
-  grid-column: 1 / -1;
-}
-
-.report-meta-list > .report-meta-half {
-  grid-column: span 3;
-}
-
 .report-meta-list .source-file-status {
   margin-left: 0;
+  max-width: 100%;
+  white-space: normal;
 }
-
+.report-meta-list .source-file-download-link {
+  background: var(--selected);
+  color: var(--link);
+  border-radius: var(--radius-control);
+  padding: 4px 9px;
+}
+.report-meta-list .source-file-download-link:hover {
+  text-decoration: underline;
+}
+.report-document-groups-meta {
+  grid-column: 1/-1;
+}
+@container report-status (min-width: 710px) {
+  .report-file-meta {
+    grid-column: span 2;
+  }
+}
+@container report-status (max-width:500px) {
+  .report-meta-list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+    padding-top: var(--space-3);
+  }
+  .report-meta-list .subline {
+    display: inline;
+    margin-left: 6px;
+  }
+  .report-meta-list .report-document-groups-meta {
+    display: block;
+  }
+  .report-file-meta {
+    order: -1;
+  }
+  .report-file-access {
+    order: -1;
+  }
+  .report-meta-list .source-file-download-link {
+    min-height: 34px;
+  }
+}
 .report-document-groups {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
@@ -398,11 +468,13 @@
 
 .report-classification-summary {
   display: grid;
-  gap: 16px;
+  gap: var(--space-3);
   container: report-summary / inline-size;
 }
 
 .report-classification-summary h2 {
+  font-size: var(--text-section);
+  font-weight: var(--weight-heading);
   margin: 0;
 }
 
@@ -415,7 +487,11 @@
 .report-counts {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
+  gap: 1px;
+  background: var(--divider);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-control);
+  overflow: hidden;
 }
 
 .report-filters {
@@ -464,28 +540,34 @@
 }
 
 .report-counts span {
-  display: grid;
-  align-content: center;
-  gap: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
   min-width: 0;
-  min-height: 80px;
-  padding: 12px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
+  padding: 8px 12px;
+  background: var(--surface-soft);
   color: var(--muted);
-  font-size: 13px;
-  text-align: center;
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
 }
-
 .report-counts strong {
-  display: block;
-  color: var(--text);
-  font-size: 20px;
+  color: var(--heading);
+  font-size: var(--text-section);
+  font-weight: var(--weight-emphasis);
   font-variant-numeric: tabular-nums;
-  line-height: 1.2;
+  line-height: 1.3;
 }
-
+.report-counts [data-report-count='issue'] {
+  color: var(--danger);
+}
+.report-counts [data-report-count='pending_review'] {
+  color: var(--warning);
+}
+.report-counts [data-report-count='accepted'] {
+  color: var(--success);
+}
 .cross-check-groups {
   display: grid;
   gap: 8px;
@@ -608,9 +690,14 @@
   text-decoration: underline;
 }
 
-@container report-summary (min-width: 1200px) {
+@container report-summary (min-width: 1020px) {
   .report-counts {
     grid-template-columns: repeat(10, minmax(0, 1fr));
+  }
+  .report-counts span {
+    flex-direction: column;
+    text-align: center;
+    padding: 10px 6px;
   }
 }
 
@@ -619,8 +706,11 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .report-counts span {
+    padding: 6px 8px;
+  }
   .report-filter-field {
-    flex: 1 1 100%;
+    flex: 1 1 160px;
   }
 
   .report-filters select {
@@ -649,7 +739,7 @@
 .report-table-wrap {
   width: 100%;
   overflow-x: auto;
-  container-type: inline-size;
+  container: report-list / inline-size;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
@@ -712,12 +802,12 @@
 }
 
 .report-status-cell {
-  width: 9%;
+  width: 7%;
   white-space: nowrap;
 }
 
 .report-acceptance-cell {
-  width: 14%;
+  width: 15%;
 }
 
 .report-item-title {
@@ -811,7 +901,52 @@
 
 .report-radio-option:hover {
   border-color: var(--border);
-  background: var(--surface);
+  background: var(--hover);
+}
+.report-radio-option:has(input:checked) {
+  background: var(--selected);
+  color: var(--link);
+  border-color: color-mix(in srgb, var(--link) 30%, var(--border));
+}
+.report-acceptance-cell {
+  overflow-wrap: anywhere;
+}
+.report-acceptance-cell [data-review-attribution]:empty {
+  display: none;
+}
+.report-table .report-radio-option {
+  min-height: 30px;
+  padding: 4px 6px;
+  font-weight: var(--weight-option);
+}
+.report-table .report-cell-text > :first-child {
+  margin-top: 0;
+}
+.report-table .report-cell-text > :last-child {
+  margin-bottom: 0;
+}
+.report-table .report-field-suggestion {
+  color: var(--success);
+}
+.report-table .report-field-description .report-cell-text {
+  font-weight: var(--weight-emphasis);
+}
+.report-table .report-field-suggestion .report-cell-text {
+  color: inherit;
+}
+.report-table .report-cell-text pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.report-table .report-cell-text table {
+  min-width: 0;
+  display: block;
+  max-width: 100%;
+  overflow: auto;
+}
+.report-table .report-cell-text img {
+  max-width: 100%;
+  height: auto;
 }
 
 .report-radio-option input[type='radio'] {
@@ -917,7 +1052,7 @@
 }
 
 .report-field-severity_label {
-  width: 3.5%;
+  width: 4.5%;
 }
 
 .report-field-confidence_label {
@@ -925,7 +1060,7 @@
 }
 
 .report-field-category {
-  width: 5%;
+  width: 6%;
 }
 
 .report-table .report-field-severity_label,
@@ -1000,7 +1135,7 @@
 }
 
 .report-table .report-item-type-badge {
-  width: 76px;
+  width: 60px;
   min-width: 0;
   max-width: 100%;
   padding-inline: 6px;
@@ -1347,4 +1482,171 @@
 }
 .source-review-trigger {
   margin-top: var(--space-2);
+}
+
+/* 窄屏阅读保持同一条目的上下文、证据和初审控件相邻。 */
+@container report-list (max-width: 935px) {
+  .report-table,
+  .report-table > tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .report-table > :is(colgroup, thead) {
+    display: none;
+  }
+  .report-table > tbody > .report-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 12px 16px;
+    padding: var(--space-4);
+    border-bottom: 1px solid var(--divider);
+    background: var(--surface);
+    scroll-margin-top: 72px;
+  }
+  .report-table > tbody > .report-item:last-child {
+    border-bottom: 0;
+  }
+  .report-table > tbody > .report-item > td {
+    display: block;
+    grid-column: 1/-1;
+    text-align: left;
+    min-width: 0;
+    width: auto;
+    padding: 0;
+    border: none;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .report-table > tbody > .report-item > .report-index-cell {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    grid-area: 1/1;
+  }
+  .report-table .report-item-title::before {
+    content: '条目 ';
+  }
+  .report-table .report-item-source {
+    margin-top: 0;
+  }
+  .report-table .report-item-source-content {
+    position: static;
+    max-width: 100%;
+  }
+  .report-table > tbody > .report-item > .report-index-cell:has(details[open]) {
+    grid-column: 1/-1;
+    display: grid;
+  }
+  .report-table > tbody > .report-item > .report-status-cell {
+    grid-area: 1/2;
+    justify-self: end;
+    text-align: right;
+  }
+  .report-table .report-item-type-badge {
+    width: auto;
+    padding: 4px 12px;
+    font-size: var(--text-xs);
+    border-radius: var(--radius-pill);
+  }
+  .report-table > tbody > .report-item > .report-field {
+    display: grid;
+    gap: var(--space-1);
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+  .report-table > tbody > .report-item > .report-field:has(> .report-empty-cell:only-child) {
+    display: none;
+  }
+  .report-table
+    > tbody
+    > .report-item
+    > :is(
+      .report-field-severity_label,
+      .report-field-confidence_label,
+      .report-field-category,
+      .report-field-location
+    ) {
+    grid-column: span 1;
+  }
+  .report-table .report-field > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .report-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: var(--text-xs);
+    color: var(--muted);
+    line-height: 1.55;
+  }
+  .report-table > tbody > .report-item > .report-field-description {
+    order: -1;
+  }
+  .report-table > tbody > .report-item > .report-field-excerpt .report-cell-text {
+    padding: 8px 10px;
+    border-left: 3px solid var(--border);
+    background: var(--surface-soft);
+    width: 100%;
+  }
+  .report-table > tbody > .report-item > .report-acceptance-cell {
+    border-top: 1px solid var(--divider);
+    padding-top: var(--space-3);
+  }
+  .report-acceptance-cell .report-radio-group {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-top: 6px;
+  }
+  .report-acceptance-cell .rejection-controls {
+    grid-column: 1/-1;
+  }
+  .report-table .report-radio-option {
+    justify-content: center;
+    gap: 4px;
+    min-height: max(var(--control-sm), 40px);
+    padding: 4px 2px;
+    border-color: var(--border);
+  }
+  .report-table .report-radio-option:has(input:checked) {
+    border-color: var(--link);
+  }
+}
+@container report-list (max-width:370px) {
+  .report-table > tbody > .report-item {
+    padding: var(--space-3);
+    gap: var(--space-2);
+  }
+  .report-table .report-radio-option {
+    font-size: var(--text-xs);
+  }
+}
+@media (max-width: 720px) {
+  .report-status-panel.panel,
+  .report-classification-summary.panel,
+  .result-panel.panel,
+  [data-report-audit] > .panel {
+    padding: var(--space-4);
+    margin-bottom: var(--space-3);
+  }
+  [data-report-audit] h1 {
+    font-size: 19px;
+    overflow-wrap: anywhere;
+    margin: 0 0 var(--space-3);
+  }
+  .report-status-panel .panel-head > div {
+    display: grid;
+  }
+  .report-status-panel .panel-head p {
+    font-size: var(--text-xs);
+  }
+  .result-panel .check-title {
+    overflow-wrap: anywhere;
+  }
+  .report-table .report-cell-text {
+    font-size: var(--text-base);
+  }
+  .report-toolbar .secondary-button {
+    min-width: 0;
+  }
 }

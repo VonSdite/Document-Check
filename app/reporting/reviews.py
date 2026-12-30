@@ -209,6 +209,9 @@ def review_context(task, *, history=None):
     return {
         "results": results,
         "progress": present_progress(counts),
+        "review_version": str(
+            max((entries[-1]["id"] for entries in history.values()), default=0)
+        ),
         "archived_history": sorted(
             archived, key=lambda event: event["id"], reverse=True
         ),

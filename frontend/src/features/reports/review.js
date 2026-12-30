@@ -138,7 +138,9 @@ function applyReportItemSave(item, data) {
   const version = item.querySelector('[data-review-token]')
   if (version && data.review_token) version.value = data.review_token
   const attribution = item.querySelector('[data-review-attribution]')
-  if (attribution) attribution.textContent = `初审 ${data.review_initial_label || ''}`
+  if (attribution)
+    attribution.textContent =
+      data.acceptance_status === 'pending' ? '' : `初审 ${data.review_initial_label || ''}`
   const finalStatus = item.querySelector('[data-final-review-status]')
   if (finalStatus) finalStatus.textContent = `终审 ${data.final_review_label || '待终审'}`
   const controls = reportItemControls(item)
@@ -183,6 +185,7 @@ function validateReportAcceptance(item) {
     return false
   }
   if (payload.rejection_reason === 'other' && !payload.rejection_note) {
+    item.querySelector('[data-initial-save-status]').textContent = '未保存，请填写具体原因。'
     showToast('选择其他原因时必须填写具体原因。', 'error')
     controls.note?.focus()
     return false
@@ -264,14 +267,9 @@ function placeReportRejectionModal(modal, anchor) {
   modal.style.top = `${top}px`
 }
 
-function applyReviewFragments(item, data, stage) {
+function applyReviewFragments(item, data, currentSummary) {
   const fragments = data.review_fragments
   if (!fragments) return
-  const draft = item.querySelector('[data-final-review-form][data-dirty="1"]')
-  const savedDraft =
-    stage === 'initial' && draft
-      ? { decision: draft.elements.decision.value, note: draft.elements.note.value }
-      : null
   item.querySelector('[data-initial-review-cell]').innerHTML = fragments.initial
   item.querySelector('[data-final-review-cell]').innerHTML = fragments.final
   const history = item.nextElementSibling
@@ -283,17 +281,12 @@ function applyReviewFragments(item, data, stage) {
       .querySelector('[data-review-history-toggle]')
       ?.setAttribute('aria-expanded', String(expanded))
   }
-  document.querySelector('[data-report-review-progress]').innerHTML = fragments.progress
-  const form = item.querySelector('[data-final-review-form]')
-  if (savedDraft && form) {
-    form.elements.decision.value = savedDraft.decision
-    form.elements.note.value = savedDraft.note
-    form.dataset.dirty = '1'
-    form.querySelector('[data-final-save-status]').textContent = '初审已更新，请核对后保存终审。'
-  }
+  if (currentSummary)
+    document.querySelector('[data-report-review-progress]').innerHTML = fragments.progress
 }
 
 const reviewRequests = new Set()
+let latestReviewVersion = 0n
 window.addEventListener('pagehide', () =>
   reviewRequests.forEach((controller) => controller.abort()),
 )
@@ -318,7 +311,7 @@ async function submitReportReview(item, url, payload, stage) {
         inline_review: Boolean(item.querySelector('[data-final-review-cell]')),
         final_review_page: Boolean(item.closest('[data-report-audit]')),
       }),
-      signal: controller.signal,
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]),
     })
     const data = await response.json().catch(() => ({}))
     if (!response.ok || !data.ok) {
@@ -334,15 +327,25 @@ async function submitReportReview(item, url, payload, stage) {
     )
       return
     if (stage === 'initial') applyReportItemSave(item, data)
-    applyReviewFragments(item, data, stage)
-    updateReportCounts(data.review_totals || data.totals || {})
+    // 不同条目的保存可以并行。条目各自更新，合计与终审进度按审核记录顺序更新。
+    const savedVersion = BigInt(data.review_version || '0')
+    const currentSummary = savedVersion >= latestReviewVersion
+    applyReviewFragments(item, data, currentSummary)
+    if (currentSummary) {
+      latestReviewVersion = savedVersion
+      updateReportCounts(data.review_totals || data.totals || {})
+    }
     const savedStatus = item.querySelector(statusSelector)
     if (savedStatus) savedStatus.textContent = '已保存'
   } catch (error) {
     if (!item.isConnected || controller.signal.aborted) return
     if (stage === 'initial') revertReportItemControls(item)
-    if (status) status.textContent = error.message || '审核保存失败，请重试。'
-    showToast(error.message || '审核保存失败，请重试。', 'error')
+    const message =
+      error.name === 'TimeoutError'
+        ? '保存请求超时，请刷新后核对审核结果。'
+        : error.message || '审核保存失败，请重试。'
+    if (status) status.textContent = message
+    showToast(message, 'error')
   } finally {
     reviewRequests.delete(controller)
     setReportItemControlsDisabled(item, false)
@@ -385,13 +388,8 @@ document.addEventListener('input', (event) => {
 })
 
 document.addEventListener('click', (event) => {
-  const button = event.target.closest('[data-save-initial], [data-review-history-toggle]')
+  const button = event.target.closest('[data-review-history-toggle]')
   if (!(button instanceof HTMLButtonElement)) return
-  const item = button.closest('[data-report-item]')
-  if (button.matches('[data-save-initial]')) {
-    saveReportItemReview(item)
-    return
-  }
   const history = document.getElementById(button.getAttribute('aria-controls'))
   history.hidden = !history.hidden
   history.querySelector('.review-history').open = !history.hidden
@@ -475,6 +473,7 @@ document.addEventListener('click', (event) => {
     controls.note instanceof HTMLInputElement &&
     !controls.note.value.trim()
   ) {
+    item.querySelector('[data-initial-save-status]').textContent = '未保存，请填写具体原因。'
     controls.note.focus()
     return
   }

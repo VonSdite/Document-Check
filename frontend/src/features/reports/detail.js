@@ -60,6 +60,9 @@ import { applyReportFilters } from './filters'
     if (next.dataset.checkAttempt) current.dataset.checkAttempt = next.dataset.checkAttempt
     if (markup.get(current) === html) return
     const expanded = [...current.querySelectorAll('details')].map((node) => node.open)
+    const tables = [...current.querySelectorAll('.report-table-wrap')].map(
+      (node) => node.scrollLeft,
+    )
     const output = current.querySelector('[data-model-output]')
     const outputScroll = output?.querySelector('[data-output-scroll]')?.scrollTop
     current.innerHTML = html
@@ -75,6 +78,9 @@ import { applyReportFilters } from './filters'
     }
     current.querySelectorAll('details').forEach((node, index) => {
       node.open = expanded[index] ?? node.open
+    })
+    current.querySelectorAll('.report-table-wrap').forEach((node, index) => {
+      node.scrollLeft = tables[index] ?? 0
     })
     markup.set(current, html)
   }
@@ -100,15 +106,14 @@ import { applyReportFilters } from './filters'
       ]),
     )
     const nextCodes = new Set()
-    documentFragment.querySelectorAll('[data-detail-result]').forEach((next) => {
+    documentFragment.querySelectorAll('[data-detail-result]').forEach((next, index) => {
       const code = next.dataset.detailResult
       nextCodes.add(code)
       const current = currentByCode.get(code)
       if (current) replaceContent(current, next)
-      else {
-        stack.append(next)
-        markup.set(next, next.innerHTML)
-      }
+      else markup.set(next, next.innerHTML)
+      const row = current || next
+      if (stack.children[index] !== row) stack.insertBefore(row, stack.children[index] || null)
     })
     currentByCode.forEach((node, code) => {
       if (!nextCodes.has(code)) node.remove()
@@ -234,7 +239,7 @@ import { applyReportFilters } from './filters'
       if (!response.ok || !response.headers.get('content-type')?.includes('application/json'))
         throw new Error('refresh')
       const data = await response.json()
-      if (interactionActive() || version !== actionVersion) return
+      if (document.hidden || interactionActive() || version !== actionVersion) return
       if (data.html) applyFragments(data.html)
       applyProgress(data)
       root.dataset.detailRevision = data.revision

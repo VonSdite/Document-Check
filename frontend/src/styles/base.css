@@ -932,27 +932,6 @@ td {
   .task-cache-modal-actions .modal-action-buttons > * {
     flex: 1 1 0;
   }
-
-  .report-export-actions {
-    width: 100%;
-    justify-content: stretch;
-    margin-left: 0;
-  }
-
-  .report-export-actions > .report-export-button,
-  .report-import-form {
-    flex: 1 1 135px;
-  }
-
-  .report-import-form .report-export-button {
-    width: 100%;
-  }
-
-  .report-meta-list > div,
-  .report-meta-list > .report-file-meta,
-  .report-meta-list > .report-meta-half {
-    grid-column: 1 / -1;
-  }
 }
 
 @keyframes toast-in {

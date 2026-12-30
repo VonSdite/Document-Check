@@ -1722,6 +1722,7 @@ def _save_report_item_review(task, data, *, actor=None):
         "result_counts": (updated_result or {}).get("report_counts", {}),
         "totals": _report_item_totals(prepared),
         "suppression_candidate_created": False,
+        "review_version": str(history[-1]["id"] if history else 0),
         "review_token": review_state["token"],
         "review_initial_label": (
             f"{review_state['initial']['actor_name']} · {review_state['initial']['created_at']}"

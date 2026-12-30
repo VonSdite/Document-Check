@@ -38,6 +38,20 @@ test('各工作区在桌面和窄屏下把滚动限制在内容容器中', async
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       )
+      if (name === 'report' && width <= 390) {
+        const table = page.locator('.report-table-wrap').first()
+        expect(
+          await table.evaluate((node) => node.scrollWidth - node.clientWidth),
+        ).toBeLessThanOrEqual(1)
+        const download = page.locator('.source-file-download-link')
+        expect(
+          await download.evaluate((node) => node.scrollWidth - node.clientWidth),
+        ).toBeLessThanOrEqual(1)
+        const choice = table.getByRole('radio', { name: '不认可', exact: true }).first()
+        const rect = await choice.boundingBox()
+        expect(rect).not.toBeNull()
+        expect(rect!.x + rect!.width).toBeLessThanOrEqual(width)
+      }
       if (width <= 390 && (name === 'tasks' || name === 'admin')) {
         await expect(page.getByRole('button', { name: '提交检查', exact: true })).toBeInViewport({
           ratio: 1,

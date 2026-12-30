@@ -4,14 +4,7 @@ from functools import partial
 
 from flask import flash, redirect, render_template, request, url_for
 
-from app.contracts.task_types import DOCUMENT_TASK_TYPE, VIDEO_TASK_TYPE
-from app.reporting.reviews import FINAL_DECISIONS
-from app.reporting.service import (
-    _report_item_fields_for_task,
-    _report_item_totals,
-    _uses_compact_media_report,
-)
-from app.tasks.files import _task_document_groups
+from app.contracts.task_types import DOCUMENT_TASK_TYPE
 from app.web.auth import (
     _current_user_identity,
     admin_required,
@@ -19,10 +12,8 @@ from app.web.auth import (
     task_permission_signature,
 )
 from app.web.common import _safe_next_path, _task_endpoint
-from app.web.image_review import image_coverage
 from app.web.reports import (
     _bulk_export_task_reports,
-    _cross_check_group_context,
     _export_task_report,
     _export_task_report_excel,
     _import_task_report_excel,
@@ -42,7 +33,6 @@ from app.web.task_activity import (
     cancel_check_request,
     detail_progress,
     model_output_response,
-    present_check_activity,
     retry_check_request,
 )
 from app.web.task_lists import (
@@ -125,10 +115,8 @@ def register_task_routes(app):
         if polling:
             task = load_task(task_id)
             progress = detail_progress(task)
-        review = task_report_context(task)
-        results = present_check_activity(task, review["results"], progress)
-        cross_check_group_context = _cross_check_group_context(results)
-        _attach_report_media_urls(results, task, _task_endpoint("task_media"))
+        review = task_report_context(task, progress=progress)
+        _attach_report_media_urls(review["results"], task, _task_endpoint("task_media"))
         back_endpoint = _task_list_endpoint(task["task_type"])
         html = render_template(
             "_task_detail_content.html" if polling else "task_detail.html",
@@ -145,22 +133,11 @@ def register_task_routes(app):
                 else ""
             ),
             task=task,
-            results=results,
-            image_coverage=image_coverage(task, results),
-            **cross_check_group_context,
-            report_totals=_report_item_totals(results),
-            review_progress=review["progress"],
-            report_table_layout=review["table_layout"],
-            archived_history=review["archived_history"],
-            final_decisions=FINAL_DECISIONS,
-            report_item_fields=_report_item_fields_for_task(task["task_type"]),
-            media_report=_uses_compact_media_report(task["task_type"]),
-            video_report=(task["task_type"] or DOCUMENT_TASK_TYPE) == VIDEO_TASK_TYPE,
+            **review,
             video_stream_url=_task_video_stream_url(task, _task_endpoint("task_video")),
             report_classification_url=url_for(
                 _task_endpoint("update_report_item_type"), task_id=task_id
             ),
-            document_groups=_task_document_groups(task),
             active_nav=task["task_type"] or DOCUMENT_TASK_TYPE,
             back_url=_safe_next_path(request.args.get("next"), url_for(back_endpoint)),
         )

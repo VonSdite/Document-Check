@@ -1,0 +1,33 @@
+<section class="panel report-classification-summary" data-report-summary>
+  <div>
+    <h2>AI 检查条目统计</h2>
+    {% if task_editable %}<p class="muted">初审选择后自动保存。选择“不认可”时请补充原因。</p>{% endif %}
+  </div>
+  <div class="report-counts">
+    <span>问题<strong data-report-count="issue">{{ report_totals.issue }}</strong></span>
+    <span>建议<strong data-report-count="suggestion">{{ report_totals.suggestion }}</strong></span>
+    <span>认可结论<strong data-report-count="accepted">{{ report_totals.accepted }}</strong></span>
+    <span>不认可结论<strong data-report-count="rejected">{{ report_totals.rejected }}</strong></span>
+    <span>待确认条目<strong data-report-count="pending_review">{{ report_totals.pending_review }}</strong></span>
+    <span>问题检出率<strong data-report-count="issue_item_ratio">{{ report_totals.issue_item_ratio }}</strong></span>
+    <span title="认可结论数 ÷（认可结论数 + 不认可结论数）；已提交反馈在报告过滤或折叠后仍计入统计">整体结论认可率<strong data-report-count="conclusion_acceptance_rate">{{ report_totals.conclusion_acceptance_rate }}</strong></span>
+    <span>复核覆盖率<strong data-report-count="review_coverage_rate">{{ report_totals.review_coverage_rate }}</strong></span>
+    <span>已忽略误报<strong data-report-count="suppressed">{{ report_totals.suppressed or 0 }}</strong></span>
+    <span>合计<strong data-report-count="total">{{ report_totals.total }}</strong></span>
+  </div>
+  {% include "_report_cross_check_groups.html" %}
+  {% if not offline %}
+  <div class="report-filters" data-report-filters hidden>
+    <div class="report-filter-field">
+      <label for="report-acceptance-filter">确认状态</label>
+      <select id="report-acceptance-filter" data-report-acceptance-filter>
+        <option value="all">全部条目</option>
+        {% for status, label in REPORT_ACCEPTANCE_STATUSES.items() %}
+        <option value="{{ status }}">{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <span class="report-filter-count" data-report-filter-count role="status" aria-live="polite"></span>
+  </div>
+  {% endif %}
+</section>
