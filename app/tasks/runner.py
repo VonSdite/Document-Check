@@ -3,23 +3,16 @@ import logging
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from pathlib import Path
 
 from app.checks.common_terms import (
     COMMON_TERMS_CHECK_CODE,
-    COMMON_TERMS_FILENAMES,
-    build_common_terms_invalid_report,
-    build_common_terms_missing_report,
-    build_common_terms_report,
     format_common_terms_report,
-    load_common_terms,
 )
 from app.checks.cross_references import build_cross_reference_index
 from app.checks.document_release import (
     DOCUMENT_RELEASE_CHECK_CODE,
     build_document_release_report,
 )
-from app.checks.document_scope import DocumentCheckScope, document_check_scope
 from app.checks.guardrails import (
     build_pdf_table_evidence_index,
     sanitize_text_check_result,
@@ -33,16 +26,10 @@ from app.checks.hyperlinks import (
 from app.checks.report_filters import report_filter_audit, review_filter_scope
 from app.checks.sensitive_terms import (
     SENSITIVE_TERMS_CHECK_CODE,
-    SENSITIVE_TERMS_FILENAMES,
-    build_sensitive_terms_invalid_report,
-    build_sensitive_terms_missing_report,
-    build_sensitive_terms_report,
     format_sensitive_terms_report,
-    load_sensitive_terms,
 )
-from app.checks.term_files import term_file_candidates
 from app.contracts.limits import normalize_check_rounds
-from app.contracts.records import json_object, json_records, row_value
+from app.contracts.records import json_records, row_value
 from app.contracts.task_types import (
     DOCUMENT_TASK_TYPE,
     IMAGE_TASK_TYPE,
@@ -50,10 +37,8 @@ from app.contracts.task_types import (
 )
 from app.documents.extraction.common import DocumentReadError
 from app.documents.images import image_items_from_meta
-from app.documents.text_semantics import strip_script_markers
 from app.infrastructure.network import outbound_network_config
 from app.models.client import run_check
-from app.models.document_input import compact_model_document_text
 from app.models.errors import LLMError, LLMIncompleteResponseError
 from app.persistence.connection import get_db, now_text
 from app.persistence.settings import get_bool_setting, get_int_setting
@@ -77,12 +62,12 @@ from app.tasks.runtime.common import (
     _issue_output_limit,
     _merge_check_results,
 )
+from app.tasks.runtime.document_inputs import DocumentInputs, document_inputs
 from app.tasks.runtime.document_rounds import run_document_rounds
 from app.tasks.runtime.image_checks import _run_image_check_items_concurrently
 from app.tasks.runtime.model_requests import TaskModelAccess
 from app.tasks.runtime.preprocessing import (
     _prepare_task_inputs,
-    _validate_document_check_inputs,
 )
 from app.tasks.runtime.report_validation import parse_check_report
 from app.tasks.runtime.snapshots import TaskSnapshots
@@ -98,6 +83,10 @@ from app.tasks.runtime.state import (
     _start_task_cancel_watcher,
     _task_claim_token,
     _task_flag,
+)
+from app.tasks.runtime.term_checks import (
+    _run_common_terms_check,
+    _run_sensitive_terms_check,
 )
 from app.tasks.runtime.video_checks import run_video_checks
 from app.tasks.selection import (
@@ -200,7 +189,7 @@ class TaskRunner:
                 logger.info(
                     "任务预处理开始 task_id=%s file_type=%s", task_id, task["file_type"]
                 )
-                document_text, document_meta_raw = _prepare_task_inputs(
+                document_text, document_meta = _prepare_task_inputs(
                     self.app,
                     db,
                     task,
@@ -216,7 +205,6 @@ class TaskRunner:
                 )
                 if cancel_event.is_set() or _cancel_requested(db, task_id, claim_token):
                     raise TaskCanceled
-                document_meta = json_object(document_meta_raw)
                 if task_type == IMAGE_TASK_TYPE:
                     image_items = image_items_from_meta(document_meta)
                     page_image_items = image_items_from_meta(
@@ -265,28 +253,17 @@ class TaskRunner:
                 else:
                     if not check_items:
                         raise RuntimeError("没有可执行的检查项")
-                    scope = (
-                        document_check_scope(document_text)
-                        if task_type == DOCUMENT_TASK_TYPE
-                        else None
+                    inputs = document_inputs(
+                        task_type, document_text, document_meta, catalog
                     )
-                    _validate_document_check_inputs(
-                        scope.ai_text if scope else document_text,
-                        task["max_input_chars"],
-                        [
-                            {**item, "prompt": scope.prompt(item["prompt"])}
-                            for item in check_items
-                        ]
-                        if scope
-                        else check_items,
-                    )
+                    inputs.validate(check_items, task["max_input_chars"])
                     retry_results = _run_check_items_concurrently(
                         self.app,
                         task,
                         check_items,
                         document_text,
                         document_meta=document_meta,
-                        scope=scope,
+                        inputs=inputs,
                         catalog_items=catalog,
                         prior_results=previous_by_code
                         if retry_check_codes is not None
@@ -442,10 +419,6 @@ class TaskRunner:
                 clear_activity(task_id, claim_token)
 
 
-def _document_check_items(db, task) -> list[dict]:
-    return _task_check_items(db, task, DOCUMENT_TASK_TYPE)
-
-
 def _run_check_items_concurrently(
     app,
     task,
@@ -453,7 +426,7 @@ def _run_check_items_concurrently(
     document_text: str,
     *,
     document_meta: dict | None = None,
-    scope: DocumentCheckScope | None = None,
+    inputs: DocumentInputs | None = None,
     catalog_items: list[dict] | None = None,
     prior_results: dict[str, dict] | None = None,
     max_workers: int,
@@ -511,27 +484,20 @@ def _run_check_items_concurrently(
             return 5 + int(completed_units / total_units * 85)
 
     issue_output_limit = _issue_output_limit()
-    pdf_table_evidence = build_pdf_table_evidence_index(document_text)
-    local_rule_document_text = _local_rule_document_text(document_text, document_meta)
-    if scope is None and task_type == DOCUMENT_TASK_TYPE:
-        scope = document_check_scope(document_text)
+    if inputs is None:
+        inputs = document_inputs(
+            task_type, document_text, document_meta, catalog.values()
+        )
+    scope = inputs.scope
+    pdf_table_evidence = (
+        build_pdf_table_evidence_index(document_text)
+        if inputs.model_text is not None
+        else None
+    )
     cross_reference_index = (
         build_cross_reference_index(scope.ai_text)
-        if task_type == DOCUMENT_TASK_TYPE and scope
+        if inputs.model_text is not None and scope
         else None
-    )
-    term_scope = (
-        scope
-        if local_rule_document_text == document_text
-        else document_check_scope(local_rule_document_text)
-        if scope
-        else None
-    )
-    term_document_text = (
-        term_scope.term_text() if term_scope else local_rule_document_text
-    )
-    model_document_text = compact_model_document_text(
-        scope.ai_text if scope else document_text
     )
     check_rounds = (
         normalize_check_rounds((document_meta or {}).get("check_rounds"))
@@ -656,15 +622,15 @@ def _run_check_items_concurrently(
                 executor_code = item.get("executor_code", item["code"])
                 scope_note = ""
                 if executor_code == SENSITIVE_TERMS_CHECK_CODE:
-                    scope_note = term_scope.front_note if term_scope else ""
+                    scope_note = inputs.term_note
                     structured_report = _run_sensitive_terms_check(
-                        app, term_document_text, issue_output_limit
+                        app, inputs.term_text, issue_output_limit
                     )
                     content = format_sensitive_terms_report(structured_report)
                 elif executor_code == COMMON_TERMS_CHECK_CODE:
-                    scope_note = term_scope.front_note if term_scope else ""
+                    scope_note = inputs.term_note
                     structured_report = _run_common_terms_check(
-                        app, term_document_text, issue_output_limit
+                        app, inputs.term_text, issue_output_limit
                     )
                     content = format_common_terms_report(structured_report)
                 elif executor_code == HYPERLINK_CHECK_CODE:
@@ -678,9 +644,7 @@ def _run_check_items_concurrently(
                     )
                     content = format_hyperlink_report(structured_report)
                 elif executor_code == DOCUMENT_RELEASE_CHECK_CODE:
-                    structured_report = build_document_release_report(
-                        local_rule_document_text
-                    )
+                    structured_report = build_document_release_report(inputs.local_text)
                     content = json.dumps(structured_report, ensure_ascii=False)
                 else:
                     scope_note = scope.ai_note if scope else ""
@@ -706,15 +670,7 @@ def _run_check_items_concurrently(
                         if cross_reference_index is not None
                         else {}
                     )
-                    scoped_item = {
-                        **item,
-                        "prompt": scope.prompt(item["prompt"])
-                        if scope
-                        else item["prompt"],
-                    }
-                    _validate_document_check_inputs(
-                        model_document_text, task["max_input_chars"], [scoped_item]
-                    )
+                    inputs.validate([item], task["max_input_chars"])
                     network = outbound_network_config()
                     run_check_kwargs = {
                         "api_base": task["api_base"],
@@ -729,8 +685,8 @@ def _run_check_items_concurrently(
                             task, "force_disable_thinking"
                         ),
                         "check_name": item["name"],
-                        "prompt": scoped_item["prompt"],
-                        "document_text": model_document_text,
+                        "prompt": inputs.prompt(item),
+                        "document_text": inputs.model_text,
                         "issue_output_limit": issue_output_limit,
                         "on_content": lambda content: save_partial(
                             content, f"正在并发检查：{item['name']}"
@@ -973,82 +929,3 @@ def _run_check_items_concurrently(
             cancel_thread.join(timeout=2)
         snapshots.close()
         executor.shutdown(wait=True, cancel_futures=True)
-
-
-def _local_rule_document_text(document_text: str, document_meta: dict | None) -> str:
-    if isinstance(document_meta, dict):
-        plain_text = document_meta.get("plain_document_text")
-        if isinstance(plain_text, str) and plain_text.strip():
-            return plain_text
-        text_semantics = document_meta.get("text_semantics")
-        if (
-            isinstance(text_semantics, dict)
-            and text_semantics.get("script_marker_format") == "caret_brace_v1"
-        ):
-            return strip_script_markers(document_text)
-    return document_text
-
-
-def _term_file_candidates(app, config_key, filenames):
-    instance = Path(app.instance_path)
-    return term_file_candidates(
-        filenames,
-        root_dir=Path(app.config.get("ROOT_DIR") or instance.parent),
-        instance_dir=instance,
-        configured_path=app.config.get(config_key),
-    )
-
-
-def _run_sensitive_terms_check(
-    app, document_text: str, issue_output_limit: int
-) -> dict:
-    candidates = _term_file_candidates(
-        app, "SENSITIVE_TERMS_PATH", SENSITIVE_TERMS_FILENAMES
-    )
-    terms_path = next((path for path in candidates if path.is_file()), None)
-    if terms_path is None:
-        return build_sensitive_terms_missing_report(candidates=candidates)
-
-    try:
-        rules = load_sensitive_terms(terms_path)
-    except Exception as exc:
-        return build_sensitive_terms_invalid_report(
-            source_path=terms_path, error=str(exc)
-        )
-    if not rules:
-        return build_sensitive_terms_invalid_report(
-            source_path=terms_path,
-            error="未读取到有效敏感词规则，请确认表头包含“不规范用语”和“规范用语”两列。",
-        )
-    return build_sensitive_terms_report(
-        document_text,
-        rules,
-        source_path=terms_path,
-        issue_limit=issue_output_limit,
-    )
-
-
-def _run_common_terms_check(app, document_text: str, issue_output_limit: int) -> dict:
-    candidates = _term_file_candidates(app, "COMMON_TERMS_PATH", COMMON_TERMS_FILENAMES)
-    terms_path = next((path for path in candidates if path.is_file()), None)
-    if terms_path is None:
-        return build_common_terms_missing_report(candidates=candidates)
-
-    try:
-        rules = load_common_terms(terms_path)
-    except Exception as exc:
-        return build_common_terms_invalid_report(
-            source_path=terms_path,
-            error=str(exc),
-        )
-    if not rules:
-        return build_common_terms_invalid_report(
-            source_path=terms_path,
-            error="未读取到有效常用词规则，请确认表头包含“常用词”和“常见错误/不推荐用法”两列。",
-        )
-    return build_common_terms_report(
-        document_text,
-        rules,
-        source_path=terms_path,
-        issue_limit=issue_output_limit,
-    )

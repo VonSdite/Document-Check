@@ -30,8 +30,6 @@ from app.persistence.schema import init_db
 from app.persistence.settings import set_setting
 from app.tasks.runner import (
     TaskRunner,
-    _document_check_items,
-    _local_rule_document_text,
     _run_check_items_concurrently,
 )
 from app.tasks.runtime.artifacts import (
@@ -40,6 +38,7 @@ from app.tasks.runtime.artifacts import (
     task_file_cache_snapshot,
 )
 from app.tasks.runtime.common import _merge_check_results
+from app.tasks.runtime.document_inputs import _local_rule_document_text
 from app.tasks.runtime.image_checks import _image_check_target
 from app.tasks.runtime.multimodal_common import (
     _check_item_groups,
@@ -57,6 +56,7 @@ from app.tasks.runtime.video_checks import (
     _document_text_for_video_batch,
     _merge_video_batch_reports,
 )
+from app.tasks.selection import _task_check_items
 from app.tasks.supervisor import TaskSupervisor
 from tests.fixtures.pdf_tables import TABLE_ID, normalized_pdf_table
 from tests.test_llm import FakeResponse, FakeSession
@@ -84,6 +84,71 @@ class TaskExecutionTest(unittest.TestCase):
     def tearDown(self):
         self.context.pop()
         self.temp_dir.cleanup()
+
+    def test_local_only_check_skips_model_and_evidence_work(self):
+        task_id = self._insert_running_document_task(
+            [
+                {
+                    "code": "hyperlink-validity",
+                    "name": "超链接",
+                    "prompt": "本地",
+                    "id": 101,
+                }
+            ]
+        )
+        with (
+            patch(
+                "app.tasks.runtime.document_inputs.compact_model_document_text"
+            ) as compact,
+            patch("app.tasks.runner.build_pdf_table_evidence_index") as tables,
+            patch("app.tasks.runner.build_cross_reference_index") as references,
+            patch("app.tasks.runner.run_check") as model,
+        ):
+            TaskRunner(self.app).run(task_id)
+        row = (
+            get_db()
+            .execute("SELECT status,error FROM tasks WHERE id=?", (task_id,))
+            .fetchone()
+        )
+        self.assertEqual(row["status"], "completed", row["error"])
+        for call in (compact, tables, references, model):
+            call.assert_not_called()
+
+    def test_preflight_and_parallel_workers_share_one_prepared_document(self):
+        task_id = self._insert_running_document_task(
+            [
+                {"code": "first", "name": "第一项", "prompt": "检查", "id": 101},
+                {"code": "second", "name": "第二项", "prompt": "检查", "id": 102},
+            ]
+        )
+        set_setting("check_item_concurrency", 2)
+        with (
+            patch(
+                "app.tasks.runtime.document_inputs.compact_model_document_text",
+                wraps=compact_model_document_text,
+            ) as compact,
+            patch(
+                "app.tasks.runner.build_pdf_table_evidence_index", return_value={}
+            ) as tables,
+            patch(
+                "app.tasks.runner.build_cross_reference_index", return_value=frozenset()
+            ) as references,
+            patch("app.tasks.runner.run_check", return_value="结果") as model,
+        ):
+            TaskRunner(self.app).run(task_id)
+        row = (
+            get_db()
+            .execute("SELECT status,error FROM tasks WHERE id=?", (task_id,))
+            .fetchone()
+        )
+        self.assertEqual(row["status"], "completed", row["error"])
+        for call in (compact, tables, references):
+            call.assert_called_once()
+        self.assertEqual(model.call_count, 2)
+        self.assertIs(
+            model.call_args_list[0].kwargs["document_text"],
+            model.call_args_list[1].kwargs["document_text"],
+        )
 
     def test_local_rule_document_text_prefers_plain_pdf_text(self):
         self.assertEqual(
@@ -256,7 +321,7 @@ class TaskExecutionTest(unittest.TestCase):
             self.assertEqual(activity["phase"], "preparing")
             self.assertEqual(activity["checks"]["only"]["phase"], "pending")
             self.assertTrue(request_check_cancellation(task_id, None, "only"))
-            return "正文", None
+            return "正文", {}
 
         with (
             patch("app.tasks.runner._prepare_task_inputs", side_effect=prepare),
@@ -667,7 +732,7 @@ class TaskExecutionTest(unittest.TestCase):
         )
         get_db().commit()
         with (
-            patch("app.tasks.runner._prepare_task_inputs", return_value=("文本", "{}")),
+            patch("app.tasks.runner._prepare_task_inputs", return_value=("文本", {})),
             patch("app.tasks.runner.image_items_from_meta", return_value=[{}]),
             patch(
                 "app.tasks.runner._run_image_check_items_concurrently",
@@ -2290,7 +2355,7 @@ class TaskExecutionTest(unittest.TestCase):
         task = db.execute("SELECT * FROM tasks").fetchone()
 
         self.assertEqual(
-            _document_check_items(db, task),
+            _task_check_items(db, task, "document_check"),
             [{"code": "typo", "name": "提交时名称", "prompt": "提交时提示词"}],
         )
 
