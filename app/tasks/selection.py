@@ -2,32 +2,24 @@
 
 import json
 
+from app.contracts.records import record_id, row_value
 from app.contracts.task_types import DOCUMENT_TASK_TYPE
 from app.persistence.check_item_pool import LOCAL_CHECK_CODES
 
 
 def selected_check_items(db, task):
     return _check_items_for_retry(
-        _task_check_items(db, task, dict(task).get("task_type") or DOCUMENT_TASK_TYPE),
+        _task_check_items(db, task, row_value(task, "task_type") or DOCUMENT_TASK_TYPE),
         _stored_retry_check_codes(task),
     )
 
 
 def _task_check_items(db, task, task_type: str) -> list[dict]:
     task = dict(task)
-    snapshot_raw = task.get("checks_snapshot_json")
-    snapshot = _check_items_from_snapshot(snapshot_raw)
-    if task.get("retry_check_codes_json") is not None:
-        try:
-            snapshot_value = json.loads(snapshot_raw) if snapshot_raw else None
-        except (TypeError, json.JSONDecodeError) as exc:
-            raise RuntimeError("原任务缺少有效的检查项快照，无法重试") from exc
-        if (
-            not isinstance(snapshot_value, list)
-            or not snapshot_value
-            or len(snapshot) != len(snapshot_value)
-        ):
-            raise RuntimeError("原任务缺少有效的检查项快照，无法重试")
+    snapshot = _check_items_from_snapshot(
+        task.get("checks_snapshot_json"),
+        required=task.get("retry_check_codes_json") is not None,
+    )
     if snapshot:
         return snapshot
 
@@ -38,7 +30,11 @@ def _task_check_items(db, task, task_type: str) -> list[dict]:
     if not isinstance(check_values, list) or not check_values:
         return []
 
-    check_ids = [int(value) for value in check_values if isinstance(value, int)]
+    check_ids = [
+        value
+        for value in check_values
+        if type(value) is int and record_id(value) is not None
+    ]
     check_codes = [
         str(value).strip()
         for value in check_values
@@ -69,15 +65,13 @@ def _task_check_items(db, task, task_type: str) -> list[dict]:
     ]
 
 
-def _check_items_from_snapshot(raw: str | None) -> list[dict]:
-    if not raw:
-        return []
+def _check_items_from_snapshot(raw: str | None, *, required=False) -> list[dict]:
     try:
-        value = json.loads(raw)
-    except (TypeError, json.JSONDecodeError):
-        return []
+        value = json.loads(raw) if raw else None
+    except (TypeError, ValueError, RecursionError):
+        value = None
     if not isinstance(value, list):
-        return []
+        value = []
 
     items = []
     seen_codes = set()
@@ -99,11 +93,13 @@ def _check_items_from_snapshot(raw: str | None) -> list[dict]:
         if item.get("executor_code") in LOCAL_CHECK_CODES:
             saved["executor_code"] = item["executor_code"]
         items.append(saved)
+    if required and (not items or len(items) != len(value)):
+        raise RuntimeError("原任务缺少有效的检查项快照，无法重试。")
     return items
 
 
 def _stored_retry_check_codes(task) -> list[str] | None:
-    raw = dict(task).get("retry_check_codes_json")
+    raw = row_value(task, "retry_check_codes_json")
     if raw is None:
         return None
     try:

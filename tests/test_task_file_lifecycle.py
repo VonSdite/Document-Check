@@ -27,6 +27,35 @@ class TaskFileLifecycleTest(unittest.TestCase):
         self.source = Path(self.app.config["UPLOAD_FOLDER"]) / "stored.txt"
         self.source.write_text("保留正文", encoding="utf-8")
 
+    def test_retry_parses_once_outside_transaction_and_checks_for_changed_results(self):
+        task_id, *_ = self.fixture._insert_retryable_task()
+        changed = '[{"code":"check", "result":"新审核"}]'
+        real_parse = retries.json_records
+
+        def parse(raw):
+            self.assertFalse(get_db().in_transaction)
+            result = real_parse(raw)
+            with self.app.app_context(), get_db() as other:
+                other.execute(
+                    "UPDATE tasks SET result_json=? WHERE id=?", (changed, task_id)
+                )
+            return result
+
+        with (
+            self.app.app_context(),
+            patch.object(retries, "json_records", side_effect=parse) as parser,
+        ):
+            with self.assertRaisesRegex(retries.TaskRetryError, "已变化"):
+                retries.request_task_retry(task_id)
+            parser.assert_called_once()
+            db = get_db()
+            self.assertFalse(db.in_transaction)
+            row = db.execute(
+                "SELECT status,result_json FROM tasks WHERE id=?", (task_id,)
+            ).fetchone()
+            self.assertEqual(row["result_json"], changed)
+            self.assertNotEqual(row["status"], "queued")
+
     def test_cancel_follows_a_queued_task_into_running(self):
         task_id = self.fixture._insert_task(status="queued")
         with self.app.app_context():

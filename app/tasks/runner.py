@@ -101,9 +101,9 @@ from app.tasks.runtime.state import (
 )
 from app.tasks.runtime.video_checks import run_video_checks
 from app.tasks.selection import (
+    _check_items_for_retry,
     _stored_retry_check_codes,
     _task_check_items,
-    selected_check_items,
 )
 
 logger = logging.getLogger(__name__)
@@ -187,7 +187,8 @@ class TaskRunner:
                         "check_item_concurrency", DEFAULT_CHECK_ITEM_CONCURRENCY
                     ),
                 )
-                check_items = selected_check_items(db, task)
+                catalog = _task_check_items(db, task, task_type)
+                check_items = _check_items_for_retry(catalog, retry_check_codes)
                 if retry_check_codes is not None:
                     for item in check_items:
                         item["execution"] = (
@@ -286,6 +287,10 @@ class TaskRunner:
                         document_text,
                         document_meta=document_meta,
                         scope=scope,
+                        catalog_items=catalog,
+                        prior_results=previous_by_code
+                        if retry_check_codes is not None
+                        else None,
                         max_workers=max_workers,
                         stream_trace_enabled=get_bool_setting(
                             "llm_stream_trace_enabled", False
@@ -449,6 +454,8 @@ def _run_check_items_concurrently(
     *,
     document_meta: dict | None = None,
     scope: DocumentCheckScope | None = None,
+    catalog_items: list[dict] | None = None,
+    prior_results: dict[str, dict] | None = None,
     max_workers: int,
     stream_trace_enabled: bool,
     cancel_event: threading.Event | None = None,
@@ -462,10 +469,14 @@ def _run_check_items_concurrently(
     total_units = max(1, total)
     completed_units = 0
     snapshots = TaskSnapshots(app, task, check_items, base_results)
-    previous_by_code = {
-        result.get("code"): result
-        for result in json_records(row_value(task, "result_json"))
-    }
+    previous_by_code = (
+        dict(prior_results)
+        if prior_results is not None
+        else {
+            result.get("code"): result
+            for result in json_records(row_value(task, "result_json"))
+        }
+    )
     model_access = TaskModelAccess(task_id)
     round_progress: dict[str, float] = {}
     cancel_event = cancel_event or threading.Event()
@@ -483,9 +494,9 @@ def _run_check_items_concurrently(
         }
     )
     task_type = row_value(task, "task_type") or DOCUMENT_TASK_TYPE
-    catalog = {
-        item["code"]: item for item in _task_check_items(get_db(), task, task_type)
-    }
+    if catalog_items is None:
+        catalog_items = _task_check_items(get_db(), task, task_type)
+    catalog = {item["code"]: item for item in catalog_items}
     catalog.update({item["code"]: item for item in check_items})
 
     def current_progress() -> int:

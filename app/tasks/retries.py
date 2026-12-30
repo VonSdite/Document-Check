@@ -2,6 +2,7 @@
 
 import json
 from contextlib import contextmanager
+from dataclasses import dataclass
 
 from app.contracts.records import json_records
 from app.contracts.task_types import IMAGE_TASK_TYPE, VIDEO_TASK_TYPE
@@ -20,36 +21,42 @@ class CheckRetryError(TaskRetryError):
     pass
 
 
-def retry_check_codes_for_task(task) -> list[str]:
-    task = dict(task)
-    status = task.get("status")
-    if status not in {"failed", "partial", "canceled"}:
-        raise TaskRetryError("仅失败、部分完成或已取消任务可重试。")
-    snapshot_raw = task.get("checks_snapshot_json")
+@dataclass(frozen=True)
+class _RetryData:
+    checks: list[dict]
+    results: dict[str, dict]
+    stored_codes: list[str] | None
+
+
+def _retry_data(task, error_type):
     try:
-        snapshot_value = json.loads(snapshot_raw) if snapshot_raw else None
-    except (TypeError, json.JSONDecodeError) as exc:
-        raise TaskRetryError("原任务缺少有效的检查项快照，无法重试。") from exc
-    snapshot = _check_items_from_snapshot(snapshot_raw)
-    if (
-        not isinstance(snapshot_value, list)
-        or not snapshot_value
-        or len(snapshot) != len(snapshot_value)
-    ):
-        raise TaskRetryError("原任务缺少有效的检查项快照，无法重试。")
+        checks = _check_items_from_snapshot(
+            task.get("checks_snapshot_json"), required=True
+        )
+        codes = _stored_retry_check_codes(task)
+    except RuntimeError as exc:
+        raise error_type(str(exc)) from exc
     results = {
         str(item.get("code") or "").strip(): item
         for item in json_records(task.get("result_json"))
     }
-    try:
-        stored_codes = _stored_retry_check_codes(task)
-    except RuntimeError as exc:
-        raise TaskRetryError(str(exc)) from exc
+    return _RetryData(checks, results, codes)
+
+
+def retry_check_codes_for_task(task) -> list[str]:
+    task = dict(task)
+    return _retry_codes(task["status"], _retry_data(task, TaskRetryError))
+
+
+def _retry_codes(status, data: _RetryData) -> list[str]:
+    if status not in {"failed", "partial", "canceled"}:
+        raise TaskRetryError("仅失败、部分完成或已取消任务可重试。")
+    stored_codes = data.stored_codes
     missing_scope = set(stored_codes) if stored_codes is not None else None
     codes = []
-    for item in snapshot:
+    for item in data.checks:
         code = item["code"]
-        previous = results.get(code)
+        previous = data.results.get(code)
         if previous is not None:
             if previous.get("canceled") or _check_result_failed(previous):
                 codes.append(code)
@@ -66,7 +73,6 @@ def retry_check_codes_for_task(task) -> list[str]:
 def _retry_transaction(task_id, error_type):
     try:
         with task_file_guard(task_id), get_db() as db:
-            db.execute("BEGIN IMMEDIATE")
             task = db.execute(
                 "SELECT status, task_type, claim_token, checks_snapshot_json, result_json, "
                 "retry_check_codes_json, provider_id, owner_subject, source_files_cleaned_at "
@@ -77,7 +83,30 @@ def _retry_transaction(task_id, error_type):
                 raise error_type("任务已不存在，无法重试。")
             if task["source_files_cleaned_at"]:
                 raise error_type("原文件已清理，请重新上传文件创建任务。")
-            yield db, task
+            task = dict(task)
+            prepared = _retry_data(task, error_type)
+            db.execute("BEGIN IMMEDIATE")
+            # 核对解析期间可能被审核、任务执行和队列调度改变的字段。
+            current = db.execute(
+                """SELECT 1 FROM tasks WHERE id = ? AND status = ?
+                   AND claim_token IS ? AND retry_check_codes_json IS ?
+                   AND result_json IS ? AND checks_snapshot_json IS ?
+                   AND provider_id IS ? AND owner_subject IS ?
+                   AND source_files_cleaned_at IS NULL""",
+                (
+                    task_id,
+                    task["status"],
+                    task["claim_token"],
+                    task["retry_check_codes_json"],
+                    task["result_json"],
+                    task["checks_snapshot_json"],
+                    task["provider_id"],
+                    task["owner_subject"],
+                ),
+            ).fetchone()
+            if current is None:
+                raise error_type("任务或报告已变化，请刷新后重试。")
+            yield db, task, prepared
     except TaskFilesBusy as exc:
         raise error_type(str(exc)) from exc
 
@@ -101,8 +130,8 @@ def _queue_retry(db, task_id, task, codes, summary, error_type):
 
 
 def request_task_retry(task_id: int) -> int:
-    with _retry_transaction(task_id, TaskRetryError) as (db, task):
-        codes = retry_check_codes_for_task(task)
+    with _retry_transaction(task_id, TaskRetryError) as (db, task, prepared):
+        codes = _retry_codes(task["status"], prepared)
         _queue_retry(
             db,
             task_id,
@@ -111,10 +140,7 @@ def request_task_retry(task_id: int) -> int:
             f"已进入重试队列，等待重跑 {len(codes)} 个未完成检查项。",
             TaskRetryError,
         )
-        previous = {
-            str(item.get("code") or "").strip(): item
-            for item in json_records(task["result_json"])
-        }
+        previous = prepared.results
         code_set = set(codes)
         save_activity(
             db,
@@ -129,7 +155,7 @@ def request_task_retry(task_id: int) -> int:
                         "execution": previous.get(item["code"], {}).get("execution", 0)
                         + 1,
                     }
-                    for item in _check_items_from_snapshot(task["checks_snapshot_json"])
+                    for item in prepared.checks
                     if item["code"] in code_set
                 },
             },
@@ -138,26 +164,21 @@ def request_task_retry(task_id: int) -> int:
 
 
 def request_check_retry(task_id, code, execution):
-    with _retry_transaction(task_id, CheckRetryError) as (db, task):
+    with _retry_transaction(task_id, CheckRetryError) as (db, task, prepared):
         if task["status"] == "canceling":
             raise CheckRetryError("任务当前无法重试，请刷新状态。")
         if task["task_type"] in {IMAGE_TASK_TYPE, VIDEO_TASK_TYPE} and task[
             "status"
         ] in {"queued", "running"}:
             raise CheckRetryError("图片和视频请在任务结束后重试单项。")
-        snapshot = _check_items_from_snapshot(task["checks_snapshot_json"])
-        check = next((item for item in snapshot if item["code"] == code), None)
+        check = next((item for item in prepared.checks if item["code"] == code), None)
         if check is None:
             raise CheckRetryError("任务快照中没有此检查项，无法重试。")
         state = load_activity(db, task_id, task["claim_token"])
         active = task["status"] in {"queued", "running"}
-        try:
-            retry_codes = _stored_retry_check_codes(task) if active else None
-        except RuntimeError as exc:
-            raise CheckRetryError(str(exc)) from exc
+        retry_codes = prepared.stored_codes if active else None
         item = state["checks"].get(code) if active else None
-        results = json_records(task["result_json"])
-        previous = next((item for item in results if item.get("code") == code), {})
+        previous = prepared.results.get(code, {})
         if item is None:
             phase = "completed"
             if (
