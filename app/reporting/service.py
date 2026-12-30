@@ -193,7 +193,7 @@ def _media_report_item_text(item: dict) -> str:
     return "\n".join(parts).strip()
 
 
-def _task_results(task):
+def _task_results(task, *, review=None):
     from app.reporting.reviews import attach_review_metadata
 
     results = _prepare_task_results(
@@ -204,7 +204,7 @@ def _task_results(task):
         profile_id=dict(task).get("check_profile_id") or "default",
         check_code_aliases=task_check_code_aliases(task),
     )
-    attach_review_metadata(task, results)
+    attach_review_metadata(task, results, context=review)
     return results
 
 
@@ -1692,28 +1692,16 @@ def _save_report_item_review(task, data, *, actor=None):
     if target is None or report_item is None:
         return {"ok": False, "error": "报告条目不存在。"}, 404
 
-    db = get_db()
-    suppression_candidate_created = _apply_report_item_review(
-        db,
+    _apply_report_item_review(
         task=task,
-        result_code=result_code,
         result=target,
-        item_id=item_id,
+        item=report_item,
         acceptance_status=acceptance_status,
         rejection_reason=rejection_reason,
         rejection_note=rejection_note,
         actor=actor,
     )
-    task_updated_at = now_text()
-    db.execute(
-        "UPDATE tasks SET result_json = ?, updated_at = ? WHERE id = ?",
-        (json.dumps(results, ensure_ascii=False), task_updated_at, task["id"]),
-    )
-    prepared = _prepare_task_results(
-        results,
-        task_type=task["task_type"] or DOCUMENT_TASK_TYPE,
-        task_id=task["id"],
-    )
+    prepared = _save_reviewed_results(task, results)
     updated_result = next(
         (item for item in prepared if str(item.get("code") or "") == result_code), None
     )
@@ -1721,12 +1709,10 @@ def _save_report_item_review(task, data, *, actor=None):
     if not isinstance(saved_acceptances, dict):
         saved_acceptances = {}
     updated_acceptance = _normalize_report_acceptance(saved_acceptances.get(item_id))
-    from app.reporting.reviews import find_review_item
+    from app.reporting.reviews import review_events, saved_review_state
 
-    saved_task = dict(task)
-    saved_task["result_json"] = json.dumps(results, ensure_ascii=False)
-    _cache_prepared_task_report_stats(task, prepared, task_updated_at, commit=False)
-    _, _, review_state = find_review_item(saved_task, result_code, item_id)
+    history = review_events(task["id"]).get((result_code, item_id), [])
+    review_state = saved_review_state(target, report_item, history)
     return {
         "ok": True,
         "item_id": item_id,
@@ -1735,7 +1721,7 @@ def _save_report_item_review(task, data, *, actor=None):
         **updated_acceptance,
         "result_counts": (updated_result or {}).get("report_counts", {}),
         "totals": _report_item_totals(prepared),
-        "suppression_candidate_created": suppression_candidate_created,
+        "suppression_candidate_created": False,
         "review_token": review_state["token"],
         "review_initial_label": (
             f"{review_state['initial']['actor_name']} · {review_state['initial']['created_at']}"
@@ -1746,19 +1732,35 @@ def _save_report_item_review(task, data, *, actor=None):
     }
 
 
+def _save_reviewed_results(task, results):
+    updated = now_text()
+    get_db().execute(
+        "UPDATE tasks SET result_json = ?, updated_at = ? WHERE id = ?",
+        (json.dumps(results, ensure_ascii=False), updated, task["id"]),
+    )
+    prepared = _prepare_task_results(
+        results,
+        task_type=task["task_type"] or DOCUMENT_TASK_TYPE,
+        task_id=task["id"],
+        profile_id=task["check_profile_id"],
+        check_code_aliases=task_check_code_aliases(task),
+    )
+    _cache_prepared_task_report_stats(task, prepared, updated, commit=False)
+    return prepared
+
+
 def _apply_report_item_review(
-    db,
     *,
     task,
-    result_code: str,
     result: dict,
-    item_id: str,
+    item: dict,
     acceptance_status: str,
     rejection_reason: str,
     rejection_note: str,
     actor=None,
     channel="web",
-) -> bool:
+) -> None:
+    item_id = item["id"]
     acceptances = result.get("item_acceptances")
     if not isinstance(acceptances, dict):
         acceptances = {}
@@ -1775,6 +1777,4 @@ def _apply_report_item_review(
     if actor is not None:
         from app.reporting.reviews import record_initial_review
 
-        record_initial_review(task, result, item_id, actor, channel=channel)
-
-    return False
+        record_initial_review(task, result, item_id, actor, channel=channel, item=item)

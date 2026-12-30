@@ -1,11 +1,14 @@
 import io
 import json
 import unittest
+from unittest.mock import patch
 
 from openpyxl import load_workbook
 
 from app.contracts.task_types import VIDEO_TASK_TYPE
 from app.persistence.connection import get_db
+from app.reporting import excel
+from app.reporting.constants import ReportExcelImportError
 from app.reporting.rounds import build_round_result
 from tests import test_routes as fixtures
 
@@ -15,6 +18,144 @@ class ExcelExportTest(unittest.TestCase):
     tearDown = fixtures.AdminSettingsRouteTest.tearDown
     _insert_task = fixtures.AdminSettingsRouteTest._insert_task
     _insert_report_task = fixtures.AdminSettingsRouteTest._insert_report_task
+
+    def test_formula_like_fields_are_literal_text_in_every_sheet(self):
+        task_id = self._insert_task(original_filename="=1+2.txt")
+        self.save_results(
+            task_id,
+            [
+                {
+                    "name": "#REF!",
+                    "code": "test",
+                    "structured_report": {
+                        "items": [{"description": "=3+4", "status": "issue"}]
+                    },
+                }
+            ],
+        )
+        workbook = self.export(task_id)
+        sheet = workbook["报告条目"]
+        headers = [cell.value for cell in sheet[1]]
+        for name, expected in (
+            ("文件名称", "=1+2.txt"),
+            ("检查项", "#REF!"),
+            ("问题描述", "=3+4"),
+        ):
+            cell = sheet.cell(2, headers.index(name) + 1)
+            self.assertEqual((cell.value, cell.data_type), (expected, "s"))
+        self.assertEqual(workbook["初审与终审"].cell(2, 3).data_type, "s")
+        self.assertEqual(sheet.cell(2, 1).data_type, "n")
+
+    def test_import_reads_workbook_outside_write_transaction_and_checks_latest_version(
+        self,
+    ):
+        task_id = self._insert_report_task()
+        workbook = self.export(task_id)
+        sheet = workbook["报告条目"]
+        headers = {c.value: c.column for c in sheet[1]}
+        sheet.cell(2, headers["是否认可 AI 结论"]).value = "认可"
+        payload = io.BytesIO()
+        workbook.save(payload)
+        with self.app.app_context():
+            db = get_db()
+            task = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+            original_reader = excel._read_excel_reviews
+
+            def edit_while_parsing(*args):
+                self.assertFalse(db.in_transaction)
+                parsed = original_reader(*args)
+                current = json.loads(task["result_json"])
+                current[0]["item_acceptances"] = {
+                    parsed[-1]["key"][1]: {"status": "accepted"}
+                }
+                with db:
+                    db.execute(
+                        "UPDATE tasks SET result_json=? WHERE id=?",
+                        (json.dumps(current), task_id),
+                    )
+                return parsed
+
+            with patch.object(
+                excel, "_read_excel_reviews", side_effect=edit_while_parsing
+            ):
+                with self.assertRaisesRegex(ReportExcelImportError, "已更新"):
+                    excel._load_report_excel_reviews(task, payload.getvalue())
+            self.assertFalse(db.in_transaction)
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM report_review_events").fetchone()[0], 0
+            )
+            result = json.loads(
+                db.execute(
+                    "SELECT result_json FROM tasks WHERE id=?", (task_id,)
+                ).fetchone()[0]
+            )
+            self.assertEqual(len(result[0]["item_acceptances"]), 1)
+
+    def test_batch_review_reads_history_a_constant_number_of_times(self):
+        task_id = self._insert_task()
+        self.save_results(
+            task_id,
+            [
+                {
+                    "name": "文字检查",
+                    "code": "test",
+                    "structured_report": {
+                        "items": [
+                            {"description": f"问题 {i}", "status": "issue"}
+                            for i in range(30)
+                        ]
+                    },
+                }
+            ],
+        )
+        workbook = self.export(task_id)
+        sheet = workbook["报告条目"]
+        headers = {c.value: c.column for c in sheet[1]}
+        for row in range(2, sheet.max_row + 1):
+            sheet.cell(row, headers["是否认可 AI 结论"]).value = "认可"
+        output = io.BytesIO()
+        workbook.save(output)
+        with self.app.app_context():
+            db = get_db()
+            statements = []
+            db.set_trace_callback(statements.append)
+            try:
+                count = excel._load_report_excel_reviews(
+                    {"id": task_id},
+                    output.getvalue(),
+                    actor={
+                        "name": "示例用户",
+                        "source": "ip",
+                        "subject": "ip:127.0.0.1",
+                    },
+                )
+            finally:
+                db.set_trace_callback(None)
+            self.assertEqual(count, 30)
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM report_review_events").fetchone()[0],
+                30,
+            )
+            self.assertLessEqual(
+                sum("FROM report_review_events" in sql for sql in statements), 3
+            )
+
+    def test_duplicate_target_rejects_entire_import(self):
+        task_id = self._insert_report_task()
+        workbook = self.export(task_id)
+        sheet = workbook["报告条目"]
+        sheet.append([c.value for c in sheet[2]])
+        payload = io.BytesIO()
+        workbook.save(payload)
+        with self.app.app_context():
+            with self.assertRaisesRegex(ReportExcelImportError, "重复指向"):
+                excel._load_report_excel_reviews({"id": task_id}, payload.getvalue())
+            self.assertEqual(
+                get_db()
+                .execute("SELECT COUNT(*) FROM report_review_events")
+                .fetchone()[0],
+                0,
+            )
 
     def save_results(self, task_id, results):
         stored = json.dumps(results, ensure_ascii=False)

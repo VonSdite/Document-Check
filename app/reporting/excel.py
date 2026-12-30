@@ -1,9 +1,8 @@
 import io
-import json
 import logging
 
 from openpyxl import Workbook, load_workbook
-from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE, Cell
 from openpyxl.styles import Alignment
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
@@ -14,7 +13,6 @@ from app.contracts.task_types import (
     VIDEO_TASK_TYPE,
     task_type_label,
 )
-from app.persistence.connection import get_db, now_text
 from app.reporting.constants import (
     REPORT_ACCEPTANCE_LABEL,
     REPORT_ACCEPTANCE_STATUSES,
@@ -35,19 +33,20 @@ from app.reporting.constants import (
 from app.reporting.reviews import (
     ReviewConflict,
     audit_export_rows,
-    find_review_item,
     review_context,
+    review_events,
     review_transaction,
+    saved_review_state,
 )
 from app.reporting.service import (
     _apply_report_item_review,
-    _cache_prepared_task_report_stats,
     _prepare_task_results,
     _raw_task_results,
     _report_item_fields_for_task,
     _report_item_totals,
     _result_report_items,
     _row_value,
+    _save_reviewed_results,
     _task_document_groups,
     _task_results,
 )
@@ -56,7 +55,9 @@ logger = logging.getLogger(__name__)
 
 
 def build_report_workbook(task):
-    results = _task_results(task)
+    history = review_events(task["id"])
+    review = review_context(task, history=history)
+    results = _task_results(task, review=review)
     report_totals = _report_item_totals(results)
     document_groups = _task_document_groups(task)
     workbook = Workbook()
@@ -95,7 +96,7 @@ def build_report_workbook(task):
             *[label for _, label in REPORT_ITEM_FIELDS],
         ],
     )
-    for row in audit_export_rows(task):
+    for row in audit_export_rows(history):
         _append_excel_row(audit, [_excel_cell_text(value) for value in row])
     _style_excel_sheet(audit)
     final_sheet = workbook.create_sheet("初审与终审")
@@ -114,7 +115,7 @@ def build_report_workbook(task):
             "终审说明",
         ],
     )
-    for result in review_context(task)["results"]:
+    for result in review["results"]:
         for item in result["report_items"]:
             state = item["review"]
             initial, final = state["initial"] or {}, state["final"] or {}
@@ -163,20 +164,24 @@ def build_report_workbook(task):
 
 
 def _load_report_excel_reviews(task, payload: bytes, *, actor=None) -> int:
+    reviews = _read_excel_reviews(task["id"], payload)
     try:
         with review_transaction(task["id"]) as current:
-            return _load_locked_report_excel_reviews(current, payload, actor=actor)
+            if current["status"] not in {"completed", "partial"}:
+                raise ReportExcelImportError("任务状态已变化，请刷新后重新导出报告。")
+            _apply_excel_reviews(current, reviews, actor)
     except ReviewConflict as exc:
         raise ReportExcelImportError(str(exc)) from exc
+    return len(reviews)
 
 
-def _load_locked_report_excel_reviews(task, payload: bytes, *, actor=None) -> int:
+def _read_excel_reviews(task_id, payload):
     try:
         workbook = load_workbook(
             io.BytesIO(payload), read_only=True, data_only=False, keep_links=False
         )
     except Exception as exc:
-        logger.warning("打开报告回填文件失败 task_id=%s error=%s", task["id"], exc)
+        logger.warning("打开报告回填文件失败 task_id=%s error=%s", task_id, exc)
         raise ReportExcelImportError(
             "无法读取回填文件，请上传系统导出的有效 xlsx 报告。"
         ) from exc
@@ -186,23 +191,53 @@ def _load_locked_report_excel_reviews(task, payload: bytes, *, actor=None) -> in
             raise ReportExcelImportError(
                 f"回填文件缺少“{REPORT_EXPORT_SHEET_NAME}”工作表。"
             )
-        reviews = _parse_report_excel_reviews(task, workbook[REPORT_EXPORT_SHEET_NAME])
+        return _parse_report_excel_reviews(task_id, workbook[REPORT_EXPORT_SHEET_NAME])
     except ReportExcelImportError:
         raise
     except Exception as exc:
-        logger.warning("解析报告回填文件失败 task_id=%s error=%s", task["id"], exc)
+        logger.warning("解析报告回填文件失败 task_id=%s error=%s", task_id, exc)
         raise ReportExcelImportError(
             "无法读取回填文件，请上传系统导出的有效 xlsx 报告。"
         ) from exc
     finally:
         workbook.close()
 
+
+def _apply_excel_reviews(task, reviews, actor):
     results = _raw_task_results(task)
-    result_targets = _report_excel_item_targets(results)
-    db = get_db()
+    targets = _report_excel_item_targets(results)
+    history = review_events(task["id"])
+    legacy = (
+        _legacy_report_excel_item_targets(task, results)
+        if any(r["legacy"] for r in reviews)
+        else {}
+    )
+    updates = []
+    seen = set()
     for review in reviews:
-        result = result_targets[(review["result_code"], review["item_id"])]
-        _, _, state = find_review_item(task, review["result_code"], review["item_id"])
+        number, key = review["row"], review["key"]
+        if review["legacy"]:
+            matches = legacy.get(key, [])
+            if len(matches) != 1:
+                raise ReportExcelImportError(
+                    f"第 {number} 行无法唯一匹配当前报告条目，请重新导出报告后标注。"
+                )
+            key = matches[0]
+        if key not in targets:
+            raise ReportExcelImportError(
+                f"第 {number} 行报告条目不存在或已发生变化，请重新导出报告。"
+            )
+        if key in seen:
+            raise ReportExcelImportError(
+                f"第 {number} 行与前面的行重复指向同一报告条目。"
+            )
+        seen.add(key)
+        result, item = targets[key]
+        state = saved_review_state(result, item, history.get(key, []))
+        if review["token"] is not None and review["token"] != state["token"]:
+            raise ReportExcelImportError(
+                f"第 {number} 行报告或审核记录已更新，请重新导出后回填。"
+            )
         if state["initial"] and state["status"] != "returned":
             saved = state["initial"]["acceptance"]
             if all(
@@ -210,37 +245,30 @@ def _load_locked_report_excel_reviews(task, payload: bytes, *, actor=None) -> in
                 for k in ("acceptance_status", "rejection_reason", "rejection_note")
             ):
                 continue
+        updates.append((result, item, review))
+
+    for result, item, review in updates:
         _apply_report_item_review(
-            db,
             task=task,
-            result_code=review["result_code"],
             result=result,
-            item_id=review["item_id"],
+            item=item,
             acceptance_status=review["acceptance_status"],
             rejection_reason=review["rejection_reason"],
             rejection_note=review["rejection_note"],
             actor=actor,
             channel="excel",
         )
-    task_updated_at = now_text()
-    db.execute(
-        "UPDATE tasks SET result_json = ?, updated_at = ? WHERE id = ?",
-        (json.dumps(results, ensure_ascii=False), task_updated_at, task["id"]),
-    )
-    prepared = _prepare_task_results(
-        results, task_type=task["task_type"], task_id=task["id"]
-    )
-    _cache_prepared_task_report_stats(task, prepared, task_updated_at, commit=False)
-    return len(reviews)
+    if updates:
+        _save_reviewed_results(task, results)
 
 
-def _parse_report_excel_reviews(task, sheet) -> list[dict]:
-    if sheet.max_row > REPORT_IMPORT_MAX_ROWS + 1:
-        raise ReportExcelImportError(
-            f"回填文件最多允许 {REPORT_IMPORT_MAX_ROWS} 行报告条目。"
-        )
-
-    header_row = next(sheet.iter_rows(min_row=1, max_row=1, values_only=True), ())
+def _parse_report_excel_reviews(task_id, sheet) -> list[dict]:
+    limit_message = f"回填文件最多允许 {REPORT_IMPORT_MAX_ROWS} 行报告条目。"
+    if sheet.max_row is not None and sheet.max_row > REPORT_IMPORT_MAX_ROWS + 1:
+        raise ReportExcelImportError(limit_message)
+    sheet.reset_dimensions()
+    rows = sheet.iter_rows(values_only=True)
+    header_row = next(rows, ())
     columns = {}
     for index, value in enumerate(header_row):
         header = _excel_import_text(value)
@@ -277,9 +305,6 @@ def _parse_report_excel_reviews(task, sheet) -> list[dict]:
     if not has_metadata and not all(header in columns for header in ("检查项", "条目")):
         raise ReportExcelImportError("回填文件缺少条目标识列，无法匹配报告条目。")
 
-    results = _raw_task_results(task)
-    item_targets = _report_excel_item_targets(results)
-    legacy_targets = _legacy_report_excel_item_targets(task, results)
     acceptance_values = {
         **{code: code for code in REPORT_ACCEPTANCE_STATUSES},
         **{label: code for code, label in REPORT_ACCEPTANCE_STATUSES.items()},
@@ -292,10 +317,9 @@ def _parse_report_excel_reviews(task, sheet) -> list[dict]:
     }
 
     reviews = []
-    seen_targets = set()
-    for row_number, row in enumerate(
-        sheet.iter_rows(min_row=2, values_only=True), start=2
-    ):
+    for row_number, row in enumerate(rows, start=2):
+        if row_number > REPORT_IMPORT_MAX_ROWS + 1:
+            raise ReportExcelImportError(limit_message)
         item_marker = _excel_import_text(_excel_row_value(row, columns, "条目"))
         metadata_item_id = _excel_import_text(
             _excel_row_value(row, columns, REPORT_EXPORT_ITEM_ID_HEADER)
@@ -314,8 +338,8 @@ def _parse_report_excel_reviews(task, sheet) -> list[dict]:
                 f"第 {row_number} 行“{REPORT_ACCEPTANCE_LABEL}”无效，请选择未确认、认可或不认可。"
             )
 
-        task_id = _excel_import_task_id(_excel_row_value(row, columns, "任务ID"))
-        if task_id != str(task["id"]):
+        row_task_id = _excel_import_task_id(_excel_row_value(row, columns, "任务ID"))
+        if row_task_id != str(task_id):
             raise ReportExcelImportError(f"第 {row_number} 行任务ID与当前报告不一致。")
 
         if has_metadata:
@@ -330,34 +354,13 @@ def _parse_report_excel_reviews(task, sheet) -> list[dict]:
             target_key = (result_code, item_id)
         else:
             result_name = _excel_import_text(_excel_row_value(row, columns, "检查项"))
-            candidates = legacy_targets.get((result_name, item_marker), [])
-            if len(candidates) != 1:
-                raise ReportExcelImportError(
-                    f"第 {row_number} 行无法唯一匹配当前报告条目，请重新导出报告后标注。"
-                )
-            target_key = candidates[0]
+            target_key = (result_name, item_marker)
 
-        if target_key not in item_targets:
-            raise ReportExcelImportError(
-                f"第 {row_number} 行报告条目不存在或已发生变化，请重新导出报告。"
-            )
+        token = None
         if "审核版本（请勿修改）" in columns:
-            _, _, state = find_review_item(task, *target_key)
-            if (
-                _excel_import_text(
-                    _excel_row_value(row, columns, "审核版本（请勿修改）")
-                )
-                != state["token"]
-            ):
-                raise ReportExcelImportError(
-                    f"第 {row_number} 行报告或审核记录已更新，请重新导出后回填。"
-                )
-        if target_key in seen_targets:
-            raise ReportExcelImportError(
-                f"第 {row_number} 行与前面的行重复指向同一报告条目。"
+            token = _excel_import_text(
+                _excel_row_value(row, columns, "审核版本（请勿修改）")
             )
-        seen_targets.add(target_key)
-
         rejection_reason = ""
         rejection_note = ""
         if acceptance_status == "rejected":
@@ -383,8 +386,10 @@ def _parse_report_excel_reviews(task, sheet) -> list[dict]:
 
         reviews.append(
             {
-                "result_code": target_key[0],
-                "item_id": target_key[1],
+                "row": row_number,
+                "key": target_key,
+                "legacy": not has_metadata,
+                "token": token,
                 "acceptance_status": acceptance_status,
                 "rejection_reason": rejection_reason,
                 "rejection_note": rejection_note,
@@ -396,12 +401,14 @@ def _parse_report_excel_reviews(task, sheet) -> list[dict]:
     return reviews
 
 
-def _report_excel_item_targets(results: list[dict]) -> dict[tuple[str, str], dict]:
+def _report_excel_item_targets(
+    results: list[dict],
+) -> dict[tuple[str, str], tuple[dict, dict]]:
     targets = {}
     for result in results:
         result_code = str(result.get("code") or "")
         for item in _result_report_items(result):
-            targets[(result_code, str(item.get("id") or ""))] = result
+            targets[(result_code, item["id"])] = (result, item)
     return targets
 
 
@@ -617,13 +624,16 @@ def _excel_document_names(task, document_groups: list[dict]) -> str:
 
 
 def _append_excel_row(sheet, values) -> None:
-    """写入前移除 Excel 禁止的控制字符，保留合法空白和单元格类型。"""
-    sheet.append(
-        [
-            ILLEGAL_CHARACTERS_RE.sub("", value) if isinstance(value, str) else value
-            for value in values
-        ]
-    )
+    """以文本保存模型回复、文件名和用户输入，保留数值类型。"""
+    row = []
+    for value in values:
+        if isinstance(value, str):
+            cell = Cell(sheet, value=ILLEGAL_CHARACTERS_RE.sub("", value))
+            cell.data_type = "s"
+            row.append(cell)
+        else:
+            row.append(value)
+    sheet.append(row)
 
 
 def _excel_cell_text(value) -> str:
@@ -638,13 +648,14 @@ def _excel_cell_text(value) -> str:
 
 def _style_excel_sheet(sheet) -> None:
     sheet.freeze_panes = "A2"
+    alignment = Alignment(vertical="top", wrap_text=True)
     for cell in sheet[1]:
         cell.font = REPORT_EXPORT_HEADER_FONT
         cell.fill = REPORT_EXPORT_HEADER_FILL
-        cell.alignment = Alignment(vertical="top", wrap_text=True)
+        cell.alignment = alignment
     for row in sheet.iter_rows(min_row=2):
         for cell in row:
-            cell.alignment = Alignment(vertical="top", wrap_text=True)
+            cell.alignment = alignment
     for column_cells in sheet.columns:
         width = max(len(str(cell.value or "")) for cell in column_cells[:200]) + 2
         sheet.column_dimensions[get_column_letter(column_cells[0].column)].width = min(

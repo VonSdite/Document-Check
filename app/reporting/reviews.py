@@ -139,8 +139,9 @@ def item_review_state(item, acceptance, history):
     }
 
 
-def review_context(task):
-    history = review_events(task["id"])
+def review_context(task, *, history=None):
+    if history is None:
+        history = review_events(task["id"])
     task_type = dict(task).get("task_type") or DOCUMENT_TASK_TYPE
     current_keys = set()
     results = []
@@ -369,19 +370,21 @@ def review_transaction(task_id):
         _write_final_review_progress(updated_task)
 
 
+def saved_review_state(result, item, history):
+    acceptances = result.get("item_acceptances")
+    acceptance = _normalize_report_acceptance(
+        acceptances.get(item["id"]) if isinstance(acceptances, dict) else None
+    )
+    return item_review_state(item, acceptance, history)
+
+
 def find_review_item(task, result_code, item_id):
     for result in _raw_task_results(task):
         if str(result.get("code") or "") == result_code:
             for item in _result_report_items(result):
                 if item["id"] == item_id:
-                    acceptances = result.get("item_acceptances")
-                    acceptance = _normalize_report_acceptance(
-                        acceptances.get(item_id)
-                        if isinstance(acceptances, dict)
-                        else None
-                    )
                     history = review_events(task["id"]).get((result_code, item_id), [])
-                    return result, item, item_review_state(item, acceptance, history)
+                    return result, item, saved_review_state(result, item, history)
     raise ReviewConflict("报告条目已变化，请刷新后审核。")
 
 
@@ -422,8 +425,11 @@ def _insert_event(
     )
 
 
-def record_initial_review(task, result, item_id, actor, *, channel="web"):
-    item = next(item for item in _result_report_items(result) if item["id"] == item_id)
+def record_initial_review(task, result, item_id, actor, *, channel="web", item=None):
+    if item is None:
+        item = next(
+            item for item in _result_report_items(result) if item["id"] == item_id
+        )
     acceptance = _normalize_report_acceptance(result["item_acceptances"].get(item_id))
     _insert_event(
         task["id"],
@@ -485,8 +491,9 @@ def save_final_review(task_id, data, actor):
         refresh_suppression_reviews()
 
 
-def attach_review_metadata(task, results):
-    context = review_context(task)
+def attach_review_metadata(task, results, *, context=None):
+    if context is None:
+        context = review_context(task)
     states = {
         (str(r.get("code") or ""), i["id"]): i["review"]
         for r in context["results"]
@@ -498,8 +505,8 @@ def attach_review_metadata(task, results):
     return context["progress"]
 
 
-def audit_export_rows(task):
-    for history in review_events(task["id"]).values():
+def audit_export_rows(events):
+    for history in events.values():
         for event in history:
             yield [
                 event["id"],
