@@ -176,13 +176,16 @@ class ScopeExecutionTest(unittest.TestCase):
         with (
             patch("app.tasks.runner.run_check", return_value=rounds.report()) as model,
             patch(
-                "app.tasks.runner._run_sensitive_terms_check", return_value=empty
+                "app.tasks.runtime.document_checks._run_sensitive_terms_check",
+                return_value=empty,
             ) as sensitive,
             patch(
-                "app.tasks.runner._run_common_terms_check", return_value=empty
+                "app.tasks.runtime.document_checks._run_common_terms_check",
+                return_value=empty,
             ) as common,
             patch(
-                "app.tasks.runner.build_hyperlink_report", return_value=empty
+                "app.tasks.runtime.document_checks.build_hyperlink_report",
+                return_value=empty,
             ) as links,
         ):
             TaskRunner(self.app).run(task_id)

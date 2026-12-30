@@ -63,6 +63,11 @@ class TaskSnapshots:
             name=f"task-heartbeat-{self.task_id}",
         )
 
+    @property
+    def total(self):
+        with self._lock:
+            return len(self._checks)
+
     def start(self):
         if self._base:
             self.save(get_db(), f"正在重试 {len(self._checks)} 个未完成检查项。")

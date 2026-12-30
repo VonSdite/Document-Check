@@ -275,7 +275,7 @@ class CrossReferenceExecutionTest(unittest.TestCase):
                 with (
                     patch("app.tasks.runner.run_check", return_value=raw) as model,
                     patch(
-                        "app.tasks.runner.build_cross_reference_index",
+                        "app.tasks.runtime.document_checks.build_cross_reference_index",
                         wraps=build_cross_reference_index,
                     ) as build,
                 ):

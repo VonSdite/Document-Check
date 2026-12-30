@@ -100,8 +100,12 @@ class TaskExecutionTest(unittest.TestCase):
             patch(
                 "app.tasks.runtime.document_inputs.compact_model_document_text"
             ) as compact,
-            patch("app.tasks.runner.build_pdf_table_evidence_index") as tables,
-            patch("app.tasks.runner.build_cross_reference_index") as references,
+            patch(
+                "app.tasks.runtime.document_checks.build_pdf_table_evidence_index"
+            ) as tables,
+            patch(
+                "app.tasks.runtime.document_checks.build_cross_reference_index"
+            ) as references,
             patch("app.tasks.runner.run_check") as model,
         ):
             TaskRunner(self.app).run(task_id)
@@ -128,10 +132,12 @@ class TaskExecutionTest(unittest.TestCase):
                 wraps=compact_model_document_text,
             ) as compact,
             patch(
-                "app.tasks.runner.build_pdf_table_evidence_index", return_value={}
+                "app.tasks.runtime.document_checks.build_pdf_table_evidence_index",
+                return_value={},
             ) as tables,
             patch(
-                "app.tasks.runner.build_cross_reference_index", return_value=frozenset()
+                "app.tasks.runtime.document_checks.build_cross_reference_index",
+                return_value=frozenset(),
             ) as references,
             patch("app.tasks.runner.run_check", return_value="结果") as model,
         ):
@@ -362,7 +368,9 @@ class TaskExecutionTest(unittest.TestCase):
                 "app.tasks.runner._start_task_cancel_watcher", return_value=(None, None)
             ),
             patch("app.tasks.runner.run_check", side_effect=model) as run_model,
-            patch("app.tasks.runner._run_common_terms_check") as local_check,
+            patch(
+                "app.tasks.runtime.document_checks._run_common_terms_check"
+            ) as local_check,
         ):
             TaskRunner(self.app).run(task_id)
         self.assertEqual(run_model.call_count, 1)
@@ -602,7 +610,10 @@ class TaskExecutionTest(unittest.TestCase):
             return result
 
         with (
-            patch("app.tasks.runner.finish_check_activity", side_effect=finish),
+            patch(
+                "app.tasks.runtime.document_checks.finish_check_activity",
+                side_effect=finish,
+            ),
             patch(
                 "app.tasks.runner.run_check",
                 side_effect=[LLMError("请求失败"), LLMError("快照模型已不存在")],
@@ -2677,7 +2688,9 @@ class TaskExecutionTest(unittest.TestCase):
         get_db().commit()
         with (
             patch("app.tasks.runner.run_check") as model,
-            patch("app.tasks.runner.build_hyperlink_report") as local_check,
+            patch(
+                "app.tasks.runtime.document_checks.build_hyperlink_report"
+            ) as local_check,
         ):
             TaskRunner(self.app).run(task_id)
         task = (

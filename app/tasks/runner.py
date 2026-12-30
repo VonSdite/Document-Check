@@ -4,31 +4,6 @@ import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
-from app.checks.common_terms import (
-    COMMON_TERMS_CHECK_CODE,
-    format_common_terms_report,
-)
-from app.checks.cross_references import build_cross_reference_index
-from app.checks.document_release import (
-    DOCUMENT_RELEASE_CHECK_CODE,
-    build_document_release_report,
-)
-from app.checks.guardrails import (
-    build_pdf_table_evidence_index,
-    sanitize_text_check_result,
-)
-from app.checks.hyperlinks import (
-    HYPERLINK_CHECK_CODE,
-    build_hyperlink_report,
-    format_hyperlink_report,
-    hyperlinks_from_meta,
-)
-from app.checks.report_filters import report_filter_audit, review_filter_scope
-from app.checks.sensitive_terms import (
-    SENSITIVE_TERMS_CHECK_CODE,
-    format_sensitive_terms_report,
-)
-from app.contracts.limits import normalize_check_rounds
 from app.contracts.records import json_records, row_value
 from app.contracts.task_types import (
     DOCUMENT_TASK_TYPE,
@@ -37,38 +12,23 @@ from app.contracts.task_types import (
 )
 from app.documents.extraction.common import DocumentReadError
 from app.documents.images import image_items_from_meta
-from app.infrastructure.network import outbound_network_config
 from app.models.client import run_check
-from app.models.errors import LLMError, LLMIncompleteResponseError
+from app.models.errors import LLMError
 from app.persistence.connection import get_db, now_text
 from app.persistence.settings import get_bool_setting, get_int_setting
-from app.reporting.items import _result_report_items
 from app.tasks.activity import (
-    CHECK_CANCELED_MESSAGE,
     CheckCancelEvent,
     clear_activity,
-    finish_check_activity,
     initialize_activity,
-    start_check_activity,
     take_check_retries,
     task_activities,
-    update_check_activity,
-    update_check_round_activity,
 )
-from app.tasks.model_output import ModelOutputRecorder
-from app.tasks.runtime.common import (
-    _issue_output_limit,
-    _merge_check_results,
-)
+from app.tasks.runtime.common import _merge_check_results
+from app.tasks.runtime.document_checks import CheckExecution, DocumentChecks
 from app.tasks.runtime.document_inputs import DocumentInputs, document_inputs
-from app.tasks.runtime.document_rounds import run_document_rounds
 from app.tasks.runtime.image_checks import _run_image_check_items_concurrently
-from app.tasks.runtime.model_requests import TaskModelAccess
-from app.tasks.runtime.preprocessing import (
-    _prepare_task_inputs,
-)
-from app.tasks.runtime.report_validation import parse_check_report
-from app.tasks.runtime.snapshots import StreamSnapshotPolicy, TaskSnapshots
+from app.tasks.runtime.preprocessing import _prepare_task_inputs
+from app.tasks.runtime.snapshots import TaskSnapshots
 from app.tasks.runtime.state import (
     TaskCanceled,
     _build_summary,
@@ -80,11 +40,6 @@ from app.tasks.runtime.state import (
     _mark_failed,
     _start_task_cancel_watcher,
     _task_claim_token,
-    _task_flag,
-)
-from app.tasks.runtime.term_checks import (
-    _run_common_terms_check,
-    _run_sensitive_terms_check,
 )
 from app.tasks.runtime.video_checks import run_video_checks
 from app.tasks.selection import (
@@ -431,12 +386,10 @@ def _run_check_items_concurrently(
     stream_trace_enabled: bool,
     cancel_event: threading.Event | None = None,
     base_results: list[dict] | None = None,
-    check_events: dict[str, threading.Event] | None = None,
+    check_events: dict[str, CheckCancelEvent] | None = None,
 ) -> list[dict]:
     task_id = task["id"]
-    output_recorder = ModelOutputRecorder(app, task_id)
     claim_token = _task_claim_token(task)
-    total = len(check_items)
     snapshots = TaskSnapshots(app, task, check_items, base_results)
     previous_by_code = (
         dict(prior_results)
@@ -446,7 +399,6 @@ def _run_check_items_concurrently(
             for result in json_records(row_value(task, "result_json"))
         }
     )
-    model_access = TaskModelAccess(task_id)
     cancel_event = cancel_event or threading.Event()
     initialize_activity(task_id, claim_token, phase="checking", checks=check_items)
     own_cancel_watcher = check_events is None
@@ -467,351 +419,34 @@ def _run_check_items_concurrently(
     catalog = {item["code"]: item for item in catalog_items}
     catalog.update({item["code"]: item for item in check_items})
 
-    issue_output_limit = _issue_output_limit()
     if inputs is None:
         inputs = document_inputs(
             task_type, document_text, document_meta, catalog.values()
         )
-    scope = inputs.scope
-    pdf_table_evidence = (
-        build_pdf_table_evidence_index(document_text)
-        if inputs.model_text is not None
-        else None
+    checks = DocumentChecks(
+        app,
+        task,
+        inputs,
+        document_text,
+        document_meta,
+        snapshots=snapshots,
+        cancel_event=cancel_event,
+        stream_trace_enabled=stream_trace_enabled,
+        model_request=run_check,
     )
-    cross_reference_index = (
-        build_cross_reference_index(scope.ai_text)
-        if inputs.model_text is not None and scope
-        else None
-    )
-    check_rounds = (
-        normalize_check_rounds((document_meta or {}).get("check_rounds"))
-        if task_type == DOCUMENT_TASK_TYPE
-        else 1
-    )
-
-    def save_failed_result(
-        item, execution, error, *, canceled, output_incomplete=False
-    ):
-        result = dict(
-            snapshots.partial_result(item["code"])
-            or (previous_by_code.get(item["code"]) if check_rounds > 1 else None)
-            or {}
-        )
-        for flag in ("canceled", "output_incomplete", "execution_incomplete"):
-            result.pop(flag, None)
-        result.update(
-            code=item["code"],
-            name=item["name"],
-            error=CHECK_CANCELED_MESSAGE if canceled else error,
-            issue_output_limit=issue_output_limit,
-        )
-        if execution:
-            result["execution"] = execution
-        if canceled:
-            result["canceled"] = True
-        elif output_incomplete:
-            result["output_incomplete"] = True
-        result.setdefault("result", "")
-        completed_count = snapshots.complete([result])
-        snapshots.save(
-            get_db(),
-            f"{item['name']}{'已取消' if canceled else '检查失败'}，已结束 {completed_count}/{total} 个检查项，继续检查其他项目。",
-        )
-        if canceled:
-            logger.info(
-                "任务检查项已取消，继续其他检查 task_id=%s item=%s",
-                task_id,
-                item["name"],
-            )
-        else:
-            logger.warning(
-                "任务检查项失败，继续其他检查 task_id=%s item=%s error=%s",
-                task_id,
-                item["name"],
-                error,
-            )
-        return result
-
-    def run_item(index: int, item: dict) -> dict:
-        with app.app_context():
-            db = get_db()
-
-            item_cancel_event = check_events[item["code"]]
-            execution = item_cancel_event.execution
-            execution_meta = {"execution": execution} if execution else {}
-            review_scope = (
-                review_filter_scope(item) if task_type == DOCUMENT_TASK_TYPE else ""
-            )
-            template_code = item.get("template_code") or review_scope
-            if template_code:
-                execution_meta["template_code"] = template_code
-
-            def ensure_active():
-                if cancel_event.is_set() or _cancel_requested(db, task_id, claim_token):
-                    raise TaskCanceled
-                if item_cancel_event.is_set():
-                    raise RuntimeError("本检查项已由用户取消。")
-
-            logger.info(
-                "任务检查项开始 task_id=%s item=%s index=%s/%s",
-                task_id,
-                item["name"],
-                index,
-                total,
-            )
-            stream = StreamSnapshotPolicy()
-
-            def save_partial(content: str, summary: str, *, force: bool = False):
-                content = content.strip()
-                if not stream.should_save(content, force=force):
-                    return
-                if cancel_event.is_set() or _cancel_requested(db, task_id, claim_token):
-                    raise TaskCanceled
-                partial = (
-                    {
-                        "code": item["code"],
-                        "name": item["name"],
-                        "result": content,
-                        **execution_meta,
-                    }
-                    if content
-                    else None
-                )
-                if snapshots.update_partial({item["code"]: partial}):
-                    snapshots.save(db, summary)
-
-            try:
-                if not start_check_activity(task_id, claim_token, item["code"]):
-                    item_cancel_event.set()
-                ensure_active()
-                structured_report = None
-                round_result = None
-                executor_code = item.get("executor_code", item["code"])
-                scope_note = ""
-                if executor_code == SENSITIVE_TERMS_CHECK_CODE:
-                    scope_note = inputs.term_note
-                    structured_report = _run_sensitive_terms_check(
-                        app, inputs.term_text, issue_output_limit
-                    )
-                    content = format_sensitive_terms_report(structured_report)
-                elif executor_code == COMMON_TERMS_CHECK_CODE:
-                    scope_note = inputs.term_note
-                    structured_report = _run_common_terms_check(
-                        app, inputs.term_text, issue_output_limit
-                    )
-                    content = format_common_terms_report(structured_report)
-                elif executor_code == HYPERLINK_CHECK_CODE:
-                    scope_note = scope.front_note if scope else ""
-                    links = hyperlinks_from_meta(document_meta or {})
-                    structured_report = build_hyperlink_report(
-                        scope.hyperlinks(links) if scope else links,
-                        issue_limit=issue_output_limit,
-                        network=outbound_network_config(),
-                        cancel_event=item_cancel_event,
-                    )
-                    content = format_hyperlink_report(structured_report)
-                elif executor_code == DOCUMENT_RELEASE_CHECK_CODE:
-                    structured_report = build_document_release_report(inputs.local_text)
-                    content = json.dumps(structured_report, ensure_ascii=False)
-                else:
-                    scope_note = scope.ai_note if scope else ""
-
-                    def sanitize_result(raw):
-                        sanitized, removed = sanitize_text_check_result(
-                            raw,
-                            pdf_table_evidence=pdf_table_evidence,
-                            cross_reference_index=cross_reference_index,
-                            review_scope=review_scope,
-                        )
-                        if removed:
-                            logger.info(
-                                "报告后处理已过滤条目 task_id=%s item=%s count=%s",
-                                task_id,
-                                item["name"],
-                                removed,
-                            )
-                        return sanitized
-
-                    guard_meta = (
-                        {"cross_reference_guard": 1}
-                        if cross_reference_index is not None
-                        else {}
-                    )
-                    inputs.validate([item], task["max_input_chars"])
-                    network = outbound_network_config()
-                    run_check_kwargs = {
-                        "api_base": task["api_base"],
-                        "api_key": task["api_key"],
-                        "proxy_mode": network["proxy_mode"],
-                        "proxy": network["proxy"],
-                        "ssl_verify": network["ssl_verify"],
-                        "request_timeout": task["request_timeout"],
-                        "model_name": task["model_name"],
-                        "reasoning_effort": row_value(task, "reasoning_effort"),
-                        "force_disable_thinking": _task_flag(
-                            task, "force_disable_thinking"
-                        ),
-                        "check_name": item["name"],
-                        "prompt": inputs.prompt(item),
-                        "document_text": inputs.model_text,
-                        "issue_output_limit": issue_output_limit,
-                        "on_content": lambda content: save_partial(
-                            content, f"正在并发检查：{item['name']}"
-                        ),
-                        "task_id": task_id,
-                        "stream_trace_enabled": stream_trace_enabled,
-                        "on_output": output_recorder.for_checks(
-                            [item["code"]],
-                            label=f"第 {execution + 1} 次执行" if execution else "",
-                            executions={item["code"]: execution},
-                        ),
-                        "on_activity": lambda phase, attempt: update_check_activity(
-                            task_id, claim_token, [item["code"]], phase, attempt
-                        ),
-                        "cancel_event": item_cancel_event,
-                        "check_canceled": ensure_active,
-                    }
-                    if task_type == DOCUMENT_TASK_TYPE:
-                        run_check_kwargs["max_completion_tokens"] = None
-                    if check_rounds > 1:
-                        previous = previous_by_code.get(item["code"], {})
-
-                        def save_round_result(snapshot):
-                            snapshot.update(guard_meta)
-                            snapshot["report_filter"] = report_filter_audit(
-                                _result_report_items(
-                                    {"code": item["code"], **snapshot}
-                                ),
-                                review_scope=review_scope,
-                            )
-                            snapshots.update_partial(
-                                {
-                                    item["code"]: {
-                                        "code": item["code"],
-                                        "name": item["name"],
-                                        "issue_output_limit": issue_output_limit,
-                                        "item_acceptances": previous.get(
-                                            "item_acceptances", {}
-                                        ),
-                                        **snapshot,
-                                        **execution_meta,
-                                    }
-                                }
-                            )
-                            snapshots.save(
-                                db,
-                                f"{item['name']}：{snapshot['structured_report']['summary']}",
-                            )
-
-                        def start_round(number, completed):
-                            update_check_round_activity(
-                                task_id,
-                                claim_token,
-                                item["code"],
-                                number,
-                                check_rounds,
-                                completed,
-                            )
-
-                        def run_round(number):
-                            kwargs = dict(run_check_kwargs)
-                            kwargs["on_content"] = None
-                            kwargs["on_output"] = output_recorder.for_checks(
-                                [item["code"]],
-                                label=f"第 {number}/{check_rounds} 轮检查",
-                                executions={item["code"]: execution},
-                            )
-                            return model_access.run(run_check, **kwargs)
-
-                        round_result = run_document_rounds(
-                            code=item["code"],
-                            planned=check_rounds,
-                            previous=previous.get("round_results", []),
-                            previous_report=previous.get("structured_report"),
-                            run_round=run_round,
-                            ensure_active=ensure_active,
-                            on_update=save_round_result,
-                            on_round_start=start_round,
-                            sanitize=sanitize_result,
-                        )
-                        content = round_result["result"]
-                        structured_report = round_result["structured_report"]
-                    else:
-                        content = model_access.run(run_check, **run_check_kwargs)
-                        parse_check_report(content, allow_plain_text=True, label="本次")
-                        content = sanitize_result(content)
-                    execution_meta.update(guard_meta)
-                ensure_active()
-                if finish_check_activity(
-                    task_id,
-                    claim_token,
-                    item["code"],
-                    failed=bool(round_result and round_result.get("error")),
-                ):
-                    raise RuntimeError("本检查项已由用户取消。")
-            except (LLMError, RuntimeError) as exc:
-                if cancel_event.is_set():
-                    raise TaskCanceled
-                output_incomplete = isinstance(exc, LLMIncompleteResponseError)
-                if output_incomplete and exc.partial_content:
-                    save_partial(
-                        exc.partial_content,
-                        f"{item['name']}输出不完整，已保留部分结果",
-                        force=True,
-                    )
-                canceled = finish_check_activity(
-                    task_id, claim_token, item["code"], failed=True
-                )
-                return save_failed_result(
-                    item,
-                    execution,
-                    str(exc).strip() or exc.__class__.__name__,
-                    canceled=canceled,
-                    output_incomplete=output_incomplete,
-                )
-
-            if cancel_event.is_set() or _cancel_requested(db, task_id, claim_token):
-                raise TaskCanceled
-
-            result = {
-                "code": item["code"],
-                "name": item["name"],
-                "result": content,
-                "issue_output_limit": issue_output_limit,
-                **execution_meta,
-            }
-            if structured_report is not None:
-                result["structured_report"] = structured_report
-                if item.get("executor_code"):
-                    result["executor_code"] = item["executor_code"]
-            if item.get("check_method") == "skill":
-                result["check_method"] = "skill"
-                result["skill_package"] = item.get("skill_package", {})
-            if round_result is not None:
-                result.update(round_result)
-                result["item_acceptances"] = previous.get("item_acceptances", {})
-            if scope_note:
-                result["scope_note"] = scope_note
-            result["report_filter"] = report_filter_audit(
-                _result_report_items(result), review_scope=review_scope
-            )
-            completed_count = snapshots.complete([result])
-            snapshots.save(
-                db, f"已完成 {completed_count}/{total} 个检查项，继续检查中。"
-            )
-            logger.info(
-                "任务检查项完成 task_id=%s item=%s output_chars=%s",
-                task_id,
-                item["name"],
-                len(content),
-            )
-            return result
-
     executor = ThreadPoolExecutor(
         max_workers=max(1, max_workers),
         thread_name_prefix=f"task-check-{task_id}",
     )
     futures = {}
+
+    def submit(index, item):
+        code = item["code"]
+        execution = CheckExecution(
+            checks, item, check_events[code], previous_by_code.get(code)
+        )
+        futures[executor.submit(execution.run, index)] = execution
+
     cancel_stop = cancel_thread = None
     try:
         snapshots.start()
@@ -819,29 +454,25 @@ def _run_check_items_concurrently(
             cancel_stop, cancel_thread = _start_task_cancel_watcher(
                 app, task_id, claim_token, cancel_event, check_events
             )
-        futures = {
-            executor.submit(run_item, index, item): item["code"]
-            for index, item in enumerate(check_items, start=1)
-        }
+        for index, item in enumerate(check_items, start=1):
+            submit(index, item)
         while True:
-            checks = task_activities([task_id]).get(task_id, {}).get("checks", {})
-            for future, code in list(futures.items()):
-                if checks.get(code, {}).get("phase") == "canceled" and future.cancel():
+            states = task_activities([task_id]).get(task_id, {}).get("checks", {})
+            for future, execution in list(futures.items()):
+                state = states.get(execution.code, {})
+                if state.get("phase") == "canceled" and future.cancel():
                     # 队列中的已取消项由调度线程收尾，释放后即可接收该项重试。
-                    save_failed_result(
-                        catalog[code], check_events[code].execution, "", canceled=True
-                    )
+                    execution.fail("", canceled=True)
                     del futures[future]
             if futures:
                 done, _ = wait(futures, timeout=1, return_when=FIRST_COMPLETED)
                 for future in done:
                     future.result()
                     del futures[future]
-            if cancel_event.is_set() or _cancel_requested(
-                get_db(), task_id, claim_token
-            ):
-                raise TaskCanceled
-            retries = take_check_retries(task_id, claim_token, set(futures.values()))
+            checks.ensure_active()
+            retries = take_check_retries(
+                task_id, claim_token, {run.code for run in futures.values()}
+            )
             if retries is None:
                 raise TaskCanceled
             if not futures and not retries:
@@ -852,14 +483,11 @@ def _run_check_items_concurrently(
                 previous = snapshots.retry(item)
                 if previous is not None:
                     previous_by_code[code] = previous
-                total = len(check_items)
                 check_events[code] = CheckCancelEvent(retry["execution"])
                 snapshots.save(get_db(), f"等待重新执行：{item['name']}。")
-                futures[
-                    executor.submit(run_item, check_items.index(item) + 1, item)
-                ] = code
+                submit(check_items.index(item) + 1, item)
         ordered = snapshots.ordered()
-        if len(ordered) != total:
+        if len(ordered) != snapshots.total:
             raise RuntimeError("部分检查项未完成")
         return ordered
     except Exception:

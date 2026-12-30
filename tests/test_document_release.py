@@ -698,7 +698,7 @@ class ReleaseExecutionTest(unittest.TestCase):
         with (
             patch("app.tasks.runner.run_check") as model,
             patch(
-                "app.tasks.runner.build_document_release_report",
+                "app.tasks.runtime.document_checks.build_document_release_report",
                 wraps=build_document_release_report,
             ) as rule,
         ):

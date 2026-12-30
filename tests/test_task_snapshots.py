@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
+from app.checks.common_terms import COMMON_TERMS_CHECK_CODE
 from app.persistence.connection import get_db
 from app.tasks.activity import finish_check_activity
 from app.tasks.retries import retry_check_codes_for_task
@@ -131,8 +132,14 @@ class TaskSnapshotsTest(unittest.TestCase):
 
         with (
             patch("app.tasks.runner.run_check", side_effect=model),
-            patch("app.tasks.runner.finish_check_activity", side_effect=finish),
-            patch("app.tasks.runner.report_filter_audit", side_effect=audit),
+            patch(
+                "app.tasks.runtime.document_checks.finish_check_activity",
+                side_effect=finish,
+            ),
+            patch(
+                "app.tasks.runtime.document_checks.report_filter_audit",
+                side_effect=audit,
+            ),
             patch(
                 "app.tasks.runtime.snapshots._save_intermediate_results",
                 side_effect=record,
@@ -152,6 +159,42 @@ class TaskSnapshotsTest(unittest.TestCase):
         self.assertEqual(progress[-1], 90)
         self.assertEqual(progress, sorted(progress))
         self.assertLessEqual(max(progress), 90, progress)
+
+    def test_failed_retry_does_not_inherit_cancellation_or_incomplete_flags(self):
+        task = self.task()
+        item = {
+            **self.checks[0],
+            "executor_code": COMMON_TERMS_CHECK_CODE,
+            "execution": 1,
+        }
+        previous = {
+            "code": "first",
+            "canceled": True,
+            "output_incomplete": True,
+            "execution_incomplete": True,
+            "result": "已有内容",
+        }
+        with patch(
+            "app.tasks.runtime.document_checks._run_common_terms_check",
+            side_effect=RuntimeError("本次读取失败"),
+        ):
+            (result,) = _run_check_items_concurrently(
+                self.app,
+                task,
+                [item],
+                task["document_text"],
+                document_meta={"check_rounds": 2},
+                catalog_items=[item],
+                prior_results={"first": previous},
+                max_workers=1,
+                stream_trace_enabled=False,
+            )
+        self.assertEqual(result["error"], "本次读取失败")
+        self.assertEqual(result["execution"], 1)
+        self.assertEqual(result["result"], "已有内容")
+        for flag in ("canceled", "output_incomplete", "execution_incomplete"):
+            self.assertNotIn(flag, result)
+        self.assertTrue(previous["canceled"])
 
     def test_sql_error_rolls_back_summary_and_releases_writer(self):
         db = get_db()
