@@ -23,6 +23,7 @@ from app.tasks.processes import (
 )
 from app.tasks.runtime.artifacts import cleanup_expired_task_files
 from app.tasks.runtime.state import (
+    CANCEL_TASK_SQL,
     TASK_LEASE_RENEW_INTERVAL_SECONDS,
     _mark_canceled,
     _mark_failed,
@@ -134,9 +135,19 @@ class TaskSupervisor:
             if task_id in self._active:
                 logger.error("任务进程仍受管理，跳过重复启动 task_id=%s", task_id)
                 continue
-            process = self._process_factory(
-                task_id, claim_token, root_dir=self.app.config.get("ROOT_DIR")
-            )
+            try:
+                process = self._process_factory(
+                    task_id, claim_token, root_dir=self.app.config.get("ROOT_DIR")
+                )
+            except Exception as exc:
+                logger.exception("任务进程创建失败 task_id=%s", task_id)
+                _recover_owned_task(
+                    get_db(),
+                    task_id,
+                    claim_token,
+                    startup_error=f"任务进程创建失败：{type(exc).__name__}：{exc}",
+                )
+                continue
             entry = TaskProcess(process, claim_token)
             try:
                 process.start()
@@ -196,16 +207,8 @@ class TaskSupervisor:
             db.execute("BEGIN IMMEDIATE")
             now = now_text()
             canceled = db.execute(
-                """
-                UPDATE tasks
-                SET status = 'canceled',
-                    progress = 0,
-                    api_key = NULL,
-                    retry_check_codes_json = NULL,
-                    claim_token = NULL,
-                    lease_expires_at = NULL,
-                    updated_at = ?,
-                    finished_at = ?
+                CANCEL_TASK_SQL
+                + """
                 WHERE (
                         status = 'canceling'
                         OR (status = 'running' AND cancel_requested = 1)
@@ -383,58 +386,57 @@ class TaskSupervisor:
         db = get_db()
         now = time.monotonic()
         renew = now >= self._next_lease_renew_at
-        try:
-            for task_id, entry in self._active.items():
-                if not entry.process.is_alive():
-                    continue
-                task = db.execute(
-                    "SELECT status, cancel_requested, claim_token FROM tasks WHERE id = ?",
-                    (task_id,),
-                ).fetchone()
-                owns_task = (
-                    task is not None and task["claim_token"] == entry.claim_token
+        renewals = []
+        for task_id, entry in self._active.items():
+            if not entry.process.is_alive():
+                continue
+            task = db.execute(
+                "SELECT status, cancel_requested, claim_token FROM tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+            owns_task = task is not None and task["claim_token"] == entry.claim_token
+            executing = owns_task and task["status"] in {"running", "canceling"}
+            if (
+                executing
+                and not entry.process.ready.is_set()
+                and entry.startup_error is None
+                and now - entry.startup_at >= TASK_STARTUP_TIMEOUT_SECONDS
+            ):
+                entry.startup_error = (
+                    f"任务进程启动超时（{TASK_STARTUP_TIMEOUT_SECONDS} 秒），"
+                    f"阶段={entry.process.phase}，请查看 task.log 和控制台日志"
                 )
-                executing = owns_task and task["status"] in {"running", "canceling"}
-                if (
-                    executing
-                    and not entry.process.ready.is_set()
-                    and entry.startup_error is None
-                    and now - entry.startup_at >= TASK_STARTUP_TIMEOUT_SECONDS
-                ):
-                    entry.startup_error = (
-                        f"任务进程启动超时（{TASK_STARTUP_TIMEOUT_SECONDS} 秒），"
-                        f"阶段={entry.process.phase}，请查看 task.log 和控制台日志"
-                    )
-                    logger.error(
-                        "%s task_id=%s pid=%s",
-                        entry.startup_error,
-                        task_id,
-                        entry.process.pid,
-                    )
-                    entry.stop_requested_at = now - TASK_CANCEL_GRACE_SECONDS
-                if (
-                    not executing
-                    or task["cancel_requested"]
-                    or task["status"] == "canceling"
-                    or entry.stop_requested_at is not None
-                ):
-                    if entry.stop_requested_at is None:
-                        entry.stop_requested_at = now
-                    self._stop_process_if_due(task_id, entry)
-                if renew and executing:
-                    db.execute(
+                logger.error(
+                    "%s task_id=%s pid=%s",
+                    entry.startup_error,
+                    task_id,
+                    entry.process.pid,
+                )
+                entry.stop_requested_at = now - TASK_CANCEL_GRACE_SECONDS
+            if (
+                not executing
+                or task["cancel_requested"]
+                or task["status"] == "canceling"
+                or entry.stop_requested_at is not None
+            ):
+                if entry.stop_requested_at is None:
+                    entry.stop_requested_at = now
+                self._stop_process_if_due(task_id, entry)
+            if renew and executing:
+                renewals.append((task_id, entry.claim_token))
+        if renew:
+            # 状态文件和进程信号处理完毕后再集中续约，缩短数据库写锁持有时间。
+            if renewals:
+                deadline = _task_lease_deadline_text()
+                with db:
+                    db.executemany(
                         """
                         UPDATE tasks SET lease_expires_at = ?
                         WHERE id = ? AND claim_token = ?
                           AND status IN ('running', 'canceling')
                         """,
-                        (_task_lease_deadline_text(), task_id, entry.claim_token),
+                        [(deadline, task_id, token) for task_id, token in renewals],
                     )
-            db.commit()
-        except Exception:
-            db.rollback()
-            raise
-        if renew:
             self._next_lease_renew_at = (
                 time.monotonic() + TASK_LEASE_RENEW_INTERVAL_SECONDS
             )
@@ -452,11 +454,11 @@ class TaskSupervisor:
                 task_id,
                 entry.process.pid,
             )
-            try:
-                process = psutil.Process(entry.process.pid)
+            process = matching_process(
+                {"pid": entry.process.pid, "create_time": entry.create_time}
+            )
+            if process is not None:
                 entry.descendants = collect_process_tree(process)
-            except psutil.NoSuchProcess:
-                pass
             self._save_cleanup_state()
             signal_processes(entry.descendants)
             if entry.process.is_alive():
@@ -472,7 +474,7 @@ class TaskSupervisor:
             process = entry.process
             if process.is_alive():
                 continue
-            process.join()
+            process.join(timeout=1)
             # 任务的外部工具也退出后，才释放该任务的执行名额。
             if any(process_is_running(child) for child in entry.descendants):
                 signal_processes(entry.descendants, kill=True)
@@ -667,45 +669,48 @@ def _setting_int(key: str, default: int) -> int:
 def _recover_owned_task(
     db, task_id: int, claim_token: str, *, startup_error: str | None = None
 ) -> bool:
-    row = db.execute(
-        "SELECT status, cancel_requested FROM tasks WHERE id = ? AND claim_token = ?",
-        (task_id, claim_token),
-    ).fetchone()
-    if row is None or row["status"] not in {"running", "canceling"}:
-        return False
-    if row["cancel_requested"] or row["status"] == "canceling":
-        _mark_canceled(db, task_id, claim_token)
-        return False
-    if startup_error:
-        _mark_failed(db, task_id, startup_error, claim_token=claim_token)
-        return False
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT status, cancel_requested FROM tasks WHERE id = ? AND claim_token = ?",
+            (task_id, claim_token),
+        ).fetchone()
+        if row is None or row["status"] not in {"running", "canceling"}:
+            return False
+        if row["cancel_requested"] or row["status"] == "canceling":
+            _mark_canceled(db, task_id, claim_token)
+            return False
+        if startup_error:
+            _mark_failed(db, task_id, startup_error, claim_token=claim_token)
+            return False
 
-    updated = db.execute(
-        """
-        UPDATE tasks
-        SET status = 'queued',
-            progress = 0,
-            cancel_requested = 0,
-            claim_token = NULL,
-            lease_expires_at = NULL,
-            result_json = CASE
-                WHEN retry_check_codes_json IS NULL THEN NULL
-                ELSE result_json
-            END,
-            summary = NULL,
-            error = NULL,
-            updated_at = ?,
-            started_at = NULL,
-            finished_at = NULL
-        WHERE id = ? AND status = 'running' AND claim_token = ?
-        """,
-        (now_text(), task_id, claim_token),
-    )
-    if updated.rowcount == 1:
-        db.execute("DELETE FROM task_live_results WHERE task_id = ?", (task_id,))
-        db.execute("DELETE FROM settings WHERE key = ?", (f"task_activity:{task_id}",))
-    db.commit()
-    return updated.rowcount == 1
+        updated = db.execute(
+            """
+            UPDATE tasks
+            SET status = 'queued',
+                progress = 0,
+                cancel_requested = 0,
+                claim_token = NULL,
+                lease_expires_at = NULL,
+                result_json = CASE
+                    WHEN retry_check_codes_json IS NULL THEN NULL
+                    ELSE result_json
+                END,
+                summary = NULL,
+                error = NULL,
+                updated_at = ?,
+                started_at = NULL,
+                finished_at = NULL
+            WHERE id = ? AND status = 'running' AND claim_token = ?
+            """,
+            (now_text(), task_id, claim_token),
+        )
+        if updated.rowcount == 1:
+            db.execute("DELETE FROM task_live_results WHERE task_id = ?", (task_id,))
+            db.execute(
+                "DELETE FROM settings WHERE key = ?", (f"task_activity:{task_id}",)
+            )
+        return updated.rowcount == 1
 
 
 def _acquire_supervisor_lock(app):

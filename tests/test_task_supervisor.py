@@ -227,6 +227,24 @@ class TaskSupervisorTest(unittest.TestCase):
         supervisor._reap_finished_processes()
         self.assertEqual(self._task(task_id)["status"], "canceled")
 
+    def test_failed_process_construction_releases_claim_and_launches_next(self):
+        first = self._insert_task("ip:1")
+        second = self._insert_task("ip:2")
+
+        def build(task_id, claim_token, **kwargs):
+            if task_id == first:
+                raise OSError("process creation failed")
+            return _FakeProcess(task_id, claim_token, **kwargs)
+
+        supervisor = TaskSupervisor(self.app, process_factory=build)
+        with self.assertLogs("app.tasks.supervisor", level="ERROR"):
+            supervisor._launch_available_tasks()
+        failed = self._task(first)
+        self.assertEqual(failed["status"], "failed")
+        self.assertIsNone(failed["claim_token"])
+        self.assertIn("进程创建失败", failed["error"])
+        self.assertTrue(supervisor._active[second].process.permitted)
+
     def test_supervisor_launches_one_process_for_each_claimed_task(self):
         supervisor = TaskSupervisor(self.app, process_factory=_FakeProcess)
         claims = [(11, "claim-11"), (12, "claim-12")]
@@ -275,6 +293,59 @@ class TaskSupervisorTest(unittest.TestCase):
         supervisor.run_once()
         self.assertGreater(self._task(task_id)["lease_expires_at"], now_text())
         self.assertIs(supervisor._active[task_id], entry)
+
+    def test_lease_renewal_releases_write_lock_before_stopping_other_processes(self):
+        supervisor, first, _ = self._launch_one()
+        second = self._insert_task("ip:2")
+        supervisor._launch_available_tasks()
+        db = get_db()
+        with db:
+            db.execute(
+                "UPDATE tasks SET status = 'canceling', cancel_requested=1 WHERE id=?",
+                (second,),
+            )
+            db.execute(
+                "UPDATE tasks SET lease_expires_at = '2000-01-01' WHERE id=?", (first,)
+            )
+        transactions = []
+        with patch.object(
+            supervisor,
+            "_stop_process_if_due",
+            side_effect=lambda *_: transactions.append(db.in_transaction),
+        ):
+            supervisor._maintain_active_processes()
+        self.assertEqual(transactions, [False])
+        self.assertGreater(self._task(first)["lease_expires_at"], now_text())
+
+    def test_expired_cancellation_keeps_latest_snapshot_and_retry_scope(self):
+        task_id = self._insert_task("ip:1")
+        db = get_db()
+        with db:
+            db.execute(
+                "UPDATE tasks SET status='canceling', cancel_requested=1, "
+                "retry_check_codes_json=?, lease_expires_at='2000-01-01' WHERE id=?",
+                ('["b"]', task_id),
+            )
+            db.execute(
+                "INSERT INTO task_live_results(task_id,result_json,summary,updated_at) VALUES (?,?,?,?)",
+                (
+                    task_id,
+                    '[{"code":"b","execution_incomplete":true}]',
+                    "已接收回复",
+                    now_text(),
+                ),
+            )
+        TaskSupervisor(self.app)._claim_available_tasks()
+        task = self._task(task_id)
+        self.assertEqual(task["status"], "canceled")
+        self.assertEqual(task["summary"], "已接收回复")
+        self.assertEqual(task["retry_check_codes_json"], '["b"]')
+        self.assertTrue(json.loads(task["result_json"])[0]["execution_incomplete"])
+        self.assertIsNone(
+            db.execute(
+                "SELECT task_id FROM task_live_results WHERE task_id=?", (task_id,)
+            ).fetchone()
+        )
 
     def test_completed_but_alive_process_keeps_global_and_user_capacity(self):
         supervisor, task_id, entry = self._launch_one()

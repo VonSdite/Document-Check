@@ -212,23 +212,28 @@ def _progress_heartbeat(
             _update_progress(db, task_id, progress, claim_token)
 
 
+CANCEL_TASK_SQL = """
+UPDATE tasks
+SET status = 'canceled',
+    progress = 0,
+    result_json = COALESCE(
+        (SELECT result_json FROM task_live_results WHERE task_id = tasks.id), result_json
+    ),
+    summary = COALESCE(
+        (SELECT summary FROM task_live_results WHERE task_id = tasks.id), summary
+    ),
+    api_key = NULL,
+    claim_token = NULL,
+    lease_expires_at = NULL,
+    updated_at = ?,
+    finished_at = ?
+"""
+
+
 def _mark_canceled(db, task_id: int, claim_token: str | None = None):
     canceled = db.execute(
-        """
-        UPDATE tasks
-        SET status = 'canceled',
-            progress = 0,
-            result_json = COALESCE(
-                (SELECT result_json FROM task_live_results WHERE task_id = tasks.id), result_json
-            ),
-            summary = COALESCE(
-                (SELECT summary FROM task_live_results WHERE task_id = tasks.id), summary
-            ),
-            api_key = NULL,
-            claim_token = NULL,
-            lease_expires_at = NULL,
-            updated_at = ?,
-            finished_at = ?
+        CANCEL_TASK_SQL
+        + """
         WHERE id = ? AND status IN ('running', 'canceling')
           AND (? IS NULL OR claim_token = ?)
         """,
