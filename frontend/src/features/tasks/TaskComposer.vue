@@ -1,12 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { UiButton, UiCheckPicker, UiFilePicker, UiIcon, UiSelect } from '@/components/ui'
+import { fileSize } from '@/components/ui/files'
 import type { TaskComposerProps } from './contract'
 import { syncTaskFormValidity } from './forms'
 const props = defineProps<TaskComposerProps>()
 const form = ref<HTMLFormElement>()
 const model = ref(props.model)
 const round = ref(props.round)
+const selections = ref(props.files.map((field) => field.initialFiles))
+const selectedFiles = computed(() => selections.value.flat())
+const totalSize = computed(() => selectedFiles.value.reduce((sum, file) => sum + file.size, 0))
+const uploadLimit = Number(props.attributes['data-max-upload-mb'])
+const tooLarge = computed(() => uploadLimit > 0 && totalSize.value >= uploadLimit * 1024 * 1024)
+function updateFiles(index: number, files: File[]) {
+  selections.value[index] = files
+  void validate()
+}
 const checks = ref(
   props.profiles === undefined
     ? props.selectedChecks
@@ -38,6 +48,7 @@ try {
   if (saved && props.models.some((option) => option.value === saved)) model.value = saved
   const savedProfile = localStorage.getItem(profileStorageKey)
   if (
+    !new URL(window.location.href).searchParams.has('profile_id') &&
     savedProfile &&
     props.profiles?.some((item) => item.id === savedProfile) &&
     savedProfile !== profile.value
@@ -101,8 +112,13 @@ onMounted(validate)
         'ui-composer-fields--rounds': rounds.length > 0,
       }"
     >
-      <UiFilePicker v-for="field in files" :key="field.name" v-bind="field" @change="validate" />
-      <label>
+      <UiFilePicker
+        v-for="(field, index) in files"
+        :key="field.name"
+        v-bind="field"
+        @change="updateFiles(index, $event)"
+      />
+      <label class="ui-composer-model">
         {{ modelLabel }}
         <UiSelect v-model="model" name="model_id" :options="models" required />
       </label>
@@ -110,23 +126,29 @@ onMounted(validate)
         检查轮数
         <UiSelect v-model="round" name="check_rounds" :options="rounds" required />
       </label>
+      <div v-if="profiles !== undefined" class="task-profile-field">
+        <label>
+          检查方案
+          <UiSelect
+            :model-value="profile"
+            name="profile_id"
+            :options="profileOptions"
+            required
+            @update:model-value="selectProfile"
+          />
+        </label>
+        <p v-if="!selectedProfile || selectedProfile.description" class="subline">
+          {{
+            selectedProfile ? selectedProfile.description : '暂无可用检查方案，请联系规则维护人员。'
+          }}
+        </p>
+      </div>
     </div>
-    <div v-if="props.profiles !== undefined" class="task-profile-field">
-      <label>
-        检查方案
-        <UiSelect
-          :model-value="profile"
-          name="profile_id"
-          :options="profileOptions"
-          required
-          @update:model-value="selectProfile"
-        />
-      </label>
-      <p class="subline">
-        {{ selectedProfile?.description || '暂无可用检查方案，请联系规则维护人员。' }}
-        同批文档使用所选方案，检查项按方案配置执行。
-      </p>
-    </div>
+    <p v-if="!model && modelsUrl" class="ui-form-alert" role="status">
+      暂无可用模型，请先前往
+      <a :href="modelsUrl" target="_blank" rel="noopener">模型管理</a>
+      添加并启用模型。
+    </p>
     <UiCheckPicker
       v-model="checks"
       :options="checkOptions"
@@ -135,6 +157,13 @@ onMounted(validate)
       :readonly="profiles !== undefined"
     />
     <div class="ui-composer-footer">
+      <p class="ui-file-total" :class="{ 'is-error': tooLarge }" aria-live="polite">
+        <template v-if="selectedFiles.length">
+          已选 {{ selectedFiles.length }} 个文件 · {{ fileSize(totalSize) }}
+        </template>
+        <template v-else-if="uploadLimit">单次上传上限 {{ uploadLimit }} MB</template>
+        <template v-if="tooLarge">，请将总大小减至 {{ uploadLimit }} MB 以下。</template>
+      </p>
       <div class="submit-slot">
         <UiButton type="submit" variant="primary">提交检查</UiButton>
         <span class="submit-progress" data-submit-progress hidden>

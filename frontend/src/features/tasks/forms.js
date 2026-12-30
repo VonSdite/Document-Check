@@ -2,10 +2,26 @@ function syncTaskFormValidity(form) {
   if (!(form instanceof HTMLFormElement) || form.dataset.requireChecks !== 'true') {
     return
   }
-  form.querySelectorAll('input[type="file"][required]').forEach((input) => {
+  const fileInputs = Array.from(form.querySelectorAll('input[type="file"][required]'))
+  const size = fileInputs.reduce(
+    (total, input) =>
+      total + Array.from(input.files || []).reduce((sum, file) => sum + (file.size || 0), 0),
+    0,
+  )
+  const limit = Number(form.dataset.maxUploadMb)
+  fileInputs.forEach((input, index) => {
     const label =
-      input.closest('.form-field')?.querySelector('.field-label')?.textContent.trim() || '文件'
-    input.setCustomValidity(input.files?.length ? '' : `请选择${label}。`)
+      input.getAttribute?.('aria-label') ||
+      input.closest('.form-field')?.querySelector('.field-label')?.textContent.trim() ||
+      '文件'
+    const tooLarge = index === fileInputs.length - 1 && limit > 0 && size >= limit * 1024 * 1024
+    input.setCustomValidity(
+      !input.files?.length
+        ? `请选择${label}。`
+        : tooLarge
+          ? `单次上传上限为 ${limit} MB，请移除部分文件或压缩后重试。`
+          : '',
+    )
   })
   const model = form.querySelector('select[name="model_id"]')
   if (model instanceof HTMLSelectElement) {

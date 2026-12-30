@@ -20,8 +20,8 @@
       </label>
     </form>
   </div>
-  <div class="pagination-controls">
-    <a class="page-link {{ 'disabled' if not pagination.has_prev else '' }}" href="{{ url_for(endpoint, page=pagination.prev_page, per_page=pagination.per_page, _anchor=anchor, **filters) }}">上一页</a>
+  <div class="pagination-controls"{% if pagination.pages == 1 %} data-single-page{% endif %}>
+    <a class="page-link {{ 'disabled' if not pagination.has_prev else '' }}" {% if not pagination.has_prev %}aria-disabled="true" tabindex="-1"{% endif %} href="{{ url_for(endpoint, page=pagination.prev_page, per_page=pagination.per_page, _anchor=anchor, **filters) }}">上一页</a>
     <strong>{{ pagination.page }} / {{ pagination.pages }}</strong>
     <form class="page-jump-form" method="get" action="{{ url_for(endpoint, _anchor=anchor) }}">
       {% for name, value in filters.items() %}
@@ -34,7 +34,7 @@
       </label>
       <button class="page-link" type="submit">跳转</button>
     </form>
-    <a class="page-link {{ 'disabled' if not pagination.has_next else '' }}" href="{{ url_for(endpoint, page=pagination.next_page, per_page=pagination.per_page, _anchor=anchor, **filters) }}">下一页</a>
+    <a class="page-link {{ 'disabled' if not pagination.has_next else '' }}" {% if not pagination.has_next %}aria-disabled="true" tabindex="-1"{% endif %} href="{{ url_for(endpoint, page=pagination.next_page, per_page=pagination.per_page, _anchor=anchor, **filters) }}">下一页</a>
   </div>
 </nav>
 {%- endmacro %}

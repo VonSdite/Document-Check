@@ -157,3 +157,18 @@ test("valid submissions retain duplicate prevention and recover on return to the
   assert.equal(form.button.disabled, false);
   assert.equal(form.files[0].validationMessage, "请选择文档。");
 });
+
+test("combined upload size is validated across all document fields and reset after removal", () => {
+  const { form, emit } = createUi({ labels: ["文档A", "文档B"] });
+  form.dataset.maxUploadMb = "1";
+  for (const input of form.files) {
+    input.files = [{ size: 600000 }];
+    emit("change", input);
+  }
+  assert.equal(emit("submit").defaultPrevented, true);
+  assert.equal(form.reportedInput, form.files[1]);
+  assert.match(form.reportedInput.validationMessage, /1 MB/);
+  form.files[0].files = [{ size: 120000 }];
+  emit("change", form.files[0]);
+  assert.equal(form.checkValidity(), true);
+});

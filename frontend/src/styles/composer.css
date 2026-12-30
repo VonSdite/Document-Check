@@ -1,0 +1,358 @@
+[data-component='task-composer'] {
+  container: composer / inline-size;
+}
+.ui-task-composer {
+  padding: 18px 22px;
+}
+.ui-composer-head,
+.ui-composer-footer,
+.check-row-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.ui-composer-head {
+  margin-bottom: var(--space-3);
+}
+.ui-composer-title {
+  margin: 0;
+  font-size: var(--text-section);
+  font-weight: var(--weight-heading);
+}
+.ui-composer-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: var(--space-3) var(--space-5);
+  align-items: start;
+}
+.ui-composer-fields--rounds {
+  grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr) minmax(100px, 0.32fr);
+}
+.ui-composer-fields--multiple {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.ui-composer-fields > label,
+.ui-composer-fields .field-label,
+.task-profile-field label {
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--label);
+  font-weight: var(--weight-option);
+}
+.ui-composer-fields > *,
+.ui-composer-fields label,
+.ui-composer-fields .ui-select {
+  min-width: 0;
+}
+.ui-composer-fields select {
+  text-overflow: ellipsis;
+}
+.ui-composer-fields--rounds .ui-file-picker {
+  grid-row: span 2;
+  grid-template-rows: auto 1fr;
+  align-self: stretch;
+}
+.task-profile-field {
+  grid-column: 2 / -1;
+}
+.task-profile-field .subline {
+  margin: var(--space-1) 0 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.ui-form-alert {
+  color: var(--warning);
+  background: var(--warning-surface);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  border-radius: var(--radius-control);
+}
+.ui-form-alert a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  margin-inline: var(--space-1);
+}
+.ui-file-drop {
+  display: flex;
+  align-items: stretch;
+  min-height: var(--control);
+  border: 1px dashed color-mix(in srgb, var(--link) 55%, var(--border));
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--selected) 50%, var(--surface));
+  transition:
+    background var(--motion),
+    border-color var(--motion);
+}
+.ui-file-drop:hover,
+.ui-file-drop.is-dragging,
+.ui-file-drop:focus-within {
+  background: var(--selected);
+  border-color: var(--link);
+}
+.ui-file-drop:focus-within {
+  box-shadow: var(--focus);
+}
+.ui-file-drop.has-files {
+  border-style: solid;
+}
+.ui-file-drop .ui-button {
+  align-self: center;
+  margin-right: var(--space-1);
+}
+.ui-file-trigger {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  color: var(--link);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.ui-file-trigger .file-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 1;
+}
+.ui-file-summary {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+}
+.ui-file-summary strong {
+  font-weight: var(--weight-emphasis);
+}
+.ui-file-summary small {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.ui-composer-fields--rounds .ui-file-drop:not(.has-files) .ui-file-trigger {
+  flex-direction: column;
+  font-size: var(--text-base);
+}
+.ui-composer-fields--rounds .ui-file-drop:not(.has-files) svg {
+  width: 28px;
+  height: 28px;
+}
+.ui-file-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  max-height: 132px;
+  overflow: auto;
+  margin-top: 7px;
+}
+.ui-file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  border-radius: 6px;
+  background: var(--surface-soft);
+  padding: 1px 6px 1px 10px;
+}
+.ui-file-row > span {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: var(--text-xs);
+}
+.ui-file-row small {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.ui-file-notice {
+  color: var(--warning);
+  overflow-wrap: anywhere;
+}
+.ui-composer-footer {
+  margin-top: var(--space-4);
+  font-size: var(--text-xs);
+}
+.ui-composer-footer .submit-slot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.ui-composer-footer .ui-button {
+  min-width: 116px;
+  min-height: max(38px, var(--control));
+  font-weight: var(--weight-emphasis);
+}
+.ui-file-total {
+  margin: 0;
+  color: var(--muted);
+}
+.ui-file-total.is-error {
+  color: var(--danger);
+}
+.check-row {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--divider);
+}
+.check-row-title {
+  justify-content: flex-start;
+  color: var(--label);
+  font-weight: var(--weight-option);
+  font-size: var(--text-sm);
+  flex-wrap: wrap;
+}
+.check-count {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-weight: var(--weight-label);
+}
+.check-expander {
+  display: inline-flex;
+  margin-left: auto;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 0;
+  border-radius: 4px;
+  color: var(--link);
+  background: transparent;
+  font-size: var(--text-xs);
+}
+.check-expander[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.check-expander:hover {
+  background: var(--selected);
+}
+.check-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  position: relative;
+  margin-top: var(--space-2);
+}
+.check-chip {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  transition:
+    background var(--motion),
+    border-color var(--motion);
+}
+.check-row:not(.check-row--fixed) .check-chip:has(input:checked) {
+  border-color: color-mix(in srgb, var(--link) 36%, var(--border));
+  background: var(--selected);
+  color: var(--link);
+}
+.check-chip:hover {
+  border-color: var(--link);
+}
+.check-chip input {
+  margin: 0;
+}
+.check-row--fixed .check-chip {
+  color: var(--text);
+  background: var(--surface-soft);
+  border-color: var(--divider);
+  cursor: default;
+  padding: 5px 8px;
+}
+.check-row--fixed .check-chip svg {
+  flex: none;
+  color: var(--success);
+  stroke-width: 2.5;
+}
+.check-row--fixed .check-chip input[type='checkbox'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.check-chip .help-tip {
+  width: 16px;
+  height: 16px;
+  font-size: 11px;
+}
+
+@container composer (max-width: 760px) {
+  .ui-composer-fields--multiple {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ui-composer-fields--multiple .ui-composer-model {
+    grid-column: 1 / -1;
+  }
+  .ui-composer-fields--rounds {
+    grid-template-columns: minmax(0, 1fr) minmax(96px, 0.4fr);
+    gap: var(--space-3);
+  }
+  .ui-composer-fields--rounds .ui-file-picker,
+  .ui-composer-fields--rounds .task-profile-field {
+    grid-column: 1 / -1;
+    grid-row: auto;
+  }
+  .ui-composer-fields--rounds .ui-file-drop:not(.has-files) .ui-file-trigger {
+    flex-direction: row;
+    min-height: 64px;
+  }
+}
+@container composer (max-width: 560px) {
+  .ui-task-composer {
+    padding: var(--space-4);
+  }
+  .ui-composer-head {
+    margin-bottom: var(--space-2);
+  }
+  .ui-composer-fields:not(.ui-composer-fields--rounds) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+  .ui-composer-fields select,
+  .ui-file-trigger {
+    min-height: 42px;
+  }
+  .ui-composer-footer {
+    margin-top: var(--space-2);
+    flex-wrap: wrap;
+  }
+  .ui-composer-footer .submit-slot,
+  .ui-composer-footer .ui-button {
+    width: 100%;
+    min-height: 44px;
+  }
+  .check-chip-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .check-chip {
+    min-height: 38px;
+    padding: 6px 8px;
+  }
+  .check-chip .help-tip {
+    margin-left: auto;
+  }
+  .check-expander {
+    min-height: 34px;
+  }
+}

@@ -76,6 +76,12 @@ uv run python -m unittest tests.test_routes tests.test_user_domains tests.test_p
 
 浏览器验证使用本机 Chrome 和 `frontend/tests/server.py` 提供的隔离工作区，示例模型请求由测试拦截。测试服务监听 `127.0.0.1:8768`，端口用于测试配置；实际工具的监听地址与端口由本地 `config.yaml` 控制。截图与 trace 保存在忽略的 `instance/frontend-test-results/`。组件测试覆盖文件合并、模型配置边界、草稿关联、请求取消、同源限制及用户资料版本；浏览器测试覆盖任务提交、筛选保留草稿、模型保存、报告标注、规则分页、权限、主题、移动端导航与 HTML 报告离线使用。
 
+## 任务创建与记录
+
+`components/tasks/form.html` 提供五类检查共用的表单，各入口声明文件、数量和检查项说明。`TaskComposer` 保留初始输入，优先采用链接指定的方案。文件选择器按扩展名筛选、合并并显示有效文件，提交时校验各栏合计大小。单文档检查项可折叠查看，隐藏字段随方案完整提交。清空筛选、翻页与手动刷新保留草稿。
+
+`styles/composer.css` 和 `styles/task-records.css` 以容器宽度适应侧栏与窄屏。任务表格在窄屏上按任务分组，显示文件、状态、模型、标注、时间和操作。桌面表格保留列宽拖动和键盘调整。
+
 ## 检查方案页面
 
 `admin_rules.html` 提供“检查方案”和“检查项池”两个页签。方案页通过下拉框切换方案，在可搜索的检查项列表中勾选组合，保存名称、说明和启停状态。下方误报规则区域向超级管理员展示五类功能，向公共规则管理用户展示当前单文档方案的规则；单文档按所选方案隔离，其他功能使用默认范围。池页集中编辑检查项及提示词。`admin_settings.html` 展示其他四类检查项、误报规则及运行参数；两页复用 `_settings_check_items.html` 和 `_settings_report_suppression.html`，各自只传入本页管理范围的数据。误报规则通过原生 GET 表单组合筛选检查功能、关键词和状态，分页与管理操作保留条件。`frontend/tests/e2e/suppression-rules.spec.ts` 验证五类功能筛选、分页、启停回跳及移动端深色布局。

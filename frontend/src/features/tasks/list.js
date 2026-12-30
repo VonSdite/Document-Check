@@ -11,6 +11,7 @@ import { updateBulkDownloadControls } from './bulk-download'
   let autoRefreshSuspendedUntil = 0
   let taskListPointerInside = false
   let taskListFocusInside = false
+  let localPreference = null
 
   function updateBulkTaskControls() {
     const checkboxes = Array.from(document.querySelectorAll('[data-bulk-task]'))
@@ -61,6 +62,7 @@ import { updateBulkDownloadControls } from './bulk-download'
   })
 
   function autoRefreshEnabled() {
+    if (localPreference !== null) return localPreference
     try {
       const saved = window.localStorage.getItem(AUTO_REFRESH_KEY)
       return saved === null || saved === '1'
@@ -70,10 +72,11 @@ import { updateBulkDownloadControls } from './bulk-download'
   }
 
   function setAutoRefreshEnabled(enabled) {
+    localPreference = enabled
     try {
       window.localStorage.setItem(AUTO_REFRESH_KEY, enabled ? '1' : '0')
     } catch {
-      // Ignore storage errors; auto-refresh still works for the current page.
+      // 当前页面使用内存中的选择。
     }
   }
 
@@ -115,6 +118,8 @@ import { updateBulkDownloadControls } from './bulk-download'
     toggle.classList.toggle('is-on', enabled && active)
     toggle.classList.toggle('is-off', !enabled || !active)
     toggle.setAttribute('aria-pressed', enabled ? 'true' : 'false')
+    toggle.title = enabled ? '暂停自动刷新' : '开启自动刷新'
+    toggle.setAttribute('aria-label', toggle.title)
     if (label) {
       label.textContent = enabled ? (active ? '刷新中' : '无活动') : '已暂停'
     }
@@ -209,6 +214,14 @@ import { updateBulkDownloadControls } from './bulk-download'
     current.style.minHeight = ''
     if (stats && stats.innerHTML !== nextStats.innerHTML) stats.innerHTML = nextStats.innerHTML
     if (stats) copyListAttributes(stats, nextStats)
+    const currentDelete = document.querySelector('[data-bulk-delete-form]')
+    const deleteTemplate = nextDocument.querySelector('[data-bulk-delete-action]')
+    if (deleteTemplate) {
+      const nextDelete = deleteTemplate.content.querySelector('[data-bulk-delete-form]')
+      if (currentDelete && !nextDelete) currentDelete.remove()
+      if (!currentDelete && nextDelete)
+        document.querySelector('[data-bulk-download-form]')?.after(nextDelete)
+    }
     replaceTaskList(current, next)
     copyListAttributes(current, next)
     const url = new URL(next.dataset.listUrl, window.location.href)
@@ -220,7 +233,19 @@ import { updateBulkDownloadControls } from './bulk-download'
         filters.elements.namedItem(name).value = url.searchParams.get(name) || ''
       })
     }
-    if (filters) filters.elements.namedItem('per_page').value = url.searchParams.get('per_page')
+    if (filters) {
+      const pageSize = url.searchParams.get('per_page')
+      filters.elements.namedItem('per_page').value = pageSize
+      const clear = filters.querySelector('[data-clear-task-filters]')
+      if (clear) {
+        const resetUrl = new URL(url.pathname, url.origin)
+        resetUrl.searchParams.set('per_page', pageSize)
+        clear.href = resetUrl.href
+        clear.hidden = !['status', 'review_status', 'keyword'].some((name) =>
+          url.searchParams.get(name),
+        )
+      }
+    }
     document.querySelectorAll('[data-task-list-panel] input[name="next"]').forEach((input) => {
       input.value = url.pathname + url.search
     })
@@ -394,7 +419,9 @@ import { updateBulkDownloadControls } from './bulk-download'
       runTaskListRefresh({ full: true, force: true })
       return
     }
-    const link = event.target.closest('[data-refresh-region="task-list"] .pagination a')
+    const link = event.target.closest(
+      '[data-refresh-region="task-list"] .pagination a, [data-clear-task-filters]',
+    )
     if (
       !link ||
       event.button !== 0 ||
@@ -405,11 +432,24 @@ import { updateBulkDownloadControls } from './bulk-download'
     )
       return
     event.preventDefault()
-    if (!link.classList.contains('disabled')) navigateTaskList(link.href)
+    if (!link.classList.contains('disabled'))
+      navigateTaskList(link.href, link.hasAttribute('data-clear-task-filters'))
   })
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual'
   window.addEventListener('popstate', () => navigateTaskList(window.location.href, true, 'replace'))
   window.addEventListener('focus', refreshTaskListAfterReturn)
+  window.addEventListener('pagehide', () => {
+    listRequestVersion++
+    listRequestController?.abort()
+    autoRefreshPending = false
+    stopAutoRefresh()
+  })
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) {
+      applyAutoRefreshState()
+      runTaskListRefresh({ full: true, force: true })
+    }
+  })
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) refreshTaskListAfterReturn()
   })

@@ -10,6 +10,7 @@ export interface CheckProfile {
   checks: { id: number; name: string; description: string; default_selected: number }[]
 }
 export interface TaskComposerProps {
+  modelsUrl: string
   profiles?: CheckProfile[]
   profile?: string
   action: string
@@ -50,6 +51,7 @@ export function readTaskComposer(root: HTMLElement): TaskComposerProps {
       badge: option.dataset.thinkingDisabled === 'true' ? '关闭思考' : undefined,
     }))
   return {
+    modelsUrl: root.dataset.modelsUrl || '',
     profiles: profileData
       ? (JSON.parse(profileData.textContent || '[]') as CheckProfile[])
       : undefined,

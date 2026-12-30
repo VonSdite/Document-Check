@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import UiButton from './UiButton.vue'
 import UiIcon from './UiIcon.vue'
-import { fileIdentity, fileSize, mergeFiles } from './files'
+import { acceptsFile, fileIdentity, fileSize, mergeFiles } from './files'
 const props = withDefaults(
   defineProps<{
     name: string
@@ -16,41 +16,52 @@ const props = withDefaults(
   }>(),
   { limit: 0, help: '', initialFiles: () => [] },
 )
-const emit = defineEmits<{ change: [] }>()
+const emit = defineEmits<{ change: [files: File[]] }>()
 const input = ref<HTMLInputElement>()
-const files = ref<File[]>(props.initialFiles)
+const files = ref<File[]>([])
 const notice = ref('')
+const dragging = ref(false)
+const formats = computed(() =>
+  props.accept
+    .split(',')
+    .map((value) => value.trim().replace(/^\./, '').toUpperCase())
+    .join('、'),
+)
 const summary = computed(() =>
   files.value.length
     ? `${files.value.length} 个文件 · ${fileSize(files.value.reduce((size, file) => size + file.size, 0))}`
     : '选择或拖入文件',
 )
-function assign(next: File[]) {
+function assign(next: File[], message = '') {
   if (!input.value) return
   const transfer = new DataTransfer()
   next.forEach((file) => transfer.items.add(file))
   input.value.files = transfer.files
   input.value.setCustomValidity(next.length || !props.required ? '' : `请选择${props.label}。`)
   files.value = next
-  emit('change')
+  notice.value = message
+  emit('change', next)
 }
 function select(selected: File[]) {
-  if (!selected.length) return
+  const supported = selected.filter((file) => acceptsFile(file, props.accept))
+  const rejected = selected.length - supported.length
   const merged = mergeFiles(
-    props.multiple ? files.value : [],
-    selected,
+    props.multiple || !supported.length ? files.value : [],
+    supported,
     props.multiple ? props.limit : 1,
   )
-  notice.value = merged.omitted
-    ? `最多选择 ${props.limit || 1} 个文件，已保留前 ${merged.files.length} 个。`
-    : ''
-  assign(merged.files)
+  const messages = []
+  if (rejected) messages.push(`${rejected} 个文件格式不支持，已跳过。支持 ${formats.value}。`)
+  if (merged.omitted)
+    messages.push(`最多选择 ${props.limit || 1} 个文件，已保留前 ${merged.files.length} 个。`)
+  assign(merged.files, messages.join(' '))
 }
 function drop(event: DragEvent) {
+  dragging.value = false
   if (event.dataTransfer) select(Array.from(event.dataTransfer.files))
 }
 onMounted(() => {
-  if (files.value.length) assign(files.value)
+  if (props.initialFiles.length) select(props.initialFiles)
 })
 </script>
 <template>
@@ -59,7 +70,13 @@ onMounted(() => {
       {{ label }}
       <span v-if="help" class="help-tip" tabindex="0" :data-tip="help">?</span>
     </span>
-    <div class="ui-file-drop" @dragover.prevent @drop.prevent="drop">
+    <div
+      class="ui-file-drop"
+      :class="{ 'is-dragging': dragging, 'has-files': files.length }"
+      @dragover.prevent="dragging = true"
+      @dragleave="dragging = false"
+      @drop.prevent="drop"
+    >
       <label class="ui-file-trigger">
         <input
           ref="input"
@@ -72,8 +89,21 @@ onMounted(() => {
           :aria-label="label"
           @change="select(Array.from(($event.target as HTMLInputElement).files || []))"
         />
-        <UiIcon name="upload" />
-        <span>{{ summary }}</span>
+        <UiIcon :name="files.length ? 'document' : 'upload'" />
+        <span class="ui-file-summary">
+          <strong>{{ summary }}</strong>
+          <small v-if="!files.length">
+            {{
+              accept === '.pdf'
+                ? '仅支持 PDF 文档'
+                : limit
+                  ? `最多 ${limit} 份`
+                  : multiple
+                    ? '支持多选'
+                    : '选择 1 份'
+            }}
+          </small>
+        </span>
       </label>
       <UiButton
         v-if="files.length"

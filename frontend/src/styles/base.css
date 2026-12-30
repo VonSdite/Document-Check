@@ -281,11 +281,11 @@ td {
   width: 7px;
   height: 7px;
   border-radius: 999px;
-  background: var(--success-surface);
+  background: var(--success);
 }
 
 .refresh-toggle.is-off .refresh-dot {
-  background: var(--selected);
+  background: var(--muted);
 }
 
 .warn {
@@ -846,21 +846,6 @@ td {
   margin-bottom: 16px;
 }
 
-@media (max-width: 840px) {
-  .task-filter-bar {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .task-filter-bar label:nth-of-type(3),
-  .task-filter-bar > button {
-    grid-column: 1 / -1;
-  }
-
-  .task-filter-bar > button {
-    width: 100%;
-  }
-}
-
 .overview-filter {
   display: grid;
   grid-template-columns: repeat(2, minmax(180px, 240px)) auto;
@@ -935,16 +920,6 @@ td {
 }
 
 @media (max-width: 720px) {
-  .metric-grid,
-  .metric-grid.five {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-
-  .metric-grid > .metric:last-child:nth-child(odd) {
-    grid-column: 1 / -1;
-  }
-
   .task-cache-modal-actions {
     align-items: stretch;
     flex-direction: column;

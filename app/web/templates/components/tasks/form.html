@@ -1,0 +1,42 @@
+{% macro upload(label, name, help, accept=".docx,.pdf,.txt,.md,.html,.xlsx,.xlsm,.xls", multiple=false, limit=0) %}
+<div class="form-field{% if multiple %} multi-file-field{% endif %}">
+  <label>
+    <span class="field-label">{{ label }}</span>
+    <input class="file-input" name="{{ name }}" type="file" accept="{{ accept }}"{% if limit %} data-file-limit="{{ limit }}"{% endif %}{% if multiple %} multiple{% endif %} required>
+  </label>
+  <span class="help-tip" tabindex="0" data-tip="{{ help }}">?</span>
+  {% if multiple %}<div class="selected-file-list" data-file-list hidden></div>{% endif %}
+</div>
+{% endmacro %}
+{% set uploading = "正在上传文件并创建任务，请勿重复提交。" %}
+<div data-component="task-composer" data-models-url="{{ url_for(task_endpoint('models')) }}">
+<form method="post" enctype="multipart/form-data" class="panel create-panel" autocomplete="off"
+  data-require-checks="true" data-check-required-message="请至少选择一个{{ check_label }}。"
+  data-max-upload-mb="{{ max_upload_mb }}" data-prevent-double-submit="true"
+  data-submitting-label="提交中..." data-submitting-message="{{ uploading }}">
+  {% if submission_token %}<input type="hidden" name="submission_token" value="{{ submission_token }}">{% endif %}
+  <div class="panel-head compact-head"><h2>新建任务</h2></div>
+  <div class="ui-composer-fields">
+    {% block uploads %}{% endblock %}
+    <label data-model-field>
+      {{ model_label|default('模型') }}
+      <select name="model_id" required>
+        {% for model in models %}
+        <option value="{{ model.id }}" data-model-label="{{ model.provider_name }} / {{ model.model_name }}"{% if model.force_disable_thinking %} data-thinking-disabled="true"{% endif %}>{{ model.provider_name }} / {{ model.model_name }}{{ "（关闭思考）" if model.force_disable_thinking else "" }}</option>
+        {% else %}
+        <option value="" data-no-model-option>暂无可用模型</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% if task_check_profiles is defined %}
+    {% include "_document_round_picker.html" %}
+    {% include "_task_profile_picker.html" %}
+    {% endif %}
+  </div>
+  {% include "_task_check_picker.html" %}
+  <div class="submit-slot">
+    <button class="primary-button" type="submit">提交检查</button>
+    <span class="submit-progress" data-submit-progress hidden>{{ uploading }}</span>
+  </div>
+</form>
+</div>

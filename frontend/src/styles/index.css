@@ -6,4 +6,6 @@
 @import './models.css';
 @import './settings.css';
 @import './layout.css';
+@import './composer.css';
+@import './task-records.css';
 @import './guide.css';

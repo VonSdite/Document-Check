@@ -20,7 +20,10 @@
     </label>
     <label>
       关键词
-      <input name="keyword" value="{{ keyword }}" placeholder="{{ keyword_placeholder }}">
+      <input type="search" name="keyword" value="{{ keyword }}" placeholder="{{ keyword_placeholder }}">
     </label>
-    <button class="secondary-button" type="submit">筛选</button>
+    <div class="task-filter-actions">
+      <button class="secondary-button" type="submit">筛选</button>
+      <a class="small-button" href="{{ url_for(request.endpoint, per_page=pagination.per_page) }}" data-clear-task-filters{% if not status and not review_status and not keyword %} hidden{% endif %}>清空筛选</a>
+    </div>
   </form>
