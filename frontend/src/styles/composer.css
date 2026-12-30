@@ -47,8 +47,7 @@
 }
 .ui-composer-fields--rounds .ui-file-picker {
   grid-row: span 2;
-  grid-template-rows: auto 1fr;
-  align-self: stretch;
+  align-content: start;
 }
 .task-profile-field {
   grid-column: 2 / -1;
@@ -74,15 +73,15 @@
   display: flex;
   align-items: stretch;
   min-height: var(--control);
-  border: 1px dashed color-mix(in srgb, var(--link) 55%, var(--border));
+  border: 1px dashed color-mix(in srgb, var(--muted) 32%, var(--border));
   border-radius: var(--radius-control);
-  background: color-mix(in srgb, var(--selected) 50%, var(--surface));
+  background: var(--surface-soft);
   transition:
     background var(--motion),
     border-color var(--motion);
 }
 .ui-file-drop:hover,
-.ui-file-drop.is-dragging,
+.ui-file-picker.is-dragging .ui-file-drop,
 .ui-file-drop:focus-within {
   background: var(--selected);
   border-color: var(--link);
@@ -91,7 +90,15 @@
   box-shadow: var(--focus);
 }
 .ui-file-drop.has-files {
-  border-style: solid;
+  border-color: var(--border);
+  background: transparent;
+}
+.ui-file-drop.has-files .ui-file-trigger {
+  color: var(--muted);
+  padding-block: var(--space-1);
+}
+.ui-file-drop.has-files .ui-file-trigger:hover {
+  color: var(--link);
 }
 .ui-file-drop .ui-button {
   align-self: center;
@@ -133,30 +140,29 @@
   color: var(--muted);
   font-size: var(--text-xs);
 }
-.ui-composer-fields--rounds .ui-file-drop:not(.has-files) .ui-file-trigger {
-  flex-direction: column;
-  font-size: var(--text-base);
-}
-.ui-composer-fields--rounds .ui-file-drop:not(.has-files) svg {
-  width: 28px;
-  height: 28px;
+.ui-composer-fields--rounds .ui-file-drop:not(.has-files) {
+  min-height: 76px;
 }
 .ui-file-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 3px;
-  max-height: 132px;
+  gap: var(--space-1);
+  max-height: 140px;
   overflow: auto;
-  margin-top: 7px;
 }
 .ui-file-row {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  border-radius: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
   background: var(--surface-soft);
-  padding: 1px 6px 1px 10px;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+}
+.ui-file-row > svg {
+  flex: none;
+  color: var(--link);
 }
 .ui-file-row > span {
   flex: 1;
@@ -164,7 +170,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   overflow: hidden;
-  font-size: var(--text-xs);
+  font-size: var(--text-base);
+  font-weight: var(--weight-emphasis);
+  color: var(--text);
 }
 .ui-file-row small {
   color: var(--muted);

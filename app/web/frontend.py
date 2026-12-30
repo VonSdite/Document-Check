@@ -1,11 +1,21 @@
 """前端构建资源与服务端组件的展示协议。"""
 
 import json
+import tomllib
+from functools import cache
 from pathlib import Path, PurePosixPath
 
 from flask import current_app, url_for
 
 from app.contracts.task_types import CONSISTENCY_TASK_TYPE, consistency_task_title
+
+
+@cache
+def application_version() -> str:
+    """从应用源码所在目录读取项目版本，每个 Web 进程复用一次读取结果。"""
+    with (Path(__file__).resolve().parents[2] / "pyproject.toml").open("rb") as source:
+        version = tomllib.load(source)["project"]["version"]
+    return f"v{version}"
 
 
 def frontend_assets() -> dict:

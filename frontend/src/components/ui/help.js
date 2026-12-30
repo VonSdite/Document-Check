@@ -28,9 +28,8 @@ function placeHelpTip(tooltip, anchor) {
   let top = rect.top - height - 10
   let placement = 'top'
 
-  if (left < margin) {
-    left = margin
-  }
+  const pageLeft = anchor.closest('main.page')?.getBoundingClientRect().left ?? 0
+  left = Math.max(pageLeft + margin, left)
   if (left + width > window.innerWidth - margin) {
     left = window.innerWidth - width - margin
   }

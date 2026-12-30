@@ -66,6 +66,19 @@ test('桌面导航打开使用指南，指南目录按权限显示', async ({ pa
   await expect(page.locator('article h2')).toHaveText('快速上手')
   await page.locator('article img').evaluate((img: HTMLImageElement) => img.decode())
   await page.screenshot({ path: testInfo.outputPath('guide-desktop.png'), fullPage: true })
+  await page.setViewportSize({ width: 2560, height: 900 })
+  const reading = page.locator('.guide-reading')
+  const example = reading.locator('figure')
+  const copy = reading.locator('.guide-copy')
+  const box = (await reading.boundingBox())!
+  expect(box.x + box.width).toBeGreaterThan(2500)
+  expect((await example.boundingBox())!.x).toBeGreaterThan(
+    (await copy.boundingBox())!.x + (await copy.boundingBox())!.width,
+  )
+  await page.screenshot({ path: testInfo.outputPath('guide-wide.png') })
+  await index.getByRole('link', { name: '常见问题' }).click()
+  await expect(reading.locator('section')).toHaveCount(6)
+  await page.screenshot({ path: testInfo.outputPath('guide-faq.png') })
   await index.getByRole('link', { name: '多文档对照' }).click()
   await expect(page.getByRole('link', { name: '前往多文档对照' })).toHaveAttribute(
     'href',

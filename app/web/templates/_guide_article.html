@@ -1,13 +1,30 @@
 <article class="guide-article" data-guide-article>
-  <h2>{{ title }}</h2>
-  {{ body|markdown }}
-  {% if screenshot %}
-  {% set image_url = url_for('static', filename='guide/' ~ screenshot[0] ~ '.png') %}
-  <figure>
-    <a href="{{ image_url }}" target="_blank" rel="noopener" aria-label="放大查看{{ screenshot[1] }}">
-      <img src="{{ image_url }}" alt="{{ screenshot[1] }}" loading="lazy">
-    </a>
-    <figcaption>{{ screenshot[1] }} · 点击图片放大</figcaption>
-  </figure>
-  {% endif %}
+  <header class="panel-head guide-heading">
+    <h2>{{ title }}</h2>
+    {% if not fragment %}
+    <div class="guide-actions">
+      {% if topic != "report" %}<a class="guide-link" href="{{ url_for(task_endpoint('guide'), topic='report') }}">如何看懂报告？</a>{% endif %}
+      {% if topic != "faq" %}<a class="guide-link" href="{{ url_for(task_endpoint('guide'), topic='faq') }}">常见问题</a>{% endif %}
+      {% if action_url %}<a class="primary-button" href="{{ action_url }}">前往{{ action_label }}</a>{% endif %}
+    </div>
+    {% endif %}
+  </header>
+  <div class="guide-content{% if screenshot %} guide-illustrated{% endif %}">
+    <div class="guide-copy">
+      {% if intro %}{{ intro|markdown }}{% endif %}
+      <div class="guide-sections">
+        {% for part in parts %}<section>{{ part|markdown }}</section>{% endfor %}
+      </div>
+    </div>
+    {% if screenshot %}
+    {% set image_url = url_for('static', filename='guide/' ~ screenshot[0] ~ '.png') %}
+    <figure>
+      <a href="{{ image_url }}" target="_blank" rel="noopener" aria-label="放大查看{{ screenshot[1] }}">
+        <span class="guide-preview-head"><strong>操作示例</strong><span>放大查看 ↗</span></span>
+        <img src="{{ image_url }}" alt="{{ screenshot[1] }}" loading="lazy">
+      </a>
+      <figcaption>{{ screenshot[1] }}</figcaption>
+    </figure>
+    {% endif %}
+  </div>
 </article>

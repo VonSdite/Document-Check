@@ -153,7 +153,8 @@ def benchmark(args) -> dict:
             root / "app",
             ignore=shutil.ignore_patterns("__pycache__"),
         )
-        shutil.copy2(args.source_root / "run.py", root / "run.py")
+        for filename in ("run.py", "pyproject.toml"):
+            shutil.copy2(args.source_root / filename, root / filename)
         prepare_database(
             root,
             args.tasks,

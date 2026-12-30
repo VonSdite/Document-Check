@@ -40,13 +40,14 @@ from app.web.common import (
     _task_endpoint,
 )
 from app.web.constants import STATUS_LABELS
-from app.web.frontend import frontend_assets, task_display_title
+from app.web.frontend import application_version, frontend_assets, task_display_title
 
 FRONTEND_INJECTION_FILENAME = "frontend-injection.html"
 
 
 def register_presentation_routes(app):
     app.add_template_global(task_check_profile, "task_check_profile")
+    app.add_template_global(application_version, "application_version")
     app.add_template_global(frontend_assets, "frontend_assets")
     app.add_template_global(_local_frontend_injection_html, "local_frontend_injection")
     app.add_template_global(task_display_title, "task_display_title")

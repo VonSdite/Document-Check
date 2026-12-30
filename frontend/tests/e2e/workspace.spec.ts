@@ -12,6 +12,7 @@ test.beforeEach(async ({ page }) => {
 test('各业务页面加载对应组件，管理入口遵循当前权限', async ({ page }) => {
   await page.goto('/__frontend__/admin')
   await expect(page.locator('.app-sidebar')).toBeVisible()
+  await expect(page.locator('.app-brand small')).toHaveText(/^v\d+\.\d+\.\d+$/)
   await expect(page.locator('.app-nav a[title="用户权限设置"]')).toBeVisible()
   await page.goto('/__frontend__/user')
   await expect(page.locator('.app-nav')).toBeVisible()
@@ -43,7 +44,15 @@ test('上传控件合并重复选择、删除文件并提交真实任务', async
     buffer: Buffer.from('设备安装完成后应检查连接是否牢固。'),
   }
   await input.setInputFiles(first)
+  const drop = form.locator('.ui-file-drop')
+  const list = form.locator('.ui-file-list')
+  await expect(drop).toContainText('继续添加文件')
+  await expect(list).toContainText(first.name)
+  expect((await list.boundingBox())!.y).toBeLessThan((await drop.boundingBox())!.y)
+  expect((await drop.boundingBox())!.height).toBeLessThanOrEqual(40)
+  await expect(form.getByText('清空全部')).toHaveCount(0)
   await input.setInputFiles(second)
+  await expect(form.getByText('清空全部')).toBeVisible()
   await expect(form.locator('.ui-file-row')).toHaveCount(2)
   await form.getByRole('button', { name: '移除 组件化验证乙.txt' }).click()
   expect(await input.evaluate((node: HTMLInputElement) => node.files?.length)).toBe(1)
@@ -192,4 +201,39 @@ test('侧栏折叠和主题偏好持久化，键盘可切换导航', async ({ pa
   await page.locator('.app-sidebar').getByRole('link', { name: '图片', exact: true }).press('Enter')
   await expect(page).toHaveURL(/\/images$/)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('上传说明气泡跟随深浅主题，使用独立的浮层颜色', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await page.goto('/')
+  const form = page.locator('.ui-task-composer')
+  await form.locator('input[type=file]').setInputFiles({
+    name: '欢迎使用夸克超级PDF.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.alloc(651673),
+  })
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') await page.getByRole('button', { name: '切换主题' }).click()
+    const help = form.locator('.ui-file-picker .help-tip').first()
+    await help.hover()
+    const tip = page.getByRole('tooltip')
+    await expect(tip).toHaveCSS('opacity', '1')
+    const pageLeft = (await page.locator('main.page').boundingBox())!.x
+    expect((await tip.boundingBox())!.x).toBeGreaterThanOrEqual(pageLeft)
+    const palette = await tip.evaluate((el) => {
+      const css = getComputedStyle(el)
+      return [
+        css.backgroundColor,
+        getComputedStyle(el, '::before').backgroundColor,
+        getComputedStyle(document.querySelector('.ui-composer-footer button')!).backgroundColor,
+      ]
+    })
+    expect(palette[0]).toBe(palette[1])
+    expect(palette[0]).not.toBe(palette[2])
+    await page.screenshot({
+      path: testInfo.outputPath('picker-' + theme + '.png'),
+      animations: 'disabled',
+    })
+    await page.mouse.move(0, 0)
+  }
 })

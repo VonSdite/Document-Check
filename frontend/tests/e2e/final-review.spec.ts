@@ -23,6 +23,10 @@ async function expectInitialReadonly(item: Locator) {
 }
 
 async function finalReview(item: Locator, decision: string, note: string) {
+  await expect(item.page().locator('[data-report-audit]')).toHaveAttribute(
+    'data-component-ready',
+    'true',
+  )
   await item.locator('select[name=decision]').selectOption(decision)
   await item.locator('textarea[name=note]').fill(note)
   await item.getByRole('button', { name: '保存终审' }).click()

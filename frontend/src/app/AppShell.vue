@@ -46,7 +46,7 @@ onBeforeUnmount(() => {
         <span class="app-brand-mark"><UiIcon name="brand" :size="22" /></span>
         <span>
           <strong>文档智能门禁</strong>
-          <small>文档检查工作台</small>
+          <small>{{ appVersion }}</small>
         </span>
       </a>
       <UiButton

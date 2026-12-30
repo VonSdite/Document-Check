@@ -1,5 +1,6 @@
 """使用指南与各检查页面共用的操作说明。"""
 
+import re
 from pathlib import Path
 
 from flask import abort, render_template, request, url_for
@@ -64,13 +65,18 @@ def _guide_response():
         },
         "report": ("report", "单文档报告中高亮的原文摘录与 PDF 原页"),
     }
+    fragment = request.args.get("fragment") == "1"
+    body = (GUIDE_DIR / f"{topic}.md").read_text(encoding="utf-8")
+    intro, *parts = re.split(r"(?m)(?=^### )", body)
     return render_template(
-        "_guide_article.html" if request.args.get("fragment") == "1" else "guide.html",
+        "_guide_article.html" if fragment else "guide.html",
+        fragment=fragment,
+        intro=intro.strip(),
+        parts=parts,
         sections=sections,
         topic=topic,
         title=titles[topic],
         screenshot=screenshots.get(topic),
-        body=(GUIDE_DIR / f"{topic}.md").read_text(encoding="utf-8"),
         action_url=url_for(action[1]) if action else "",
         action_label=action[0] if action else "",
         active_nav="guide",

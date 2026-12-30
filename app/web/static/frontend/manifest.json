@@ -1,13 +1,13 @@
 {
-  "_UiDialog-Bgu9Bcqh.js": {
-    "file": "assets/UiDialog-Bgu9Bcqh.js",
+  "_UiDialog-C26NYom1.js": {
+    "file": "assets/UiDialog-C26NYom1.js",
     "name": "UiDialog",
     "imports": [
       "src/main.ts"
     ]
   },
-  "_UiSelect-BGxxYsBo.js": {
-    "file": "assets/UiSelect-BGxxYsBo.js",
+  "_UiSelect-DUAWEy4e.js": {
+    "file": "assets/UiSelect-DUAWEy4e.js",
     "name": "UiSelect",
     "imports": [
       "src/main.ts"
@@ -21,17 +21,17 @@
     "file": "assets/client-Bs1y2Yh8.js",
     "name": "client"
   },
-  "_confirmation-DgcPG3y2.js": {
-    "file": "assets/confirmation-DgcPG3y2.js",
+  "_confirmation-CO-L6VEz.js": {
+    "file": "assets/confirmation-CO-L6VEz.js",
     "name": "confirmation"
   },
   "src/main.ts": {
-    "file": "assets/main-DScEblIg.js",
+    "file": "assets/main-DIXJPBGV.js",
     "name": "main",
     "src": "src/main.ts",
     "isEntry": true,
     "imports": [
-      "_confirmation-DgcPG3y2.js"
+      "_confirmation-CO-L6VEz.js"
     ],
     "dynamicImports": [
       "src/pages/guide.ts",
@@ -42,52 +42,52 @@
       "src/pages/permissions.ts"
     ],
     "css": [
-      "assets/main-DuTzn487.css"
+      "assets/main-ChVcayiz.css"
     ]
   },
   "src/pages/guide.ts": {
-    "file": "assets/guide-Bllm3POH.js",
+    "file": "assets/guide-B7Z28sa-.js",
     "name": "guide",
     "src": "src/pages/guide.ts",
     "isDynamicEntry": true,
     "imports": [
-      "_UiDialog-Bgu9Bcqh.js",
+      "_UiDialog-C26NYom1.js",
       "src/main.ts",
       "_client-Bs1y2Yh8.js"
     ]
   },
   "src/pages/models.ts": {
-    "file": "assets/models-wlY_oO8D.js",
+    "file": "assets/models-CTrfV2Gc.js",
     "name": "models",
     "src": "src/pages/models.ts",
     "isDynamicEntry": true,
     "imports": [
-      "_UiDialog-Bgu9Bcqh.js",
+      "_UiDialog-C26NYom1.js",
       "src/main.ts",
       "_client-Bs1y2Yh8.js"
     ]
   },
   "src/pages/permissions.ts": {
-    "file": "assets/permissions-D8t8z1Zu.js",
+    "file": "assets/permissions-YIEvWIGA.js",
     "name": "permissions",
     "src": "src/pages/permissions.ts",
     "isDynamicEntry": true,
     "imports": [
-      "_UiDialog-Bgu9Bcqh.js",
+      "_UiDialog-C26NYom1.js",
       "src/main.ts",
       "_client-Bs1y2Yh8.js"
     ]
   },
   "src/pages/reports.ts": {
-    "file": "assets/reports-Bqo5JK1K.js",
+    "file": "assets/reports-6yRlLMca.js",
     "name": "reports",
     "src": "src/pages/reports.ts",
     "isDynamicEntry": true,
     "imports": [
-      "_UiDialog-Bgu9Bcqh.js",
+      "_UiDialog-C26NYom1.js",
       "src/main.ts",
       "_client-Bs1y2Yh8.js",
-      "_confirmation-DgcPG3y2.js",
+      "_confirmation-CO-L6VEz.js",
       "__plugin-vue_export-helper-BDNMzG2s.js"
     ],
     "css": [
@@ -95,16 +95,16 @@
     ]
   },
   "src/pages/settings.ts": {
-    "file": "assets/settings-BpwPUtfi.js",
+    "file": "assets/settings-COZnQXw4.js",
     "name": "settings",
     "src": "src/pages/settings.ts",
     "isDynamicEntry": true,
     "imports": [
-      "_UiDialog-Bgu9Bcqh.js",
-      "_UiSelect-BGxxYsBo.js",
+      "_UiDialog-C26NYom1.js",
+      "_UiSelect-DUAWEy4e.js",
       "src/main.ts",
       "_client-Bs1y2Yh8.js",
-      "_confirmation-DgcPG3y2.js",
+      "_confirmation-CO-L6VEz.js",
       "__plugin-vue_export-helper-BDNMzG2s.js"
     ],
     "css": [
@@ -112,14 +112,14 @@
     ]
   },
   "src/pages/tasks.ts": {
-    "file": "assets/tasks-DLwNVssr.js",
+    "file": "assets/tasks-mtLmSB2r.js",
     "name": "tasks",
     "src": "src/pages/tasks.ts",
     "isDynamicEntry": true,
     "imports": [
-      "_UiSelect-BGxxYsBo.js",
+      "_UiSelect-DUAWEy4e.js",
       "src/main.ts",
-      "_confirmation-DgcPG3y2.js",
+      "_confirmation-CO-L6VEz.js",
       "_client-Bs1y2Yh8.js"
     ]
   },

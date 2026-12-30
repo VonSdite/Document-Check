@@ -7,6 +7,7 @@ export interface NavigationItem {
 }
 export interface NavigationProps {
   home: string
+  appVersion: string
   items: NavigationItem[]
   identity: string
   subject: string
@@ -33,6 +34,7 @@ const icons: Record<string, string> = {
 export function readNavigation(root: HTMLElement): NavigationProps {
   const identity = root.querySelector<HTMLElement>('.nav-identity')!
   return {
+    appVersion: root.querySelector('.brand small')?.textContent?.trim() || '',
     home: root.querySelector<HTMLAnchorElement>('.brand')?.getAttribute('href') || '/',
     items: Array.from(root.querySelectorAll<HTMLAnchorElement>('.nav a')).map((link) => ({
       label: link.textContent?.trim() || '',

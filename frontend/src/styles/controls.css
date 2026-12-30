@@ -405,12 +405,31 @@ body.table-column-resize-active * {
   height: 18px;
   border: 1px solid var(--border);
   border-radius: 999px;
-  color: var(--primary-strong);
-  background: var(--surface);
+  color: var(--muted);
+  background: transparent;
   font-size: 12px;
-  font-weight: 900;
+  font-weight: var(--weight-emphasis);
   line-height: 1;
   cursor: help;
+}
+
+.help-tip:hover,
+.help-tip:focus-visible {
+  color: var(--text);
+  border-color: var(--muted);
+}
+
+.floating-help-tip,
+.help-tip::after {
+  background: var(--overlay);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-soft);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 
 .help-tip::after {
@@ -425,12 +444,6 @@ body.table-column-resize-active * {
   transform: translate(-50%, 4px);
   padding: 9px 11px;
   border-radius: var(--radius);
-  background: var(--primary);
-  color: var(--on-primary);
-  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.45;
   white-space: normal;
   opacity: 0;
   visibility: hidden;
@@ -450,7 +463,9 @@ body.table-column-resize-active * {
   z-index: 41;
   width: 8px;
   height: 8px;
-  background: var(--primary);
+  background: var(--overlay);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   transform: translate(-50%, 4px) rotate(45deg);
   opacity: 0;
   visibility: hidden;
@@ -489,12 +504,6 @@ body.table-column-resize-active * {
   max-width: min(300px, calc(100vw - 24px));
   padding: 9px 11px;
   border-radius: var(--radius);
-  background: var(--primary);
-  color: var(--on-primary);
-  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.45;
   pointer-events: none;
   opacity: 0;
   transform: translateY(4px);
@@ -514,16 +523,19 @@ body.table-column-resize-active * {
   left: var(--tip-arrow-left, 50%);
   width: 8px;
   height: 8px;
-  background: var(--primary);
+  background: var(--overlay);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   transform: translateX(-50%) rotate(45deg);
 }
 
 .floating-help-tip[data-placement='top']::before {
-  bottom: -4px;
+  bottom: -5px;
 }
 
 .floating-help-tip[data-placement='bottom']::before {
-  top: -4px;
+  top: -5px;
+  transform: translateX(-50%) rotate(225deg);
 }
 
 .model-select-shell {

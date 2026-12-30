@@ -27,11 +27,6 @@ const formats = computed(() =>
     .map((value) => value.trim().replace(/^\./, '').toUpperCase())
     .join('、'),
 )
-const summary = computed(() =>
-  files.value.length
-    ? `${files.value.length} 个文件 · ${fileSize(files.value.reduce((size, file) => size + file.size, 0))}`
-    : '选择或拖入文件',
-)
 function assign(next: File[], message = '') {
   if (!input.value) return
   const transfer = new DataTransfer()
@@ -65,18 +60,33 @@ onMounted(() => {
 })
 </script>
 <template>
-  <div class="form-field multi-file-field ui-file-picker">
+  <div
+    class="form-field multi-file-field ui-file-picker"
+    :class="{ 'is-dragging': dragging }"
+    @dragover.prevent="dragging = true"
+    @dragleave="dragging = false"
+    @drop.prevent="drop"
+  >
     <span class="field-label">
       {{ label }}
-      <span v-if="help" class="help-tip" tabindex="0" :data-tip="help">?</span>
+      <span v-if="help" class="help-tip" tabindex="0" :aria-label="help" :data-tip="help">?</span>
     </span>
-    <div
-      class="ui-file-drop"
-      :class="{ 'is-dragging': dragging, 'has-files': files.length }"
-      @dragover.prevent="dragging = true"
-      @dragleave="dragging = false"
-      @drop.prevent="drop"
-    >
+    <div v-if="files.length" class="ui-file-list" data-file-list>
+      <div v-for="(file, index) in files" :key="fileIdentity(file)" class="ui-file-row">
+        <UiIcon name="document" :size="18" />
+        <span :title="file.name">{{ file.name }}</span>
+        <small>{{ fileSize(file.size) }}</small>
+        <UiButton
+          variant="ghost"
+          size="small"
+          :aria-label="`移除 ${file.name}`"
+          @click="assign(files.filter((_, position) => position !== index))"
+        >
+          <UiIcon name="close" :size="14" />
+        </UiButton>
+      </div>
+    </div>
+    <div class="ui-file-drop" :class="{ 'has-files': files.length }">
       <label class="ui-file-trigger">
         <input
           ref="input"
@@ -89,9 +99,11 @@ onMounted(() => {
           :aria-label="label"
           @change="select(Array.from(($event.target as HTMLInputElement).files || []))"
         />
-        <UiIcon :name="files.length ? 'document' : 'upload'" />
+        <UiIcon name="upload" :size="files.length ? 16 : 18" />
         <span class="ui-file-summary">
-          <strong>{{ summary }}</strong>
+          <strong>
+            {{ !files.length ? '选择或拖入文件' : multiple ? '继续添加文件' : '更换文件' }}
+          </strong>
           <small v-if="!files.length">
             {{
               accept === '.pdf'
@@ -106,28 +118,14 @@ onMounted(() => {
         </span>
       </label>
       <UiButton
-        v-if="files.length"
+        v-if="files.length > 1"
         size="small"
         variant="ghost"
-        :aria-label="`清除${label}`"
+        :aria-label="`清空${label}`"
         @click="assign([])"
       >
-        <UiIcon name="close" :size="16" />
+        清空全部
       </UiButton>
-    </div>
-    <div v-if="files.length" class="ui-file-list" data-file-list>
-      <div v-for="(file, index) in files" :key="fileIdentity(file)" class="ui-file-row">
-        <span :title="file.name">{{ file.name }}</span>
-        <small>{{ fileSize(file.size) }}</small>
-        <UiButton
-          variant="ghost"
-          size="small"
-          :aria-label="`移除 ${file.name}`"
-          @click="assign(files.filter((_, position) => position !== index))"
-        >
-          <UiIcon name="close" :size="14" />
-        </UiButton>
-      </div>
     </div>
     <small v-if="notice" role="status" class="ui-file-notice">{{ notice }}</small>
   </div>

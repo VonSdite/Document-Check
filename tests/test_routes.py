@@ -470,6 +470,23 @@ class AdminSettingsRouteTest(unittest.TestCase):
             finally:
                 workbook.close()
 
+    def test_navigation_version_follows_project_metadata(self):
+        import tomllib
+
+        with (Path(__file__).resolve().parents[1] / "pyproject.toml").open(
+            "rb"
+        ) as source:
+            version = tomllib.load(source)["project"]["version"]
+        for url in ("/", "/admin/tasks"):
+            with self.subTest(url=url):
+                html = BeautifulSoup(self.client.get(url).data, "html.parser")
+                self.assertEqual(
+                    html.select_one("#app-navigation .brand small").get_text(
+                        strip=True
+                    ),
+                    f"v{version}",
+                )
+
     def test_full_pages_include_local_frontend_injection(self):
         injection_path = (
             self.app.config["ROOT_DIR"] / "instance" / FRONTEND_INJECTION_FILENAME

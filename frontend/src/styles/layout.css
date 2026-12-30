@@ -570,8 +570,7 @@ tbody tr:nth-child(even) {
 .flash.error {
   border-left: 3px solid var(--danger);
 }
-.confirm-popover,
-.help-tooltip {
+.confirm-popover {
   background: var(--overlay);
   color: var(--text);
   border: 1px solid var(--border);
