@@ -36,6 +36,11 @@
     return colgroup
   }
 
+  // 局部刷新可能增加操作按钮，手动列宽也要遵循当前内容所需的最小值。
+  function columnWidth(pixels, width, total) {
+    return pixels ? `max(var(--column-min-width, 0px), ${width}px)` : `${(width / total) * 100}%`
+  }
+
   function prepareResize(table, headerCells) {
     const widths = headerCells.map((cell) => cell.getBoundingClientRect().width)
     const totalWidth = widths.reduce((total, width) => total + width, 0)
@@ -49,7 +54,7 @@
     const minimums = headerCells.map((cell, index) => minimumWidth(cell, widths[index]))
     const colgroup = resizeColgroup(table, widths.length)
     Array.from(colgroup.children).forEach((column, index) => {
-      column.style.width = pixels ? `${widths[index]}px` : `${(widths[index] / totalWidth) * 100}%`
+      column.style.width = columnWidth(pixels, widths[index], totalWidth)
     })
     table.classList.add(blockLayout ? 'table-block-resized' : 'table-columns-resized')
     return {
@@ -83,12 +88,16 @@
     )
     const rightWidth = pairWidth - leftWidth
 
-    state.columns[boundaryIndex].style.width = state.pixels
-      ? `${leftWidth}px`
-      : `${(leftWidth / state.totalWidth) * 100}%`
-    state.columns[boundaryIndex + 1].style.width = state.pixels
-      ? `${rightWidth}px`
-      : `${(rightWidth / state.totalWidth) * 100}%`
+    state.columns[boundaryIndex].style.width = columnWidth(
+      state.pixels,
+      leftWidth,
+      state.totalWidth,
+    )
+    state.columns[boundaryIndex + 1].style.width = columnWidth(
+      state.pixels,
+      rightWidth,
+      state.totalWidth,
+    )
     return { value: leftWidth, min: minLeftWidth, max: pairWidth - minRightWidth }
   }
 

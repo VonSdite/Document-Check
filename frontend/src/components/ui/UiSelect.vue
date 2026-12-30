@@ -1,4 +1,5 @@
 <script setup lang="ts">
+defineOptions({ inheritAttrs: false })
 defineProps<{
   modelValue: string
   name: string
@@ -11,6 +12,7 @@ defineEmits<{ 'update:modelValue': [value: string] }>()
 <template>
   <span class="ui-select">
     <select
+      v-bind="$attrs"
       :name="name"
       :value="modelValue"
       :required="required"

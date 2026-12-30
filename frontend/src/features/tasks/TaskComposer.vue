@@ -9,6 +9,7 @@ const form = ref<HTMLFormElement>()
 const model = ref(props.model)
 const round = ref(props.round)
 const selections = ref(props.files.map((field) => field.initialFiles))
+const independent = props.files.length === 1 && props.files[0]?.multiple
 const selectedFiles = computed(() => selections.value.flat())
 const totalSize = computed(() => selectedFiles.value.reduce((sum, file) => sum + file.size, 0))
 const uploadLimit = Number(props.attributes['data-max-upload-mb'])
@@ -94,6 +95,21 @@ onMounted(validate)
     />
     <div class="ui-composer-head">
       <h2 class="ui-composer-title">新建任务</h2>
+      <p
+        v-if="selectedFiles.length || (files.length > 1 && uploadLimit)"
+        class="ui-file-total"
+        :class="{ 'is-error': tooLarge }"
+        aria-live="polite"
+      >
+        <template v-if="selectedFiles.length">
+          已选 {{ selectedFiles.length }} 个文件 · {{ fileSize(totalSize) }}
+          <template v-if="independent && selectedFiles.length > 1 && !tooLarge">
+            · 分别生成 {{ selectedFiles.length }} 份报告
+          </template>
+        </template>
+        <template v-else-if="uploadLimit">单次上传上限 {{ uploadLimit }} MB</template>
+        <template v-if="tooLarge">，请将总大小减至 {{ uploadLimit }} MB 以下。</template>
+      </p>
       <UiButton
         variant="ghost"
         size="small"
@@ -116,9 +132,16 @@ onMounted(validate)
         v-for="(field, index) in files"
         :key="field.name"
         v-bind="field"
-        :independent="profiles !== undefined"
+        :independent="independent"
         @change="updateFiles(index, $event)"
-      />
+      >
+        <small
+          v-if="files.length === 1 && !selectedFiles.length && uploadLimit"
+          class="ui-file-limit"
+        >
+          单次上传上限 {{ uploadLimit }} MB
+        </small>
+      </UiFilePicker>
       <label class="ui-composer-model">
         {{ modelLabel }}
         <UiSelect v-model="model" name="model_id" :options="models" required />
@@ -127,21 +150,29 @@ onMounted(validate)
         检查轮数
         <UiSelect v-model="round" name="check_rounds" :options="rounds" required />
       </label>
-      <div v-if="profiles !== undefined" class="task-profile-field">
-        <label>
-          检查方案
-          <UiSelect
-            :model-value="profile"
-            name="profile_id"
-            :options="profileOptions"
-            required
-            @update:model-value="selectProfile"
-          />
-        </label>
-        <p v-if="!selectedProfile || selectedProfile.description" class="subline">
-          {{
-            selectedProfile ? selectedProfile.description : '暂无可用检查方案，请联系规则维护人员。'
-          }}
+      <div v-if="profiles !== undefined" class="form-field task-profile-field">
+        <div class="field-label">
+          <label for="task-check-profile">检查方案</label>
+          <span
+            v-if="selectedProfile?.description"
+            class="help-tip"
+            tabindex="0"
+            :aria-label="selectedProfile.description"
+            :data-tip="selectedProfile.description"
+          >
+            ?
+          </span>
+        </div>
+        <UiSelect
+          id="task-check-profile"
+          :model-value="profile"
+          name="profile_id"
+          :options="profileOptions"
+          required
+          @update:model-value="selectProfile"
+        />
+        <p v-if="!selectedProfile" class="ui-file-notice" role="status">
+          暂无可用检查方案，请联系规则维护人员。
         </p>
       </div>
     </div>
@@ -150,24 +181,14 @@ onMounted(validate)
       <a :href="modelsUrl" target="_blank" rel="noopener">模型管理</a>
       添加并启用模型。
     </p>
-    <UiCheckPicker
-      v-model="checks"
-      :options="checkOptions"
-      :label="checkLabel"
-      :help="checkHelp"
-      :readonly="profiles !== undefined"
-    />
     <div class="ui-composer-footer">
-      <p class="ui-file-total" :class="{ 'is-error': tooLarge }" aria-live="polite">
-        <template v-if="selectedFiles.length">
-          已选 {{ selectedFiles.length }} 个文件 · {{ fileSize(totalSize) }}
-          <template v-if="profiles && selectedFiles.length > 1 && !tooLarge">
-            · 分别生成 {{ selectedFiles.length }} 份报告
-          </template>
-        </template>
-        <template v-else-if="uploadLimit">单次上传上限 {{ uploadLimit }} MB</template>
-        <template v-if="tooLarge">，请将总大小减至 {{ uploadLimit }} MB 以下。</template>
-      </p>
+      <UiCheckPicker
+        v-model="checks"
+        :options="checkOptions"
+        :label="checkLabel"
+        :help="checkHelp"
+        :readonly="profiles !== undefined"
+      />
       <div class="submit-slot">
         <UiButton type="submit" variant="primary">提交检查</UiButton>
         <span class="submit-progress" data-submit-progress hidden>

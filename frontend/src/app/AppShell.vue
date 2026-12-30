@@ -1,28 +1,17 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watchEffect } from 'vue'
+import { onBeforeUnmount, ref } from 'vue'
 import { UiButton, UiIcon } from '@/components/ui'
 import type { UserProfile } from '@/api/client'
 import type { NavigationProps } from './navigation'
 import AppNavigation from './AppNavigation.vue'
 import { theme, toggleTheme } from './theme'
+import { useSidebar } from './sidebar'
 const props = defineProps<NavigationProps>()
-const collapsed = ref(false)
+const { collapsed, width, maximum, iconWidth, toggle, reset, begin, move, end, keydown } =
+  useSidebar()
 const identity = ref(props.identity)
 const avatar = ref(props.avatar)
 const version = ref(props.version)
-try {
-  collapsed.value = localStorage.getItem('document-check:sidebar-collapsed') === '1'
-} catch {
-  /* 使用默认布局。 */
-}
-function collapse() {
-  collapsed.value = !collapsed.value
-  try {
-    localStorage.setItem('document-check:sidebar-collapsed', collapsed.value ? '1' : '0')
-  } catch {
-    /* 使用当前布局。 */
-  }
-}
 function profile(event: Event) {
   const data = (event as CustomEvent<UserProfile>).detail
   if (data.subject !== props.subject || BigInt(data.version) < BigInt(version.value)) return
@@ -31,16 +20,13 @@ function profile(event: Event) {
   version.value = data.version
 }
 window.addEventListener('document-check:profile', profile)
-watchEffect(() => {
-  document.documentElement.dataset.sidebar = collapsed.value ? 'collapsed' : 'expanded'
-})
 onBeforeUnmount(() => {
   window.removeEventListener('document-check:profile', profile)
 })
 </script>
 <template>
   <a href="#main-content" class="app-skip-link">跳转到内容</a>
-  <aside class="app-sidebar">
+  <aside id="workspace-navigation" class="app-sidebar">
     <div class="app-sidebar-header">
       <a v-if="!collapsed" :href="home" class="app-brand">
         <span class="app-brand-mark"><UiIcon name="brand" :size="22" /></span>
@@ -54,7 +40,7 @@ onBeforeUnmount(() => {
         :aria-label="collapsed ? '展开侧栏' : '收起侧栏'"
         :title="collapsed ? '展开侧栏' : '收起侧栏'"
         :aria-expanded="!collapsed"
-        @click="collapse"
+        @click="toggle"
       >
         <UiIcon :name="collapsed ? 'expand' : 'collapse'" />
       </UiButton>
@@ -99,5 +85,25 @@ onBeforeUnmount(() => {
         </form>
       </div>
     </footer>
+    <div
+      class="sidebar-resizer"
+      role="separator"
+      aria-label="调整侧栏宽度"
+      aria-orientation="vertical"
+      aria-controls="workspace-navigation"
+      :aria-valuemin="iconWidth"
+      :aria-valuemax="maximum"
+      :aria-valuenow="width"
+      :aria-valuetext="collapsed ? '已收起' : `${width} 像素`"
+      title="拖动调整宽度，向左拖可收起，双击恢复默认宽度"
+      tabindex="0"
+      @pointerdown="begin"
+      @pointermove="move"
+      @pointerup="end"
+      @pointercancel="end"
+      @lostpointercapture="end"
+      @keydown="keydown"
+      @dblclick="reset"
+    ></div>
   </aside>
 </template>

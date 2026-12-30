@@ -48,7 +48,10 @@ test('上传控件合并重复选择、删除文件并提交真实任务', async
   const list = form.locator('.ui-file-list')
   await expect(drop).toContainText('继续添加文件')
   await expect(list).toContainText(first.name)
-  expect((await list.boundingBox())!.y).toBeLessThan((await drop.boundingBox())!.y)
+  const fileBounds = (await list.boundingBox())!
+  const addBounds = (await drop.boundingBox())!
+  expect(addBounds.y + addBounds.height).toBeLessThanOrEqual(fileBounds.y)
+  expect(fileBounds.height).toBeGreaterThan(addBounds.height)
   expect((await drop.boundingBox())!.height).toBeLessThanOrEqual(40)
   await expect(form.getByText('清空全部')).toHaveCount(0)
   await input.setInputFiles(second)
@@ -225,7 +228,8 @@ test('上传说明气泡跟随深浅主题，使用独立的浮层颜色', async
       return [
         css.backgroundColor,
         getComputedStyle(el, '::before').backgroundColor,
-        getComputedStyle(document.querySelector('.ui-composer-footer button')!).backgroundColor,
+        getComputedStyle(document.querySelector('.ui-composer-footer button[type=submit]')!)
+          .backgroundColor,
       ]
     })
     expect(palette[0]).toBe(palette[1])

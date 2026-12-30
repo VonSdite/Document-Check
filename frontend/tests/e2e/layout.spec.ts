@@ -339,10 +339,16 @@ test('状态选择即时筛选，批量操作按需出现并保留上传草稿',
     expect(await list.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(
       1,
     )
-    if (width === 2560)
-      expect(
-        await form.locator('.ui-file-list').evaluate((el) => el.scrollHeight - el.clientHeight),
-      ).toBeLessThanOrEqual(1)
+    const files = form.locator('.ui-file-list')
+    const fields = (await form.locator('.ui-composer-fields').boundingBox())!
+    expect((await files.boundingBox())!.width).toBeCloseTo(fields.width, 0)
+    expect(await files.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
+    if (width === 2560) {
+      const rows = await form
+        .locator('.ui-file-row')
+        .evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect().top))
+      expect(new Set(rows).size).toBe(1)
+    }
     if (width === 2560 || width === 1024)
       await page.screenshot({
         path: testInfo.outputPath('selected-' + width + '.png'),
@@ -381,4 +387,144 @@ test('收起侧栏后账户区只保留一行，问号支持键盘关闭', async
     await expect(page.getByRole('tooltip')).toHaveCount(0)
     await expect(tip).toBeFocused()
   }
+})
+
+test('侧栏可以拉宽、收起、从图标栏拉出，宽度保留且受工作区约束', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await page.goto('/')
+  const handle = page.getByRole('separator', { name: '调整侧栏宽度' })
+  const sidebar = page.locator('.app-sidebar')
+  const width = async () => (await sidebar.boundingBox())!.width
+  await expect(handle).toBeVisible()
+  const initial = await width()
+  const drag = async (to: number, cancel = false) => {
+    const box = (await handle.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, 280)
+    await page.mouse.down()
+    await page.mouse.move(to, 280, { steps: 8 })
+    if (cancel) await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect(page.locator('html')).not.toHaveClass(/sidebar-resizing/)
+  }
+  await drag(310)
+  const saved = await width()
+  expect(Math.abs(saved - 310)).toBeLessThan(2)
+  expect((await page.locator('main.page').boundingBox())!.x).toBe(saved)
+  await page.reload()
+  await expect(handle).toHaveAttribute('aria-valuenow', String(saved))
+  await page.setViewportSize({ width: 1024, height: 800 })
+  await expect.poll(width).toBeLessThanOrEqual(224)
+  await handle.click()
+  await handle.press('ArrowRight')
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await expect.poll(width).toBe(saved)
+  const handleBox = (await handle.boundingBox())!
+  await page.mouse.move(handleBox.x + 4, 240)
+  await page.mouse.down()
+  await page.mouse.move(190, 240)
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await page.mouse.up()
+  await expect(page.locator('html')).not.toHaveClass(/sidebar-resizing/)
+  expect(await width()).toBe(saved)
+  await drag(100, true)
+  expect(await width()).toBe(saved)
+  await drag(100)
+  await expect(page.locator('html')).toHaveAttribute('data-sidebar', 'collapsed')
+  expect(await width()).toBe(72)
+  await page.reload()
+  await expect(handle).toHaveAttribute('aria-valuenow', '72')
+  await handle.press('Enter')
+  expect(await width()).toBe(saved)
+  await handle.press('Home')
+  await drag(250)
+  await expect(page.locator('html')).toHaveAttribute('data-sidebar', 'expanded')
+  const expanded = await width()
+  expect(Math.abs(expanded - 250)).toBeLessThan(2)
+  await handle.press('ArrowLeft')
+  expect(await width()).toBe(expanded - 12)
+  await handle.dblclick()
+  await expect.poll(width).toBe(initial)
+  await page.setViewportSize({ width: 1920, height: 960 })
+  await page.goto('/__frontend__/admin')
+  await handle.press('Shift+ArrowLeft')
+  expect(await width()).toBe(180)
+  const brand = sidebar.locator('.app-brand strong')
+  const collapse = sidebar.getByRole('button', { name: '收起侧栏' })
+  const role = sidebar.locator('.app-identity small')
+  const theme = sidebar.getByRole('button', { name: '切换主题' })
+  await expect(role).toHaveText('超级管理员')
+  await expect(sidebar.getByRole('button', { name: '退出', exact: true })).toBeInViewport({
+    ratio: 1,
+  })
+  for (const [text, button] of [
+    [brand, collapse],
+    [role, theme],
+  ] as const) {
+    const rect = (await text.boundingBox())!
+    expect(rect.x + rect.width).toBeLessThanOrEqual((await button.boundingBox())!.x)
+    expect(await text.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  }
+  await handle.press('ArrowLeft')
+  expect(await width()).toBe(72)
+  await handle.press('ArrowRight')
+  expect(await width()).toBe(180)
+})
+
+test('上传与设置控件上下对齐，上传限额和方案说明就近展示', async ({ page }) => {
+  await page.goto('/')
+  const form = page.locator('.ui-task-composer')
+  await expect(form).toBeVisible()
+  await expect(form.locator('.ui-file-picker .ui-file-limit')).toContainText('上传上限')
+  await expect(form.locator('.ui-composer-footer')).not.toContainText('上传上限')
+  for (const width of [1280, 1440, 1920, 2560]) {
+    await page.setViewportSize({ width, height: 900 })
+    const boxes = await form.locator('.ui-file-drop, select').evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const { top, bottom } = node.getBoundingClientRect()
+        return { top, bottom }
+      }),
+    )
+    expect(boxes).toHaveLength(4)
+    for (const box of boxes) {
+      expect(Math.abs(box.top - boxes[0]!.top)).toBeLessThanOrEqual(1)
+      expect(Math.abs(box.bottom - boxes[0]!.bottom)).toBeLessThanOrEqual(1)
+    }
+  }
+  await expect(form.getByRole('combobox', { name: '检查方案', exact: true })).toBeVisible()
+  const help = form.locator('.task-profile-field .help-tip')
+  await help.focus()
+  await expect(page.getByRole('tooltip')).toHaveText((await help.getAttribute('data-tip'))!)
+})
+
+test('窄桌面两组文件满选时标签和操作同排，视频批量选择横跨表单', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1024, height: 800 })
+  const files = Array.from({ length: 5 }, (_, i) => ({
+    name: '设备' + (i + 1) + '.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('示例'),
+  }))
+  const form = page.locator('.ui-task-composer')
+  await page.goto('/consistency')
+  await page.getByRole('separator', { name: '调整侧栏宽度' }).press('End')
+  const inputs = form.locator('input[type=file]')
+  await inputs.first().setInputFiles(files)
+  await inputs.last().setInputFiles(files.slice(0, 3))
+  await expect(form.locator('.ui-file-row')).toHaveCount(8)
+  await form.screenshot({ path: testInfo.outputPath('dual-files.png') })
+  for (const control of await form.locator('.ui-file-control').all()) {
+    expect((await control.boundingBox())!.height).toBeLessThanOrEqual(22)
+    expect(await control.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await expect(control.getByRole('button', { name: /清空/ })).toBeVisible()
+  }
+  await page.goto('/videos')
+  await inputs.setInputFiles(
+    files.map((file) => ({
+      ...file,
+      name: file.name.replace('.pdf', '.mp4'),
+      mimeType: 'video/mp4',
+    })),
+  )
+  await expect(form.locator('.ui-file-row')).toHaveCount(5)
+  const fields = (await form.locator('.ui-composer-fields').boundingBox())!
+  expect((await form.locator('.ui-file-list').boundingBox())!.width).toBeCloseTo(fields.width, 0)
 })

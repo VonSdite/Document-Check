@@ -10,10 +10,7 @@
   --shadow: var(--shadow-card);
   --radius: var(--radius-control);
   --content-width: 100%;
-  --app-sidebar-width: clamp(224px, 13vw, 248px);
-}
-html[data-sidebar='collapsed'] {
-  --app-sidebar-width: 72px;
+  --app-sidebar-width: 212px;
 }
 html {
   min-width: 1024px;
@@ -102,6 +99,7 @@ h4 {
   font-weight: 400;
 }
 .app-sidebar {
+  container: sidebar / inline-size;
   position: fixed;
   inset: 0 auto 0 0;
   z-index: var(--z-header);
@@ -273,6 +271,53 @@ html[data-sidebar='collapsed'] .app-account :is(.app-avatar, .nav-avatar) {
 }
 html[data-sidebar='collapsed'] .app-nav-link {
   justify-content: center;
+}
+@container sidebar (max-width: 184px) {
+  .app-brand {
+    gap: var(--space-1);
+    padding-left: 0;
+  }
+  .app-brand strong {
+    font-size: var(--text-base);
+  }
+  .app-brand-mark {
+    width: 26px;
+    height: 28px;
+    border-radius: 7px;
+  }
+  .app-account {
+    padding-left: 0;
+    gap: var(--space-1);
+  }
+  .app-sidebar-tools .ui-button {
+    width: 26px;
+  }
+}
+.sidebar-resizer {
+  position: absolute;
+  inset: 0 -6px 0 auto;
+  width: 11px;
+  cursor: col-resize;
+}
+.sidebar-resizer:focus-visible {
+  outline: none;
+}
+.sidebar-resizer::before {
+  content: '';
+  position: absolute;
+  inset: 0 4px;
+  background: var(--primary-muted);
+  opacity: 0;
+  transition: opacity var(--motion);
+}
+.sidebar-resizer:is(:hover, :focus-visible)::before,
+.sidebar-resizing .sidebar-resizer::before {
+  opacity: 1;
+}
+.sidebar-resizing,
+.sidebar-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 .app-skip-link {
   position: fixed;

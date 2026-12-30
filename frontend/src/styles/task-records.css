@@ -209,6 +209,10 @@
 :is(.task-records, .provider-table) .task-actions .small-button.warn {
   color: var(--warning);
 }
+.task-records .task-actions form[aria-busy='true'] .small-button {
+  cursor: progress;
+  padding-inline: 0;
+}
 .final-review-queue-table .small-button {
   color: var(--link);
   border: none;
@@ -229,6 +233,7 @@
   white-space: nowrap;
 }
 .task-file-info {
+  container: file-info / inline-size;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
@@ -238,6 +243,21 @@
   width: 24px;
   height: 30px;
   color: var(--glyph);
+}
+@container file-info (max-width: 230px) {
+  .task-file-glyph {
+    display: none;
+  }
+  .task-file-info > div {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .task-file-line .task-report-link {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
 }
 .task-file-glyph:is([data-kind='docx'], [data-kind='doc']) {
   color: var(--primary-muted);

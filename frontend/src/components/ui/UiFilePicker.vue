@@ -22,6 +22,11 @@ const input = ref<HTMLInputElement>()
 const files = ref<File[]>([])
 const notice = ref('')
 const dragging = ref(false)
+const addLabel = computed(() => {
+  if (!props.multiple) return '更换文件'
+  if (props.independent) return '继续添加文件'
+  return files.value.length > 1 ? '添加' : '添加文件'
+})
 const formats = computed(() =>
   props.accept
     .split(',')
@@ -63,15 +68,67 @@ onMounted(() => {
 <template>
   <div
     class="form-field multi-file-field ui-file-picker"
-    :class="{ 'is-dragging': dragging }"
+    :class="{ 'is-dragging': dragging, 'is-batch': independent && files.length > 1 }"
     @dragover.prevent="dragging = true"
     @dragleave="dragging = false"
     @drop.prevent="drop"
   >
-    <span class="field-label">
-      {{ label }}
-      <span v-if="help" class="help-tip" tabindex="0" :aria-label="help" :data-tip="help">?</span>
-    </span>
+    <div class="ui-file-control">
+      <span class="field-label">
+        {{ label }}
+        <span v-if="help" class="help-tip" tabindex="0" :aria-label="help" :data-tip="help">?</span>
+        <small v-if="!independent && files.length > 1" class="ui-file-count">
+          ({{ files.length }})
+        </small>
+        <slot />
+      </span>
+      <div class="ui-file-drop" :class="{ 'has-files': files.length }">
+        <label class="ui-file-trigger">
+          <input
+            ref="input"
+            class="file-input"
+            :name="name"
+            type="file"
+            :accept="accept"
+            :multiple="multiple"
+            :required="required"
+            :aria-label="label"
+            @change="select(Array.from(($event.target as HTMLInputElement).files || []))"
+          />
+          <UiIcon v-if="files.length" :name="multiple ? 'plus' : 'upload'" :size="16" />
+          <UiIcon v-else name="upload" :size="17" />
+          <span v-if="files.length">{{ addLabel }}</span>
+          <span v-else class="ui-file-summary">
+            <span>
+              <strong>选择文件</strong>
+              或拖入此处
+            </span>
+            <small>
+              {{
+                independent && multiple
+                  ? '可多选，独立检查'
+                  : accept === '.pdf'
+                    ? '仅支持 PDF 文档'
+                    : limit
+                      ? `最多 ${limit} 份`
+                      : multiple
+                        ? '支持多选'
+                        : '选择 1 份'
+              }}
+            </small>
+          </span>
+        </label>
+        <UiButton
+          v-if="files.length > 1"
+          size="small"
+          variant="ghost"
+          :aria-label="`清空${label}`"
+          @click="assign([])"
+        >
+          {{ independent ? '清空全部' : '清空' }}
+        </UiButton>
+      </div>
+    </div>
     <div v-if="files.length" class="ui-file-list" data-file-list>
       <div v-for="(file, index) in files" :key="fileIdentity(file)" class="ui-file-row">
         <UiIcon name="document" :size="18" />
@@ -86,76 +143,6 @@ onMounted(() => {
           <UiIcon name="close" :size="14" />
         </UiButton>
       </div>
-    </div>
-    <div class="ui-file-drop" :class="{ 'has-files': files.length }">
-      <label class="ui-file-trigger">
-        <input
-          ref="input"
-          class="file-input"
-          :name="name"
-          type="file"
-          :accept="accept"
-          :multiple="multiple"
-          :required="required"
-          :aria-label="label"
-          @change="select(Array.from(($event.target as HTMLInputElement).files || []))"
-        />
-        <UiIcon v-if="files.length" :name="multiple ? 'plus' : 'upload'" :size="16" />
-        <svg v-else class="ui-upload-glyph" viewBox="0 0 40 40" aria-hidden="true" fill="none">
-          <rect
-            x="6"
-            y="6"
-            width="23"
-            height="29"
-            rx="4"
-            transform="rotate(-12 17 20)"
-            fill="currentColor"
-            opacity=".15"
-          />
-          <path
-            d="M16 4h9l9 9v19a4 4 0 0 1-4 4H16a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4Z"
-            fill="var(--surface)"
-            stroke="currentColor"
-            stroke-width="1.6"
-          />
-          <path
-            d="M25 5v5a3 3 0 0 0 3 3h5M23 29V18m-4 4 4-4 4 4"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-        <span v-if="files.length">{{ multiple ? '继续添加文件' : '更换文件' }}</span>
-        <span v-else class="ui-file-summary">
-          <span>
-            <strong>选择文件</strong>
-            或拖入此处
-          </span>
-          <small>
-            {{
-              independent && multiple
-                ? '可多选，每份文档独立检查'
-                : accept === '.pdf'
-                  ? '仅支持 PDF 文档'
-                  : limit
-                    ? `最多 ${limit} 份`
-                    : multiple
-                      ? '支持多选'
-                      : '选择 1 份'
-            }}
-          </small>
-        </span>
-      </label>
-      <UiButton
-        v-if="files.length > 1"
-        size="small"
-        variant="ghost"
-        :aria-label="`清空${label}`"
-        @click="assign([])"
-      >
-        清空全部
-      </UiButton>
     </div>
     <small v-if="notice" role="status" class="ui-file-notice">{{ notice }}</small>
   </div>

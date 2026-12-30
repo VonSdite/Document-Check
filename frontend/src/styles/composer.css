@@ -12,8 +12,11 @@
 }
 .ui-composer-head {
   margin-bottom: var(--space-4);
+  justify-content: flex-start;
+  flex-wrap: wrap;
 }
 .ui-composer-head .guide-trigger {
+  margin-inline-start: auto;
   padding-inline: var(--space-1);
   color: var(--muted);
   font-weight: 400;
@@ -30,7 +33,7 @@
   align-items: start;
 }
 .ui-composer-fields--rounds {
-  grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr) minmax(100px, 0.32fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .ui-composer-fields--multiple {
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -49,28 +52,51 @@
   min-width: 0;
 }
 .ui-composer-fields select {
+  height: var(--control);
   text-overflow: ellipsis;
 }
-.ui-composer-fields--rounds .ui-file-picker {
-  grid-row: span 2;
+.ui-composer-fields .field-label,
+.ui-composer-fields > label {
+  line-height: var(--space-5);
 }
-.task-profile-field {
-  grid-column: 2 / -1;
+.ui-composer-fields .field-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
 }
-.task-profile-field .subline {
-  margin: var(--space-1) 0 0;
+.task-profile-field,
+.ui-file-picker,
+.ui-file-control {
+  gap: var(--space-2);
+  grid-template-columns: minmax(0, 1fr);
+}
+.ui-file-control {
+  display: grid;
+}
+.ui-file-picker:not(.is-batch) .ui-file-control:has(.has-files) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.ui-file-picker.is-batch {
+  display: contents;
+}
+.is-batch :is(.ui-file-list, .ui-file-notice) {
+  order: 1;
+  grid-column: 1 / -1;
+}
+.ui-file-limit {
+  margin-inline-start: auto;
+}
+.ui-file-limit,
+.ui-file-count {
+  font-size: var(--text-xs);
   color: var(--muted);
-  overflow-wrap: anywhere;
+  font-weight: 400;
 }
 @container composer (min-width: 920px) {
   .ui-composer-fields--rounds {
     grid-template-columns:
       minmax(254px, 1.15fr) minmax(220px, 1.1fr) clamp(100px, 10%, 150px)
       minmax(210px, 1fr);
-  }
-  .ui-composer-fields--rounds .ui-file-picker,
-  .ui-composer-fields--rounds .task-profile-field {
-    grid-area: auto;
   }
 }
 .ui-form-alert {
@@ -88,7 +114,7 @@
 .ui-file-drop {
   display: flex;
   align-items: stretch;
-  min-height: 64px;
+  min-height: var(--control);
   border: 1px dashed color-mix(in srgb, var(--muted) 26%, var(--border));
   border-radius: var(--radius-control);
   background: var(--surface-soft);
@@ -96,9 +122,9 @@
     background var(--motion),
     border-color var(--motion);
 }
-.ui-file-drop.has-files {
-  min-height: var(--control-sm);
-  border-color: transparent;
+.ui-file-picker:not(.is-batch) .ui-file-drop.has-files {
+  min-height: var(--space-5);
+  border: 0;
   background: transparent;
 }
 .ui-file-drop:hover,
@@ -111,23 +137,31 @@
   box-shadow: var(--focus);
 }
 
+.is-batch .ui-file-drop {
+  padding-inline: var(--space-2);
+  justify-content: space-between;
+  background: transparent;
+}
 .ui-file-drop.has-files .ui-file-trigger {
   color: var(--link);
   justify-content: flex-start;
-  flex: 0 1 auto;
-  padding: var(--space-1) var(--space-2);
+  padding: 0 var(--space-1);
+  font-size: var(--text-xs);
   border-radius: var(--radius-control);
 }
-.ui-file-picker:not(.is-dragging) .ui-file-drop.has-files:hover {
+.ui-file-picker:not(.is-dragging, .is-batch) .ui-file-drop.has-files:hover {
   background: transparent;
   border-color: transparent;
 }
-.ui-file-drop.has-files .ui-file-trigger:hover {
+.ui-file-picker:not(.is-batch) .has-files .ui-file-trigger:hover {
   background: var(--selected);
 }
 .ui-file-drop .ui-button {
   align-self: center;
-  margin-left: auto;
+  min-height: var(--space-5);
+  margin-left: var(--space-1);
+  padding: 0 var(--space-1);
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .ui-file-trigger {
@@ -138,7 +172,7 @@
   gap: var(--space-2);
   flex: 1;
   min-width: 0;
-  padding: 7px 10px;
+  padding: var(--space-1) var(--space-2);
   color: var(--link);
   font-size: var(--text-sm);
   font-weight: 400;
@@ -153,14 +187,12 @@
   cursor: pointer;
   z-index: 1;
 }
-.ui-upload-glyph {
-  width: 34px;
-  height: 34px;
-  flex: none;
-}
 .ui-file-summary {
-  display: grid;
-  gap: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 var(--space-2);
   color: var(--text);
 }
 .ui-file-summary strong {
@@ -171,14 +203,11 @@
   color: var(--muted);
   font-size: var(--text-xs);
 }
-.ui-composer-fields--rounds .ui-file-drop:not(.has-files) {
-  min-height: 76px;
-}
 .ui-file-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
-  gap: var(--space-1);
-  max-height: calc(3 * var(--control-sm) + 8 * var(--space-1));
+  gap: var(--space-1) var(--space-2);
+  max-height: calc(3 * var(--control) + 2 * var(--space-1));
   scroll-snap-type: y proximity;
   scrollbar-width: thin;
   overflow: auto;
@@ -191,7 +220,8 @@
   min-width: 0;
   border-radius: var(--radius-control);
   background: var(--surface-soft);
-  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  padding: 0 var(--space-1) 0 var(--space-3);
+  min-height: var(--control);
 }
 .ui-file-row > svg {
   flex: none;
@@ -218,6 +248,9 @@
 }
 .ui-composer-footer {
   margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--divider);
+  gap: var(--space-5);
   font-size: var(--text-sm);
 }
 .ui-composer-footer .submit-slot {
@@ -236,14 +269,14 @@
 .ui-file-total {
   margin: 0;
   color: var(--muted);
+  font-size: var(--text-sm);
 }
 .ui-file-total.is-error {
   color: var(--danger);
 }
-.check-row {
-  margin-top: var(--space-4);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--divider);
+.ui-composer-footer .check-row {
+  flex: 1;
+  min-width: 0;
 }
 .check-row-title {
   justify-content: flex-start;
@@ -259,7 +292,6 @@
 }
 .check-expander {
   display: inline-flex;
-  margin-left: auto;
   align-items: center;
   gap: var(--space-1);
   padding: var(--space-1);
@@ -322,10 +354,15 @@
 .check-row--fixed .check-chip-grid {
   gap: var(--space-2) var(--space-4);
 }
-@container composer (max-width: 1199px) {
+@container composer (max-width: 1350px) {
   .check-row--fixed .check-chip-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(190px, 1.15fr);
+  }
+}
+@container composer (max-width: 840px) {
+  .check-row--fixed .check-chip-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 .check-row--fixed .check-chip .help-tip {

@@ -85,8 +85,18 @@
 .admin-task-table {
   min-width: 880px;
 }
+.task-records [data-refresh-region='task-list'] {
+  container: task-list / inline-size;
+}
 .task-table-wrap {
-  scroll-padding-right: 156px;
+  --actions-min: 110px;
+  scroll-padding-right: var(--actions-min);
+}
+.task-table-wrap:has(.task-actions > :nth-child(3)) {
+  --actions-min: var(--actions-three, 160px);
+}
+.task-table-wrap :is(th, col):last-child {
+  --column-min-width: var(--actions-min);
 }
 .task-table-wrap th:first-child {
   width: 36px;
@@ -112,12 +122,11 @@
   width: 94px;
 }
 .task-table-wrap th:last-child {
-  --column-min-width: 106px;
-  width: 106px;
+  width: var(--actions-min);
 }
-@media (min-width: 1380px) {
+@container task-list (min-width: 1100px) {
   .task-table-wrap th:last-child {
-    width: 140px;
+    width: max(140px, var(--actions-min));
   }
   .task-table-wrap th:nth-last-child(5) {
     width: 18%;
@@ -134,6 +143,28 @@
 }
 .task-table-wrap :is(td, th) {
   padding: 10px 8px;
+}
+@container task-list (max-width: 860px) {
+  .task-table-wrap {
+    --actions-three: 132px;
+  }
+  .task-table-wrap :is(th, td) {
+    padding-inline: 5px;
+  }
+  .task-table-wrap th:nth-last-child(4) {
+    width: 78px;
+  }
+  .task-table-wrap th:nth-last-child(3) {
+    --column-min-width: 108px;
+    width: 108px;
+  }
+  .task-table-wrap th:nth-last-child(2) {
+    width: 88px;
+  }
+  .task-table-wrap td.right .task-actions .small-button {
+    min-width: 36px;
+    padding-inline: 4px;
+  }
 }
 .task-file-cell,
 .task-owner-cell {
@@ -218,11 +249,13 @@
 }
 
 .task-review-cell {
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .task-review-status {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 5px;
   font-size: var(--text-sm);
@@ -283,8 +316,7 @@
 
 .task-table td.right .task-actions,
 .admin-task-table td.right .task-actions {
-  gap: 4px;
-  flex-wrap: wrap;
+  gap: var(--space-1);
   justify-content: center;
 }
 
