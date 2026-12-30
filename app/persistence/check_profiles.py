@@ -1,5 +1,6 @@
 """检查方案初始化、版本与管理。"""
 
+import sqlite3
 import uuid
 
 from app.contracts.check_profiles import DEFAULT_CHECK_PROFILE
@@ -99,43 +100,62 @@ def check_profiles(*, enabled_only=False):
     ]
 
 
-def save_check_profile(profile_id, name, description, enabled):
+def save_check_profile(
+    profile_id, name, description, enabled, *, advance_revision=True
+):
     name = " ".join(str(name).split())
     if not name or len(name) > 60 or len(description) > 500:
         raise ValueError("方案名称需为 1～60 个字符，说明最多 500 个字符。")
     db = get_db()
-    if db.execute(
-        "SELECT 1 FROM check_profiles WHERE name = ? AND id != ?", (name, profile_id)
-    ).fetchone():
-        raise ValueError("方案名称已存在。")
-    if not db.execute(
-        "SELECT 1 FROM check_profiles WHERE id = ?", (profile_id,)
-    ).fetchone():
+    try:
+        updated = db.execute(
+            """UPDATE check_profiles
+            SET name=?, description=?, enabled=?, revision=revision+?, updated_at=?
+            WHERE id=? AND (name IS NOT ? OR description IS NOT ? OR enabled IS NOT ?)""",
+            (
+                name,
+                description,
+                int(enabled),
+                int(advance_revision),
+                now_text(),
+                profile_id,
+                name,
+                description,
+                int(enabled),
+            ),
+        )
+    except sqlite3.IntegrityError as exc:
+        if exc.sqlite_errorcode != sqlite3.SQLITE_CONSTRAINT_UNIQUE:
+            raise
+        raise ValueError("方案名称已存在。") from exc
+    if (
+        not updated.rowcount
+        and not db.execute(
+            "SELECT 1 FROM check_profiles WHERE id = ?", (profile_id,)
+        ).fetchone()
+    ):
         raise ValueError("检查方案不存在。")
-    db.execute(
-        "UPDATE check_profiles SET name = ?, description = ?, enabled = ?, revision = revision + 1, updated_at = ? WHERE id = ?",
-        (name, description, int(enabled), now_text(), profile_id),
-    )
 
 
 def copy_check_profile(source_id, name):
     db = get_db()
-    source = db.execute(
-        "SELECT * FROM check_profiles WHERE id = ?", (source_id,)
-    ).fetchone()
-    if source is None:
-        raise ValueError("源方案不存在。")
     profile_id = uuid.uuid4().hex
     now = now_text()
     name = " ".join(str(name).split())
     if not name or len(name) > 60:
         raise ValueError("方案名称需为 1～60 个字符。")
-    if db.execute("SELECT 1 FROM check_profiles WHERE name = ?", (name,)).fetchone():
-        raise ValueError("方案名称已存在。")
-    db.execute(
-        "INSERT INTO check_profiles(id, name, description, template_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-        (profile_id, name, source["description"], source["template_id"], now, now),
+    inserted = db.execute(
+        """INSERT INTO check_profiles(id, name, description, template_id, created_at, updated_at)
+        SELECT ?, ?, description, template_id, ?, ? FROM check_profiles WHERE id=?
+        ON CONFLICT(name) DO NOTHING""",
+        (profile_id, name, now, now, source_id),
     )
+    if not inserted.rowcount:
+        if not db.execute(
+            "SELECT 1 FROM check_profiles WHERE id=?", (source_id,)
+        ).fetchone():
+            raise ValueError("源方案不存在。")
+        raise ValueError("方案名称已存在。")
     db.execute(
         """INSERT INTO check_profile_items(profile_id, check_item_id)
         SELECT ?, check_item_id FROM check_profile_items WHERE profile_id = ?""",

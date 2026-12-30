@@ -29,6 +29,7 @@
   <form method="post" class="stack-form" data-profile-composition>
     <input type="hidden" name="action" value="save_profile">
     <input type="hidden" name="profile_id" value="{{ selected_profile.id }}">
+    <input type="hidden" name="profile_revision" value="{{ selected_profile.revision }}">
     <input type="hidden" name="save_checks" value="1">
     <div class="settings-section-head">
       <div><h2>为方案勾选检查项</h2><p>已选 <strong data-profile-check-count>{{ selected_pool_ids|length }}</strong> 项。提交文档时执行方案中已启用的检查项。</p></div>
@@ -60,6 +61,7 @@
     <summary>复制为新方案</summary>
     <form method="post" class="form-actions">
       <input type="hidden" name="action" value="copy_profile">
+      <input type="hidden" name="profile_revision" value="{{ selected_profile.revision }}">
       <input type="hidden" name="profile_id" value="{{ selected_profile.id }}">
       <label>新方案名称<input name="name" maxlength="60" required></label>
       <button class="secondary-button" type="submit">复制方案</button>

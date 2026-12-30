@@ -54,7 +54,7 @@ def get_enabled_check_items(
         return (
             get_db()
             .execute(
-                """SELECT c.*, 1 AS profile_selected FROM check_items c
+                """SELECT c.id,c.code,c.name,c.description,1 AS default_selected,1 AS profile_selected FROM check_items c
             JOIN check_profile_items m ON m.check_item_id = c.id
             WHERE m.profile_id = ? AND c.task_type = ? AND c.enabled = 1 AND c.pool_item_id = c.id
             ORDER BY c.sort_order, c.id""",
@@ -66,7 +66,7 @@ def get_enabled_check_items(
         get_db()
         .execute(
             """
-        SELECT *
+        SELECT id,code,name,description,default_selected
         FROM check_items
         WHERE profile_id = ? AND task_type = ? AND enabled = 1
         ORDER BY sort_order ASC, id ASC
@@ -77,19 +77,20 @@ def get_enabled_check_items(
     )
 
 
+def _catalog_scope(task_type, profile_id):
+    if task_type == DOCUMENT_TASK_TYPE:
+        return "task_type = ? AND pool_item_id = id", (task_type,)
+    return "task_type = ? AND profile_id = ?", (task_type, profile_id)
+
+
 def _next_check_item_sort_order(
     db, task_type: str = DOCUMENT_TASK_TYPE, profile_id: str = "default"
 ) -> int:
-    if task_type == DOCUMENT_TASK_TYPE:
-        rows = document_check_pool(db)
-        return min((row["sort_order"] for row in rows), default=20) - 10
+    scope, params = _catalog_scope(task_type, profile_id)
     row = db.execute(
-        "SELECT MIN(sort_order) AS value FROM check_items WHERE profile_id = ? AND task_type = ?",
-        (profile_id, task_type),
+        f"SELECT COALESCE(MIN(sort_order),20) FROM check_items WHERE {scope}", params
     ).fetchone()
-    if row is None or row["value"] is None:
-        return 10
-    return int(row["value"]) - 10
+    return row[0] - 10
 
 
 def _reorder_check_items(
@@ -97,22 +98,33 @@ def _reorder_check_items(
     item_ids: list[int],
     task_type: str = DOCUMENT_TASK_TYPE,
     profile_id: str = "default",
+    *,
+    expected_ids: list[int] | None = None,
 ) -> list[int]:
-    rows = _check_items_for_task_type(db, task_type, profile_id)
-    existing_ids = [int(row["id"]) for row in rows]
-    existing_set = set(existing_ids)
-    ordered_ids = []
-    seen_ids = set()
-    for item_id in item_ids:
-        if item_id in existing_set and item_id not in seen_ids:
-            ordered_ids.append(item_id)
-            seen_ids.add(item_id)
-    ordered_ids.extend(item_id for item_id in existing_ids if item_id not in seen_ids)
-
-    updated_at = now_text()
-    for index, item_id in enumerate(ordered_ids, start=1):
+    scope, params = _catalog_scope(task_type, profile_id)
+    orders = dict(
         db.execute(
-            "UPDATE check_items SET sort_order = ?, updated_at = ? WHERE id = ?",
-            (index * 10, updated_at, item_id),
+            f"SELECT id,sort_order FROM check_items WHERE {scope} ORDER BY sort_order,id",
+            params,
         )
+    )
+    if expected_ids is not None and list(orders) != expected_ids:
+        raise RuntimeError("检查项顺序已变化，请刷新页面后重新排序。")
+    if not set(item_ids) <= orders.keys():
+        raise ValueError("排序包含其他方案或检查方式的检查项。")
+    ordered_ids = list(dict.fromkeys([*item_ids, *orders]))
+    if ordered_ids == list(orders):
+        return ordered_ids
+    ranks = list(orders.values())
+    if len(set(ranks)) != len(ranks):
+        ranks = [i * 10 for i in range(1, len(ranks) + 1)]
+    now = now_text()
+    db.executemany(
+        "UPDATE check_items SET sort_order=?,updated_at=? WHERE id=?",
+        (
+            (rank, now, item_id)
+            for item_id, rank in zip(ordered_ids, ranks)
+            if orders[item_id] != rank
+        ),
+    )
     return ordered_ids

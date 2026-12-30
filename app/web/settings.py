@@ -39,6 +39,7 @@ from app.documents.skill_packages import (
 from app.persistence.check_item_pool import (
     LOCAL_CHECK_CODES,
     profile_check_ids,
+    profile_pool_choices,
     save_profile_check_items,
 )
 from app.persistence.check_profiles import (
@@ -210,29 +211,7 @@ def register_settings_routes(app):
                     ):
                         abort(400, description="误报规则不属于当前页面或方案。")
             if action in {"save_profile", "copy_profile"}:
-                try:
-                    if action == "copy_profile":
-                        profile_id = copy_check_profile(
-                            profile_id, request.form.get("name", "")
-                        )
-                    else:
-                        if request.form.get("save_checks") == "1":
-                            save_profile_check_items(
-                                profile_id, request.form.getlist("profile_checks")
-                            )
-                        save_check_profile(
-                            profile_id,
-                            request.form.get("name", ""),
-                            request.form.get("description", "").strip(),
-                            request.form.get("enabled") == "on",
-                        )
-                    db.commit()
-                except ValueError as exc:
-                    db.rollback()
-                    flash(str(exc), "error")
-                else:
-                    flash("检查方案已保存。", "success")
-                return redirect(url_for(_rules_endpoint(), profile_id=profile_id))
+                return _save_profile(profile_id, action)
         if request.method == "POST":
             action = request.form.get("action", "concurrency")
             if rules_only and action not in rule_actions:
@@ -332,14 +311,21 @@ def register_settings_routes(app):
                         return Response("检查项顺序不能为空。", status=400)
                     flash("检查项顺序不能为空。", "error")
                     return redirect(_settings_url())
-                valid_ids = {
-                    row["id"]
-                    for row in _check_items_for_task_type(db, task_type, profile_id)
-                }
-                if not set(item_ids).issubset(valid_ids):
-                    abort(400, description="排序包含其他方案或检查方式的检查项。")
-                _reorder_check_items(db, item_ids, task_type, profile_id)
-                db.commit()
+                try:
+                    expected = (
+                        record_ids(request.form.getlist("previous_ids"))
+                        if "previous_ids" in request.form
+                        else None
+                    )
+                    with db:
+                        db.execute("BEGIN IMMEDIATE")
+                        _reorder_check_items(
+                            db, item_ids, task_type, profile_id, expected_ids=expected
+                        )
+                except ValueError as exc:
+                    abort(400, description=str(exc))
+                except RuntimeError as exc:
+                    return {"ok": False, "error": str(exc)}, 409
                 if request.headers.get("X-Requested-With") == "fetch":
                     return Response(status=204)
                 flash("检查项顺序已保存。", "success")
@@ -494,6 +480,8 @@ def register_settings_routes(app):
                 "default_check_codes": default_check_item_codes(VIDEO_TASK_TYPE),
             },
         ]
+        item_tab = rules_only and request.args.get("tab") == "items"
+        composition = rules_only and not item_tab
         check_item_groups = [
             {
                 **group,
@@ -505,7 +493,7 @@ def register_settings_routes(app):
                 ],
             }
             for group in check_item_groups
-            if group["task_type"] in allowed_task_types
+            if not composition and group["task_type"] in allowed_task_types
         ]
         (
             report_suppression_keyword,
@@ -524,11 +512,11 @@ def register_settings_routes(app):
         return render_template(
             "admin_rules.html" if rules_only else "admin_settings.html",
             can_analyze_rules=is_superadmin(),
-            profiles=check_profiles() if rules_only else [],
+            profiles=check_profiles() if composition else [],
             selected_profile=dict(profile) if profile else {},
-            pool_items=check_item_groups[0]["items"] if rules_only else [],
-            selected_pool_ids=profile_check_ids(profile_id) if rules_only else set(),
-            rules_tab="items" if request.args.get("tab") == "items" else "profiles",
+            pool_items=profile_pool_choices() if composition else [],
+            selected_pool_ids=profile_check_ids(profile_id) if composition else set(),
+            rules_tab="items" if item_tab else "profiles",
             rules_only=rules_only,
             active_nav="rules" if rules_only else "settings",
             check_item_groups=check_item_groups,
@@ -540,6 +528,42 @@ def register_settings_routes(app):
             report_suppression_task_type=report_suppression_task_type,
             report_suppression_task_types=suppression_task_types,
         )
+
+
+def _save_profile(profile_id, action):
+    db = get_db()
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if "profile_revision" in request.form:
+                expected = record_id(request.form["profile_revision"])
+                if not db.execute(
+                    "SELECT 1 FROM check_profiles WHERE id=? AND revision=?",
+                    (profile_id, expected),
+                ).fetchone():
+                    raise ValueError("方案或检查项已被更新，请核对最新版本后再保存。")
+            if action == "copy_profile":
+                profile_id = copy_check_profile(
+                    profile_id, request.form.get("name", "")
+                )
+            else:
+                changed = request.form.get(
+                    "save_checks"
+                ) == "1" and save_profile_check_items(
+                    profile_id, request.form.getlist("profile_checks")
+                )
+                save_check_profile(
+                    profile_id,
+                    request.form.get("name", ""),
+                    request.form.get("description", "").strip(),
+                    request.form.get("enabled") == "on",
+                    advance_revision=not changed,
+                )
+    except ValueError as exc:
+        flash(str(exc), "error")
+    else:
+        flash("检查方案已保存。", "success")
+    return redirect(url_for(_rules_endpoint(), profile_id=profile_id))
 
 
 def _report_suppression_task_types() -> dict[str, str]:

@@ -2,6 +2,7 @@
 
 import json
 
+from app.contracts.records import record_ids
 from app.contracts.task_types import DOCUMENT_TASK_TYPE
 from app.persistence.connection import get_db, now_text
 
@@ -132,26 +133,49 @@ def profile_check_ids(profile_id):
     }
 
 
-def save_profile_check_items(profile_id, values):
+def profile_pool_choices():
+    return (
+        get_db()
+        .execute(
+            """SELECT id, name, description, enabled, check_method FROM check_items
+        WHERE task_type = ? AND pool_item_id = id ORDER BY sort_order, id""",
+            (DOCUMENT_TASK_TYPE,),
+        )
+        .fetchall()
+    )
+
+
+def save_profile_check_items(profile_id, values) -> bool:
     db = get_db()
     try:
-        ids = {int(value) for value in values}
+        ids = set(record_ids(values))
     except (TypeError, ValueError) as exc:
         raise ValueError("请选择检查项池中的检查项。") from exc
-    valid = {row["id"] for row in document_check_pool(db)}
+    valid = {
+        row[0]
+        for row in db.execute(
+            "SELECT id FROM check_items WHERE task_type = ? AND pool_item_id=id",
+            (DOCUMENT_TASK_TYPE,),
+        )
+    }
     if not ids <= valid:
         raise ValueError("包含无效或已删除的检查项，请刷新页面后重试。")
-    if ids == profile_check_ids(profile_id):
-        return
-    db.execute("DELETE FROM check_profile_items WHERE profile_id = ?", (profile_id,))
+    previous = profile_check_ids(profile_id)
+    if previous == ids:
+        return False
+    db.executemany(
+        "DELETE FROM check_profile_items WHERE profile_id = ? AND check_item_id = ?",
+        [(profile_id, item_id) for item_id in previous - ids],
+    )
     db.executemany(
         "INSERT INTO check_profile_items(profile_id, check_item_id) VALUES (?, ?)",
-        [(profile_id, item_id) for item_id in sorted(ids)],
+        [(profile_id, item_id) for item_id in sorted(ids - previous)],
     )
     db.execute(
         "UPDATE check_profiles SET revision = revision + 1, updated_at = ? WHERE id = ?",
         (now_text(), profile_id),
     )
+    return True
 
 
 def task_check_code_aliases(task, *, cache=None):
