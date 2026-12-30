@@ -2,7 +2,6 @@
 
 import io
 import json
-import tempfile
 import time
 import tracemalloc
 from pathlib import Path
@@ -15,6 +14,7 @@ from app.persistence.schema import init_db
 from app.reporting.constants import REPORT_ACCEPTANCE_LABEL, REPORT_EXPORT_SHEET_NAME
 from app.reporting.excel import _load_report_excel_reviews, build_report_workbook
 from app.web.task_queries import load_task
+from scripts.benchmark_workspace import benchmark_workspace
 
 
 def measure(db, callback):
@@ -118,7 +118,7 @@ def benchmark():
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="documentcheck-reports-") as root:
+    with benchmark_workspace("reports") as root:
         app = Flask(__name__)
         app.config["DATABASE"] = str(Path(root) / "test.sqlite3")
         app.teardown_appcontext(close_db)

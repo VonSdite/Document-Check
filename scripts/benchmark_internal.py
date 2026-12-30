@@ -3,13 +3,12 @@
 import argparse
 import concurrent.futures
 import json
-import os
+import math
 import re
 import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from contextlib import contextmanager
@@ -22,10 +21,12 @@ import requests
 import yaml
 from flask import Flask
 
-from app.infrastructure.config import DEFAULT_WEB_WORKERS
-from app.persistence.connection import get_db
+from app.infrastructure.config import DEFAULT_WEB_THREADS, DEFAULT_WEB_WORKERS
+from app.infrastructure.subprocesses import python_module_command
+from app.persistence.connection import close_db, get_db
 from app.persistence.schema import init_db
 from app.reporting.suppression import _empty_report_suppression_version
+from scripts.benchmark_workspace import benchmark_workspace
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -69,6 +70,7 @@ def prepare_database(
     instance.mkdir()
     app = Flask(__name__)
     app.config["DATABASE"] = str(instance / "document_check.sqlite3")
+    app.teardown_appcontext(close_db)
     with app.app_context():
         init_db()
         db = get_db()
@@ -113,14 +115,36 @@ def prepare_database(
         db.commit()
 
 
+def _started_workers(root):
+    log = root / "instance/logs/app.log"
+    if not log.is_file():
+        return 0
+    return log.read_text(encoding="utf-8", errors="replace").count(
+        "Started server process ["
+    )
+
+
+def _responding_workers(root):
+    workers = set()
+    for log in (root / "instance/logs").glob("access.log*"):
+        with log.open(encoding="utf-8", errors="replace") as entries:
+            for line in entries:
+                match = re.search(r'\bpid=(\d+) .*"event":"request_end"', line)
+                if match:
+                    workers.add(match[1])
+    return len(workers)
+
+
 def benchmark(args) -> dict:
     if (
         min(args.tasks, args.users, args.requests, args.concurrency) < 1
         or args.tasks < args.users
     ):
         raise ValueError("任务、用户、请求和并发数为正整数，任务数应覆盖全部用户")
+    if min(args.web_workers, args.web_threads) < 1:
+        raise ValueError("Web 进程数和每进程线程数均为正整数")
     with (
-        tempfile.TemporaryDirectory(prefix="documentcheck-benchmark-") as temporary,
+        benchmark_workspace("internal") as temporary,
         userinfo_server(args.users) as userinfo_url,
     ):
         root = Path(temporary)
@@ -146,8 +170,8 @@ def benchmark(args) -> dict:
             "server": {
                 "host": "127.0.0.1",
                 "port": port,
-                "web_workers": DEFAULT_WEB_WORKERS,
-                "web_threads": 16,
+                "web_workers": args.web_workers,
+                "web_threads": args.web_threads,
             },
             "worker": {"max_task_processes": 4},
             "auth": {
@@ -163,20 +187,17 @@ def benchmark(args) -> dict:
         sessions = []
         local = threading.local()
         with (root / "server-output.log").open("w", encoding="utf-8") as output:
-            environment = {
-                key: value
-                for key, value in os.environ.items()
-                if key not in {"HOST", "PORT"}
-            }
-            environment["DOCUMENTCHECK_ROOT_DIR"] = str(root)
-            environment["PYTHONIOENCODING"] = "utf-8"
+            command, environment = python_module_command("run", root_dir=root)
+            for key in ("HOST", "PORT", "PYTHONPATH"):
+                environment.pop(key, None)
             process = subprocess.Popen(
-                [sys.executable, str(root / "run.py")],
+                command,
                 cwd=root,
                 env=environment,
                 stdout=output,
                 stderr=subprocess.STDOUT,
-                start_new_session=True,
+                start_new_session=sys.platform != "win32",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             try:
                 with requests.Session() as probe:
@@ -191,7 +212,10 @@ def benchmark(args) -> dict:
                             )
                         try:
                             response = probe.get(base_url + "/health/ready", timeout=1)
-                            if response.status_code == 200:
+                            if response.status_code == 200 and (
+                                args.web_workers == 1
+                                or _started_workers(root) >= args.web_workers
+                            ):
                                 break
                         except requests.RequestException:
                             pass
@@ -204,7 +228,9 @@ def benchmark(args) -> dict:
                         local.session = requests.Session()
                         local.session.trust_env = False
                         sessions.append(local.session)
-                    user = index % args.users
+                    # 各轮轮换列表请求的用户，保持同一轮内每个用户出现一次。
+                    offset = index // args.users if args.users % 5 == 0 else 0
+                    user = (index + offset) % args.users
                     first_id = user + 1
                     polling = index % 5 != 0
                     path = (
@@ -247,7 +273,8 @@ def benchmark(args) -> dict:
                 ) as executor:
                     warmup_results = list(executor.map(request_one, range(args.users)))
                     if any(error for _, error in warmup_results):
-                        raise RuntimeError("预热请求失败")
+                        details = next(error for _, error in warmup_results if error)
+                        raise RuntimeError(f"预热请求失败，{details}")
                     start = time.perf_counter()
                     results = list(executor.map(request_one, range(args.requests)))
                 elapsed = time.perf_counter() - start
@@ -255,13 +282,9 @@ def benchmark(args) -> dict:
                 errors = [error for _, error in results if error]
 
                 def percentile(fraction):
-                    return round(
-                        latencies[
-                            min(len(latencies) - 1, int(len(latencies) * fraction))
-                        ],
-                        2,
-                    )
+                    return round(latencies[math.ceil(len(latencies) * fraction) - 1], 2)
 
+                listing = math.ceil(args.requests / 5)
                 return {
                     "tasks": args.tasks,
                     "metadata_chars_per_task": args.metadata_chars,
@@ -270,10 +293,18 @@ def benchmark(args) -> dict:
                     "requests": args.requests,
                     "concurrency": args.concurrency,
                     "web_server": "uvicorn",
-                    "web_workers": DEFAULT_WEB_WORKERS,
-                    "web_threads_per_worker": 16,
-                    "status_requests_percent": 80,
-                    "task_list_requests_percent": 20,
+                    "web_workers": args.web_workers,
+                    "web_threads_per_worker": args.web_threads,
+                    "responding_web_workers": _responding_workers(root),
+                    "worker_restarts": max(
+                        0, _started_workers(root) - args.web_workers
+                    ),
+                    "status_requests_percent": round(
+                        100 * (args.requests - listing) / args.requests, 2
+                    ),
+                    "task_list_requests_percent": round(
+                        100 * listing / args.requests, 2
+                    ),
                     "errors": len(errors),
                     "error_samples": errors[:5],
                     "elapsed_seconds": round(elapsed, 3),
@@ -298,7 +329,10 @@ def benchmark(args) -> dict:
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait(timeout=5)
-                _, alive = psutil.wait_procs(children, timeout=20)
+                # Windows 终止父进程后，工作进程仍可能持有独立的监听句柄。
+                _, alive = psutil.wait_procs(
+                    children, timeout=3 if sys.platform == "win32" else 20
+                )
                 for child in alive:
                     try:
                         child.kill()
@@ -315,13 +349,15 @@ def main():
     parser.add_argument("--concurrency", type=int, default=100)
     parser.add_argument("--metadata-chars", type=int, default=0)
     parser.add_argument("--report-chars", type=int, default=0)
+    parser.add_argument("--web-workers", type=int, default=DEFAULT_WEB_WORKERS)
+    parser.add_argument("--web-threads", type=int, default=DEFAULT_WEB_THREADS)
     parser.add_argument("--source-root", type=Path, default=PROJECT_ROOT)
     args = parser.parse_args()
     if min(args.metadata_chars, args.report_chars) < 0:
         parser.error("元数据和报告字符数为非负整数")
     result = benchmark(args)
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 1 if result["errors"] else 0
+    return 1 if result["errors"] or result["worker_restarts"] else 0
 
 
 if __name__ == "__main__":

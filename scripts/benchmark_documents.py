@@ -4,12 +4,13 @@ import argparse
 import hashlib
 import json
 import sys
-import tempfile
 import time
 from pathlib import Path
 
 import fitz
 from openpyxl import Workbook
+
+from scripts.benchmark_workspace import benchmark_workspace
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,6 +27,17 @@ def create_documents(root: Path):
             ).hyperlink = f"https://example.invalid/{row}/{column}"
     workbook.save(root / "wide.xlsx")
     workbook.close()
+
+    workbook = Workbook()
+    sheet = workbook.active
+    for row in range(1, 201):
+        sheet.cell(row, 1, f"row {row}")
+        cell = sheet.cell(row, 16384, "末尾")
+        if row % 4 == 0:
+            cell.hyperlink = f"https://example.invalid/book/{row}"
+    workbook.save(root / "sparse.xlsx")
+    workbook.close()
+
     with fitz.open() as document:
         for _ in range(3):
             page = document.new_page(width=1000, height=1000)
@@ -52,12 +64,14 @@ def main():
     from app.documents.extraction import extract_document
 
     results = {}
-    with tempfile.TemporaryDirectory(
-        prefix="documentcheck-doc-benchmark-"
-    ) as directory:
+    with benchmark_workspace("documents") as directory:
         root = Path(directory)
         create_documents(root)
-        for filename, file_type in (("wide.xlsx", "xlsx"), ("tables.pdf", "pdf")):
+        for filename, file_type in (
+            ("wide.xlsx", "xlsx"),
+            ("sparse.xlsx", "xlsx"),
+            ("tables.pdf", "pdf"),
+        ):
             started = time.perf_counter()
             text, links = extract_document(root / filename, file_type)
             elapsed = time.perf_counter() - started
