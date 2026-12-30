@@ -31,7 +31,13 @@ class ReportDescription:
     def _matcher(self):
         return SequenceMatcher(None, "", self.text)
 
-    def similarity(self, other: "ReportDescription", *, minimum: float = 0.0) -> float:
+    def similarity(
+        self,
+        other: "ReportDescription",
+        *,
+        minimum: float = 0.0,
+        ordered_only: bool = False,
+    ) -> float:
         if not self.text or not other.text:
             return 0.0
         if self.text == other.text:
@@ -41,10 +47,11 @@ class ReportDescription:
             return 0.95
         if len(shorter) < 4:
             return 0.0
-        score = max(
-            _report_description_dice(self.characters, other.characters) * 0.9,
-            _report_description_dice(self.bigrams, other.bigrams),
-        )
+        score = _report_description_dice(self.bigrams, other.bigrams)
+        if not ordered_only:
+            score = max(
+                score, _report_description_dice(self.characters, other.characters) * 0.9
+            )
         # 序列相似度的上界只用于排除无法改善当前最佳结果的候选。
         bound = max(score, minimum)
         if 2 * len(shorter) / (len(shorter) + len(longer)) <= bound:

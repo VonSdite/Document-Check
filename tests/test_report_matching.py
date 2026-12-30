@@ -101,3 +101,48 @@ class ReportMatchingTest(unittest.TestCase):
         self.assertFalse(visible)
         self.assertEqual(hidden[0]["suppression_rule_id"], 2)
         self.assertEqual(hidden[0]["suppression_similarity"], 1)
+
+    def test_shared_characters_and_different_parameters_cannot_hide_distinct_findings(
+        self,
+    ):
+        pairs = (
+            ("存在配置异常需要删除", "删除要需常异置配在存"),
+            ("电源电压从12V改为48V", "电源电压从48V改为12V"),
+            ("电流参数应设置为 10 mA", "电流参数应设置为 10 MA"),
+            ("温度下限应设置为 -15℃", "温度下限应设置为 15℃"),
+            ("响应时间应小于等于 ≤10ms", "响应时间应小于等于 ≥10ms"),
+            (
+                "文档中出现常见错误或不推荐用法“术语甲”，共 2 处。",
+                "文档中出现常见错误或不推荐用法“术语乙”，共 2 处。",
+            ),
+        )
+        for source, description in pairs:
+            with self.subTest(description=description):
+                visible, hidden = _apply_report_suppression(
+                    [{"description": description}],
+                    [{"description": source, "id": 1, "reason": "测试"}],
+                )
+                self.assertEqual(hidden, [])
+                self.assertEqual(len(visible), 1)
+
+    def test_compatible_rule_can_still_match_after_different_parameter_and_different_count(
+        self,
+    ):
+        rules = [
+            {"id": 1, "reason": "测试", "description": "温度下限应设置为 -15℃"},
+            {"id": 2, "reason": "测试", "description": "温度下限应设置为 15℃"},
+            {
+                "id": 3,
+                "reason": "测试",
+                "description": "文档中出现常见错误或不推荐用法“术语甲”，共 2 处。",
+            },
+        ]
+        visible, hidden = _apply_report_suppression(
+            [
+                {"description": "温度下限应设置为 15℃。"},
+                {"description": "文档中出现常见错误或不推荐用法“术语甲”，共 12 处。"},
+            ],
+            rules,
+        )
+        self.assertEqual(visible, [])
+        self.assertEqual([item["suppression_rule_id"] for item in hidden], [2, 3])

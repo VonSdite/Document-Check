@@ -4,7 +4,7 @@
       <h2 class="title-with-help">误报忽略规则
         <button class="help-tip" type="button" aria-label="误报忽略规则说明" data-tip="初审不认可且终审确认初审后，条目进入误报库，保留原因、说明和两级审核依据。所有不认可原因均可入库。启用后，同检查功能、同检查项下问题描述相似的条目会折叠到已忽略误报中，不参与主统计；单文档规则按方案生效。">?</button>
       </h2>
-      <p>{% if rules_only and report_suppression_task_types|length > 1 %}管理五类检查功能的误报规则，单文档仅展示当前方案的规则。{% elif rules_only %}管理当前单文档方案的误报规则。{% else %}管理多文档对照、跨语种、图片和视频的误报规则。{% endif %}候选规则经有效终审确认后可启用，在相同检查方式和检查项内过滤描述相似度达到 56% 的条目。</p>
+      <p>{% if rules_only and report_suppression_task_types|length > 1 %}管理五类检查功能的误报规则，单文档仅展示当前方案的规则。{% elif rules_only %}管理当前单文档方案的误报规则。{% else %}管理多文档对照、跨语种、图片和视频的误报规则。{% endif %}候选规则经有效终审确认后可启用，在同一检查方式、检查项内过滤描述相似度达到 56% 的条目。明确参数或引用术语有差异时保留在主报告。</p>
     </div>
   </div>
   {% if can_analyze_rules %}

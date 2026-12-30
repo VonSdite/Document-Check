@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import re
+import unicodedata
 from contextlib import contextmanager
 
 from app.contracts.records import json_object
@@ -68,7 +70,7 @@ def _report_suppression_versions(task_types: set[str]) -> dict[str, str]:
     for row in rows:
         signature = hashlib.sha256(row["membership"].encode("utf-8")).hexdigest()
         versions[str(row["task_type"])] = (
-            f"{REPORT_STATS_PREPARATION_VERSION}|{signature}"
+            f"{REPORT_STATS_PREPARATION_VERSION}|ordered:{signature}"
         )
     return versions
 
@@ -112,6 +114,34 @@ def _enabled_report_suppression_rules(
     return rules
 
 
+_UNIT = r"(?:°[CF]|[a-zA-ZµμΩ%]+)(?:/[a-zA-Z]+)?"
+_MEASUREMENT = re.compile(
+    rf"(?<![.\da-zA-Z])(?:"
+    rf"(?:[<>]=?|[=≤≥≠±+-])\s*\d+(?:\.\d+)?(?:\s*{_UNIT})?"
+    rf"|\d+(?:\.\d+)?\s*{_UNIT})"
+)
+_QUOTED = re.compile(r'[“"‘\x60]([^”"’\x60\r\n]{1,100})[”"’\x60]')
+
+
+class _RuleDescription(ReportDescription):
+    def __init__(self, value):
+        super().__init__(value)
+        raw = unicodedata.normalize("NFKC", str(value or "")).replace("−", "-")
+        self.parameters = tuple(
+            re.sub(r"\s+", "", match[0]) for match in _MEASUREMENT.finditer(raw)
+        )
+        self.terms = tuple(quoted.strip() for quoted in _QUOTED.findall(raw))
+        self.key = (self.text, self.parameters, self.terms)
+
+    def compatible(self, other):
+        # 参数保留符号、单位大小写和先后顺序，带引号的术语逐项核对。
+        return (
+            not self.parameters
+            or not other.parameters
+            or self.parameters == other.parameters
+        ) and (not self.terms or not other.terms or self.terms == other.terms)
+
+
 def _apply_report_suppression(
     report_items: list[dict], rules: list[dict]
 ) -> tuple[list[dict], list[dict]]:
@@ -121,9 +151,9 @@ def _apply_report_suppression(
     # 每批规则只构造一次索引，同分时保留排在前面的规则。
     by_description = {}
     for rule in rules:
-        description = ReportDescription(rule.get("description"))
+        description = _RuleDescription(rule.get("description"))
         if description.text:
-            by_description.setdefault(description.text, (rule, description))
+            by_description.setdefault(description.key, (rule, description))
 
     visible_items = []
     suppressed_items = []
@@ -141,18 +171,22 @@ def _apply_report_suppression(
 
 
 def _matching_report_suppression_rule(
-    item: dict, by_description: dict[str, tuple[dict, ReportDescription]]
+    item: dict, by_description: dict[tuple, tuple[dict, _RuleDescription]]
 ) -> tuple[dict | None, float]:
-    description = ReportDescription(_report_suppression_description(item))
+    description = _RuleDescription(_report_suppression_description(item))
     if not description.text:
         return None, 0.0
-    exact = by_description.get(description.text)
+    exact = by_description.get(description.key)
     if exact is not None:
         return exact[0], 1.0
     best_rule = None
     best_similarity = 0.0
     for rule, candidate in by_description.values():
-        similarity = description.similarity(candidate, minimum=best_similarity)
+        if not description.compatible(candidate):
+            continue
+        similarity = description.similarity(
+            candidate, minimum=best_similarity, ordered_only=True
+        )
         if similarity > best_similarity:
             best_rule = rule
             best_similarity = similarity
