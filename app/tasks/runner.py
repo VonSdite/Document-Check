@@ -662,6 +662,7 @@ def _run_check_items_concurrently(
                         scope.hyperlinks(links) if scope else links,
                         issue_limit=issue_output_limit,
                         network=outbound_network_config(),
+                        cancel_event=item_cancel_event,
                     )
                     content = format_hyperlink_report(structured_report)
                 elif executor_code == DOCUMENT_RELEASE_CHECK_CODE:

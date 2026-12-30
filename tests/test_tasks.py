@@ -3060,7 +3060,12 @@ class TaskExecutionTest(unittest.TestCase):
         )
 
         def fake_extract_images(
-            _document_path, _file_type, output_dir, *, source_filename=""
+            _document_path,
+            _file_type,
+            output_dir,
+            *,
+            source_filename="",
+            cancel_event=None,
         ):
             output_dir.mkdir(parents=True, exist_ok=True)
             image_path = output_dir / "0001_page001-image001.png"
@@ -3154,7 +3159,12 @@ class TaskExecutionTest(unittest.TestCase):
         )
 
         def fake_extract_video_frames(
-            _video_path, output_dir, *, source_filename="", max_frames=16
+            _video_path,
+            output_dir,
+            *,
+            source_filename="",
+            max_frames=16,
+            cancel_event=None,
         ):
             output_dir.mkdir(parents=True, exist_ok=True)
             frame_path = output_dir / "0001_t000001000.jpg"

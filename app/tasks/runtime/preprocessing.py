@@ -52,7 +52,9 @@ def _prepare_task_inputs(
             app, db, task, claim_token, cancel_event=cancel_event
         )
     if task_type == VIDEO_TASK_TYPE:
-        return _prepare_video_task_inputs(app, db, task, claim_token)
+        return _prepare_video_task_inputs(
+            app, db, task, claim_token, cancel_event=cancel_event
+        )
     if task_type in {CONSISTENCY_TASK_TYPE, LANGUAGE_CONSISTENCY_TASK_TYPE}:
         return _prepare_consistency_task_inputs(
             app, db, task, task_type, claim_token, cancel_event=cancel_event
@@ -167,7 +169,10 @@ def _prepare_image_task_inputs(
                 task["file_type"],
                 output_dir,
                 source_filename=task["original_filename"],
+                cancel_event=cancel_event,
             )
+        except DocumentReadCanceled:
+            raise
         except DocumentReadError as exc:
             images = []
             image_error = str(exc)
@@ -191,7 +196,9 @@ def _prepare_image_task_inputs(
                 ),
             ),
             candidate_pages=candidate_pages,
+            cancel_event=cancel_event,
         )
+        check_extraction_canceled(cancel_event)
         if not images and not page_images:
             raise RuntimeError("未能从 PDF 中生成可检查页面截图或提取到可检查图片")
 
@@ -228,7 +235,7 @@ def _prepare_image_task_inputs(
 
 
 def _prepare_video_task_inputs(
-    app, db, task, claim_token: str | None
+    app, db, task, claim_token: str | None, *, cancel_event=None
 ) -> tuple[str, dict]:
     document_meta = json_object(row_value(task, "document_meta_json"))
     frames = image_items_from_meta(document_meta, "frames")
@@ -257,7 +264,9 @@ def _prepare_video_task_inputs(
             upload_path,
             output_dir,
             source_filename=task["original_filename"],
+            cancel_event=cancel_event,
         )
+        check_extraction_canceled(cancel_event)
         if frame_selection.get("fallback_frame_count") or frame_selection.get(
             "skipped_frame_count"
         ):

@@ -12,7 +12,7 @@ from zipfile import BadZipFile, ZipFile
 from bs4 import BeautifulSoup
 from pypdf import PdfReader
 
-from app.documents.extraction.common import DocumentReadError
+from app.documents.extraction.common import DocumentReadError, check_extraction_canceled
 
 SUPPORTED_IMAGE_TYPES = {"png", "jpg", "jpeg", "webp", "gif", "bmp"}
 DEFAULT_PDF_PAGE_IMAGE_MAX_PAGES = 120
@@ -36,21 +36,31 @@ def extract_images(
     output_dir: Path,
     *,
     source_filename: str = "",
+    cancel_event=None,
 ) -> list[dict]:
+    check_extraction_canceled(cancel_event)
     output_dir.mkdir(parents=True, exist_ok=True)
     file_type = str(file_type or "").lower()
     source_name = Path(str(source_filename or document_path.name)).name
     try:
         if file_type == "docx":
-            return _extract_docx_images(document_path, output_dir, source_name)
+            return _extract_docx_images(
+                document_path, output_dir, source_name, cancel_event=cancel_event
+            )
         if file_type == "pdf":
-            return _extract_pdf_images(document_path, output_dir, source_name)
+            return _extract_pdf_images(
+                document_path, output_dir, source_name, cancel_event=cancel_event
+            )
         if file_type in {"xlsx", "xlsm"}:
-            return _extract_xlsx_images(document_path, output_dir, source_name)
+            return _extract_xlsx_images(
+                document_path, output_dir, source_name, cancel_event=cancel_event
+            )
         if file_type == "html":
-            return _extract_html_images(document_path, output_dir, source_name)
+            return _extract_html_images(
+                document_path, output_dir, source_name, cancel_event=cancel_event
+            )
         return []
-    except ImageExtractionError:
+    except DocumentReadError:
         raise
     except Exception as exc:
         raise ImageExtractionError(str(exc)) from exc
@@ -63,7 +73,9 @@ def render_pdf_page_images(
     source_filename: str = "",
     max_pages: int = DEFAULT_PDF_PAGE_IMAGE_MAX_PAGES,
     candidate_pages: list[int] | set[int] | None = None,
+    cancel_event=None,
 ) -> tuple[list[dict], dict]:
+    check_extraction_canceled(cancel_event)
     output_dir.mkdir(parents=True, exist_ok=True)
     source_name = Path(str(source_filename or document_path.name)).name
     try:
@@ -84,11 +96,13 @@ def render_pdf_page_images(
             for sequence, page_number in enumerate(
                 selection["selected_pages"], start=1
             ):
+                check_extraction_canceled(cancel_event)
                 page = document.load_page(page_number - 1)
                 pixmap = page.get_pixmap(
                     matrix=fitz.Matrix(PDF_PAGE_IMAGE_SCALE, PDF_PAGE_IMAGE_SCALE),
                     alpha=False,
                 )
+                check_extraction_canceled(cancel_event)
                 data = pixmap.tobytes("png")
                 position = f"page{page_number:03d}-screenshot"
                 record = _write_image_record(
@@ -105,7 +119,7 @@ def render_pdf_page_images(
                 record["has_vector"] = _has_vector_content(page)
                 records.append(record)
             return records, selection
-    except ImageExtractionError:
+    except DocumentReadError:
         raise
     except Exception as exc:
         raise ImageExtractionError(f"PDF 页面截图渲染失败：{exc}") from exc
@@ -332,7 +346,9 @@ def image_to_data_url(path: Path, mime_type: str) -> str:
     return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
 
 
-def _extract_docx_images(path: Path, output_dir: Path, source_name: str) -> list[dict]:
+def _extract_docx_images(
+    path: Path, output_dir: Path, source_name: str, *, cancel_event=None
+) -> list[dict]:
     try:
         with ZipFile(path) as archive:
             archive_names = set(archive.namelist())
@@ -347,12 +363,14 @@ def _extract_docx_images(path: Path, output_dir: Path, source_name: str) -> list
                 )
             )
             for part_name in part_names:
+                check_extraction_canceled(cancel_event)
                 if part_name not in archive_names:
                     continue
                 rels = _zip_relationships(archive, part_name, archive_names)
                 part_label = _docx_part_label(part_name)
                 root = ET.fromstring(archive.read(part_name))
                 for rel_id, position in _docx_image_refs(root, rels, part_label):
+                    check_extraction_canceled(cancel_event)
                     media_path = rels.get(rel_id)
                     if not media_path:
                         continue
@@ -563,7 +581,9 @@ def _image_relation_ids(element: ET.Element) -> list[str]:
     return ids
 
 
-def _extract_xlsx_images(path: Path, output_dir: Path, source_name: str) -> list[dict]:
+def _extract_xlsx_images(
+    path: Path, output_dir: Path, source_name: str, *, cancel_event=None
+) -> list[dict]:
     try:
         with ZipFile(path) as archive:
             archive_names = set(archive.namelist())
@@ -588,12 +608,14 @@ def _extract_xlsx_images(path: Path, output_dir: Path, source_name: str) -> list
                     if target.startswith("xl/drawings/") and target in archive_names
                 ]
                 for drawing_part in drawing_parts:
+                    check_extraction_canceled(cancel_event)
                     drawing_rels = _zip_relationships(
                         archive, drawing_part, archive_names
                     )
                     drawing_root = ET.fromstring(archive.read(drawing_part))
                     image_index = 0
                     for anchor in _drawing_anchors(drawing_root):
+                        check_extraction_canceled(cancel_event)
                         rel_id = _first_image_rel_id(anchor)
                         media_path = drawing_rels.get(rel_id or "")
                         if not media_path:
@@ -678,14 +700,18 @@ def _xlsx_anchor_position(
     return f"{sheet_part}-image{image_index:03d}"
 
 
-def _extract_pdf_images(path: Path, output_dir: Path, source_name: str) -> list[dict]:
+def _extract_pdf_images(
+    path: Path, output_dir: Path, source_name: str, *, cancel_event=None
+) -> list[dict]:
     reader = PdfReader(str(path))
     records = []
     unique = {}
     sequence = 0
     for page_index, page in enumerate(reader.pages, start=1):
+        check_extraction_canceled(cancel_event)
         images = getattr(page, "images", []) or []
         for image_index, image_file in enumerate(images, start=1):
+            check_extraction_canceled(cancel_event)
             data = getattr(image_file, "data", b"") or b""
             if not data:
                 continue
@@ -772,12 +798,15 @@ def _page_text_has_image_check_signal(section: str) -> bool:
     return len(lines) >= 8 and sum(1 for line in lines if len(line) <= 40) >= 5
 
 
-def _extract_html_images(path: Path, output_dir: Path, source_name: str) -> list[dict]:
+def _extract_html_images(
+    path: Path, output_dir: Path, source_name: str, *, cancel_event=None
+) -> list[dict]:
     html = path.read_text(encoding="utf-8", errors="replace")
     soup = BeautifulSoup(html, "html.parser")
     records = []
     sequence = 0
     for image_index, tag in enumerate(soup.find_all("img"), start=1):
+        check_extraction_canceled(cancel_event)
         src = str(tag.get("src") or "").strip()
         if not src.startswith("data:image/"):
             continue

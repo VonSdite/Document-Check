@@ -8,6 +8,8 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import requests
 
+from app.contracts.records import json_object
+
 HYPERLINK_CHECK_CODE = "hyperlink-validity"
 HYPERLINK_REQUEST_TIMEOUT = (5, 8)
 HYPERLINK_MAX_REDIRECTS = 5
@@ -27,14 +29,7 @@ class UnsafeHyperlinkTarget(ValueError):
 
 
 def hyperlinks_from_meta(value) -> list[dict]:
-    if isinstance(value, str):
-        try:
-            value = json.loads(value)
-        except (TypeError, json.JSONDecodeError):
-            return []
-    if not isinstance(value, dict):
-        return []
-    raw_items = value.get("hyperlinks")
+    raw_items = json_object(value).get("hyperlinks")
     if not isinstance(raw_items, list):
         return []
 
@@ -67,7 +62,9 @@ def build_hyperlink_report(
     issue_limit: int,
     network: dict | None = None,
     probe=None,
+    cancel_event=None,
 ) -> dict:
+    _check_canceled(cancel_event)
     groups = _group_hyperlinks(hyperlinks)
     if not groups:
         return {
@@ -79,6 +76,7 @@ def build_hyperlink_report(
     results = [None] * len(groups)
     network_indexes = []
     for index, group in enumerate(groups):
+        _check_canceled(cancel_event)
         result = _check_without_network(group)
         if result is None:
             network_indexes.append(index)
@@ -97,17 +95,26 @@ def build_hyperlink_report(
             confidence="low",
         )
 
-    probe = probe or probe_http_url
+    def check_target(target):
+        _check_canceled(cancel_event)
+        if probe is not None:
+            return probe(target, network)
+        return probe_http_url(target, network, cancel_event=cancel_event)
+
     if network_indexes:
         with ThreadPoolExecutor(
             max_workers=min(HYPERLINK_NETWORK_CONCURRENCY, len(network_indexes)),
             thread_name_prefix="hyperlink-check",
         ) as executor:
             futures = {
-                executor.submit(probe, groups[index]["target"], network): index
+                executor.submit(check_target, groups[index]["target"]): index
                 for index in network_indexes
             }
             for future in as_completed(futures):
+                if cancel_event is not None and cancel_event.is_set():
+                    for pending in futures:
+                        pending.cancel()
+                    _check_canceled(cancel_event)
                 index = futures[future]
                 try:
                     results[index] = future.result()
@@ -123,8 +130,10 @@ def build_hyperlink_report(
 
     counts = {"valid": 0, "issue": 0, "suggestion": 0, "skipped": 0}
     skipped_reasons = Counter()
-    report_items = []
+    visible_items = []
+    limit = max(1, int(issue_limit or 1))
     for group, result in zip(groups, results):
+        _check_canceled(cancel_event)
         result = result or _result(
             "suggestion",
             "链接检查未完成",
@@ -137,11 +146,10 @@ def build_hyperlink_report(
         counts[state] += 1
         if state == "skipped":
             skipped_reasons[result.get("category") or "未覆盖的链接"] += 1
-        if state in {"issue", "suggestion"}:
-            report_items.append(_report_item(group, result))
+        if state in {"issue", "suggestion"} and len(visible_items) < limit:
+            visible_items.append(_report_item(group, result))
 
-    visible_items = report_items[: max(1, int(issue_limit or 1))]
-    hidden_count = len(report_items) - len(visible_items)
+    hidden_count = counts["issue"] + counts["suggestion"] - len(visible_items)
     summary = (
         f"超链接有效性检查结论：共检查 {len(groups)} 个唯一链接；"
         f"有效 {counts['valid']} 个，明确无效 {counts['issue']} 个，"
@@ -160,12 +168,20 @@ def build_hyperlink_report(
     return {"summary": summary, "items": visible_items}
 
 
-def probe_http_url(target: str, network: dict | None = None) -> dict:
+def _check_canceled(cancel_event):
+    if cancel_event is not None and cancel_event.is_set():
+        raise RuntimeError("超链接检查已取消。")
+
+
+def probe_http_url(
+    target: str, network: dict | None = None, *, cancel_event=None
+) -> dict:
     network = network if isinstance(network, dict) else {}
     current_url = target
     session = _http_session(network)
     try:
         for redirect_count in range(HYPERLINK_MAX_REDIRECTS + 1):
+            _check_canceled(cancel_event)
             try:
                 _ensure_safe_http_destination(current_url)
             except UnsafeHyperlinkTarget as exc:
@@ -189,9 +205,12 @@ def probe_http_url(target: str, network: dict | None = None) -> dict:
 
             response = None
             try:
+                _check_canceled(cancel_event)
                 response = _request_link(session, "HEAD", current_url, network)
                 if response.status_code in _GET_FALLBACK_STATUSES:
                     response.close()
+                    response = None
+                    _check_canceled(cancel_event)
                     response = _request_link(session, "GET", current_url, network)
                 status_code = int(response.status_code)
                 location = str(response.headers.get("Location") or "").strip()
@@ -305,19 +324,27 @@ def _group_hyperlinks(hyperlinks: list[dict]) -> list[dict]:
                 "target": target,
                 "display_texts": [],
                 "locations": [],
-                "internal_states": [],
+                "internal_state": None,
             }
             groups.append(by_target[key])
         group = by_target[key]
         display_text = str(raw_item.get("display_text") or "").strip()
         location = _link_location(raw_item)
-        if display_text and display_text not in group["display_texts"]:
+        if (
+            display_text
+            and len(group["display_texts"]) < 3
+            and display_text not in group["display_texts"]
+        ):
             group["display_texts"].append(display_text)
-        if location and location not in group["locations"]:
+        if (
+            location
+            and len(group["locations"]) < 8
+            and location not in group["locations"]
+        ):
             group["locations"].append(location)
         internal_state = raw_item.get("internal_target_exists")
-        if isinstance(internal_state, bool):
-            group["internal_states"].append(internal_state)
+        if isinstance(internal_state, bool) and group["internal_state"] is not False:
+            group["internal_state"] = internal_state
     return groups
 
 
@@ -334,8 +361,8 @@ def _check_without_network(group: dict) -> dict | None:
             confidence="high",
         )
     if target.startswith("#"):
-        states = group["internal_states"]
-        if states and not all(states):
+        state = group["internal_state"]
+        if state is False:
             return _result(
                 "issue",
                 "内部链接目标不存在",
@@ -345,7 +372,7 @@ def _check_without_network(group: dict) -> dict | None:
                 severity="medium",
                 confidence="high",
             )
-        if states:
+        if state is True:
             return _result("valid")
         return _result("skipped", "内部链接目标未解析")
 

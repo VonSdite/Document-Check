@@ -2,10 +2,12 @@ import json
 import locale
 import math
 import subprocess
+import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from app.documents.extraction.common import DocumentReadError
+from app.documents.extraction.common import DocumentReadError, check_extraction_canceled
 
 ALLOWED_VIDEO_EXTENSIONS = {"mp4", "mov", "mkv", "webm", "avi", "m4v"}
 DEFAULT_VIDEO_FRAME_MAX_COUNT = 16
@@ -67,10 +69,13 @@ def extract_video_frames(
     *,
     source_filename: str = "",
     max_frames: int = DEFAULT_VIDEO_FRAME_MAX_COUNT,
+    cancel_event=None,
 ) -> tuple[list[dict], dict]:
+    check_extraction_canceled(cancel_event)
     output_dir.mkdir(parents=True, exist_ok=True)
     source_name = Path(str(source_filename or video_path.name)).name
-    duration = _probe_video_duration(video_path)
+    duration = _probe_video_duration(video_path, cancel_event=cancel_event)
+    check_extraction_canceled(cancel_event)
     timestamps = _sample_video_timestamps(duration, max_frames)
     if not timestamps:
         raise VideoFrameExtractionError("未能计算视频抽帧时间点。")
@@ -90,10 +95,12 @@ def extract_video_frames(
                 sequence,
                 requested_timestamp,
                 duration,
+                cancel_event=cancel_event,
             ): (sequence, requested_timestamp)
             for sequence, requested_timestamp in enumerate(timestamps, start=1)
         }
         for future in as_completed(futures):
+            check_extraction_canceled(cancel_event)
             sequence, requested_timestamp = futures[future]
             try:
                 extraction_results[sequence] = (
@@ -189,7 +196,47 @@ def format_video_document_text(
     return "\n".join(lines).strip()
 
 
-def _probe_video_duration(video_path: Path) -> float:
+def _run_video_process(command: list[str], timeout: float, *, cancel_event=None):
+    """分段等待视频工具，超时或任务取消时结束并回收子进程。"""
+    check_extraction_canceled(cancel_event)
+    deadline = time.monotonic() + timeout
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        process = subprocess.Popen(
+            command,
+            stdout=stdout,
+            stderr=stderr,
+            stdin=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        try:
+            while True:
+                check_extraction_canceled(cancel_event)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                try:
+                    process.wait(
+                        timeout=min(0.2, remaining)
+                        if cancel_event is not None
+                        else remaining
+                    )
+                except subprocess.TimeoutExpired:
+                    continue
+                check_extraction_canceled(cancel_event)
+                break
+        except BaseException:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=2)
+            raise
+        stdout.seek(0)
+        stderr.seek(max(0, stderr.tell() - 4 * PROCESS_MESSAGE_MAX_CHARS))
+        return subprocess.CompletedProcess(
+            command, process.returncode, stdout.read(64 * 1024), stderr.read()
+        )
+
+
+def _probe_video_duration(video_path: Path, *, cancel_event=None) -> float:
     command = [
         "ffprobe",
         "-v",
@@ -203,9 +250,7 @@ def _probe_video_duration(video_path: Path) -> float:
         str(video_path),
     ]
     try:
-        completed = subprocess.run(
-            command, capture_output=True, timeout=30, check=False
-        )
+        completed = _run_video_process(command, timeout=30, cancel_event=cancel_event)
     except FileNotFoundError as exc:
         raise VideoFrameExtractionError(
             "视频抽帧依赖 ffmpeg/ffprobe，当前环境未安装或未加入 PATH。"
@@ -225,7 +270,7 @@ def _probe_video_duration(video_path: Path) -> float:
         format_duration = _positive_float(payload.get("format", {}).get("duration"))
         durations = [value for value in (stream_duration, format_duration) if value > 0]
         duration = min(durations) if durations else 0
-    except (AttributeError, IndexError, TypeError, json.JSONDecodeError) as exc:
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
         raise VideoFrameExtractionError("无法识别视频时长。") from exc
     if duration <= 0:
         raise VideoFrameExtractionError("无法识别视频时长。")
@@ -235,7 +280,7 @@ def _probe_video_duration(video_path: Path) -> float:
 def _positive_float(value) -> float:
     try:
         parsed = float(value or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0.0
     return parsed if math.isfinite(parsed) and parsed > 0 else 0.0
 
@@ -262,7 +307,9 @@ def _sample_video_timestamps(duration: float, max_frames: int) -> list[float]:
     return timestamps
 
 
-def _extract_frame(video_path: Path, destination: Path, timestamp: float) -> None:
+def _extract_frame(
+    video_path: Path, destination: Path, timestamp: float, *, cancel_event=None
+) -> None:
     command = [
         "ffmpeg",
         "-hide_banner",
@@ -286,9 +333,7 @@ def _extract_frame(video_path: Path, destination: Path, timestamp: float) -> Non
         str(destination),
     ]
     try:
-        completed = subprocess.run(
-            command, capture_output=True, timeout=60, check=False
-        )
+        completed = _run_video_process(command, timeout=60, cancel_event=cancel_event)
     except FileNotFoundError as exc:
         raise VideoFrameExtractionError(
             "视频抽帧依赖 ffmpeg/ffprobe，当前环境未安装或未加入 PATH。"
@@ -310,14 +355,19 @@ def _extract_frame_with_fallback(
     sequence: int,
     requested_timestamp: float,
     duration: float,
+    *,
+    cancel_event=None,
 ) -> tuple[float, str, Path]:
     last_error = None
     for timestamp in _frame_timestamp_candidates(requested_timestamp, duration):
+        check_extraction_canceled(cancel_event)
         filename = f"{sequence:04d}_t{int(timestamp * 1000):09d}.jpg"
         destination = output_dir / filename
         destination.unlink(missing_ok=True)
         try:
-            _extract_frame(video_path, destination, timestamp)
+            _extract_frame(
+                video_path, destination, timestamp, cancel_event=cancel_event
+            )
         except _VideoFrameCommandError as exc:
             destination.unlink(missing_ok=True)
             last_error = exc

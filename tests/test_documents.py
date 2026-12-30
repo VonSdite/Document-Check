@@ -716,7 +716,7 @@ class DocumentFormattingTest(unittest.TestCase):
         )
 
         with patch(
-            "app.documents.videos.subprocess.run", return_value=completed
+            "app.documents.videos._run_video_process", return_value=completed
         ) as runner:
             duration = _probe_video_duration(Path("video.mp4"))
 
@@ -732,7 +732,7 @@ class DocumentFormattingTest(unittest.TestCase):
         )
 
         with patch(
-            "app.documents.videos.subprocess.run", return_value=completed
+            "app.documents.videos._run_video_process", return_value=completed
         ) as runner:
             _extract_frame(Path("video.mp4"), Path("frame.jpg"), 131.057)
 
@@ -744,7 +744,9 @@ class DocumentFormattingTest(unittest.TestCase):
     def test_video_frame_extraction_retries_nearby_timestamp(self):
         attempts = []
 
-        def fake_extract_frame(video_path, destination, timestamp):
+        def fake_extract_frame(
+            video_path, destination, timestamp, *, cancel_event=None
+        ):
             attempts.append(timestamp)
             if timestamp == 2.55:
                 raise _VideoFrameCommandError("当前采样点解码失败")
@@ -778,7 +780,13 @@ class DocumentFormattingTest(unittest.TestCase):
         lock = threading.Lock()
 
         def fake_extract_frame(
-            _video_path, _output_dir, sequence, timestamp, _duration
+            _video_path,
+            _output_dir,
+            sequence,
+            timestamp,
+            _duration,
+            *,
+            cancel_event=None,
         ):
             nonlocal active, maximum
             with lock:
@@ -813,7 +821,9 @@ class DocumentFormattingTest(unittest.TestCase):
         )
 
     def test_video_frame_extraction_skips_one_isolated_bad_sample(self):
-        def fake_extract_frame(video_path, destination, timestamp):
+        def fake_extract_frame(
+            video_path, destination, timestamp, *, cancel_event=None
+        ):
             if 1.5 <= timestamp <= 3.6:
                 raise _VideoFrameCommandError("局部视频数据损坏")
             destination.write_bytes(b"jpeg")
@@ -838,7 +848,9 @@ class DocumentFormattingTest(unittest.TestCase):
         self.assertEqual(selection["skipped_timestamps"], [2.55])
 
     def test_video_frame_extraction_rejects_insufficient_coverage(self):
-        def fake_extract_frame(video_path, destination, timestamp):
+        def fake_extract_frame(
+            video_path, destination, timestamp, *, cancel_event=None
+        ):
             if timestamp < 4.0:
                 raise _VideoFrameCommandError("视频大范围无法解码")
             destination.write_bytes(b"jpeg")

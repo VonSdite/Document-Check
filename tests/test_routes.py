@@ -4937,7 +4937,12 @@ class AdminSettingsRouteTest(unittest.TestCase):
             )
 
         def fake_extract_video_frames(
-            video_path, output_dir, *, source_filename="", max_frames=16
+            video_path,
+            output_dir,
+            *,
+            source_filename="",
+            max_frames=16,
+            cancel_event=None,
         ):
             output_dir.mkdir(parents=True, exist_ok=True)
             frame_path = output_dir / "0001_t000001000.jpg"
@@ -5023,7 +5028,12 @@ class AdminSettingsRouteTest(unittest.TestCase):
             )
 
         def fake_extract_video_frames(
-            video_path, output_dir, *, source_filename="", max_frames=16
+            video_path,
+            output_dir,
+            *,
+            source_filename="",
+            max_frames=16,
+            cancel_event=None,
         ):
             output_dir.mkdir(parents=True, exist_ok=True)
             if source_filename == "broken.mp4":
@@ -5094,7 +5104,12 @@ class AdminSettingsRouteTest(unittest.TestCase):
         self._reject_task_inserts()
 
         def fake_extract_video_frames(
-            video_path, output_dir, *, source_filename="", max_frames=16
+            video_path,
+            output_dir,
+            *,
+            source_filename="",
+            max_frames=16,
+            cancel_event=None,
         ):
             output_dir.mkdir(parents=True, exist_ok=True)
             frame_path = output_dir / "0001_t000001000.jpg"
