@@ -1,6 +1,7 @@
 """在独立运行目录验证真实 Web 服务、任务进程与生命周期。"""
 
 import concurrent.futures
+import json
 import re
 import signal
 import socket
@@ -33,7 +34,11 @@ class ServerIntegrationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=tempfile.gettempdir()) as root:
             self._check_server(Path(root), 2, lose_parent=True)
 
-    def _check_server(self, root, workers, *, lose_parent=False):
+    def test_replacement_scheduler_drains_tasks_accepted_after_crash(self):
+        with tempfile.TemporaryDirectory(dir=tempfile.gettempdir()) as root:
+            self._check_server(Path(root), 1, lose_scheduler=True)
+
+    def _check_server(self, root, workers, *, lose_parent=False, lose_scheduler=False):
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
@@ -149,6 +154,12 @@ class ServerIntegrationTest(unittest.TestCase):
                     )
 
                     check_id, model_id = self._seed_local_check(root)
+                    if lose_scheduler:
+                        state_path = root / "instance/task-supervisor.json"
+                        original = json.loads(state_path.read_text(encoding="utf-8"))
+                        scheduler = psutil.Process(original["pid"])
+                        self.assertEqual(scheduler.ppid(), process.pid)
+                        scheduler.kill()
                     document = "这里出现旧称，需要统一。".encode()
                     uploaded = client.post(
                         base_url + "/",
@@ -158,6 +169,20 @@ class ServerIntegrationTest(unittest.TestCase):
                         timeout=10,
                     )
                     self.assertEqual(uploaded.status_code, 302)
+
+                    if lose_scheduler:
+
+                        def replaced():
+                            if not state_path.is_file():
+                                return False
+                            state = json.loads(state_path.read_text(encoding="utf-8"))
+                            return (
+                                state["pid"] != original["pid"]
+                                and state["status"] == "running"
+                                and client.get(base_url + "/health/ready", timeout=2).ok
+                            )
+
+                        self._wait_until(replaced, timeout=10)
 
                     def completed():
                         with closing(

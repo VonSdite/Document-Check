@@ -32,7 +32,7 @@ from app.tasks.supervisor import (
     supervisor_is_ready,
     supervisor_state_path,
 )
-from run import _start_task_supervisor, _stop_task_supervisor
+from run import _monitor_task_supervisor, _start_task_supervisor, _stop_task_supervisor
 
 
 class ServerRuntimeTest(unittest.TestCase):
@@ -378,6 +378,64 @@ assert 'gunicorn' not in sys.modules
         ):
             _stop_on_stdin_close(stopped)
         self.assertTrue(stopped.is_set())
+
+    def test_supervisor_restarts_with_bounded_backoff_and_stops_the_new_owner(self):
+        app, initial, replacement, stopping = (
+            Mock(),
+            Mock(pid=100),
+            Mock(pid=101),
+            Mock(),
+        )
+        initial.poll.return_value = 7
+        stopping.wait.side_effect = [False] * 8 + [True]
+        with (
+            patch(
+                "run._start_task_supervisor",
+                side_effect=[OSError("暂不可用")] * 6 + [replacement],
+            ) as start,
+            patch("run._stop_task_supervisor") as stop,
+            self.assertLogs("app.run", level="WARNING"),
+        ):
+            _monitor_task_supervisor(app, initial, stopping)
+        self.assertEqual(start.call_count, 7)
+        self.assertEqual(
+            [call.args[0] for call in stopping.wait.call_args_list],
+            [0.5, 1, 2, 4, 8, 16, 30, 30, 0.5],
+        )
+        self.assertEqual(
+            [call.args[0] for call in stop.call_args_list], [initial, replacement]
+        )
+
+    def test_supervisor_stop_interrupts_backoff_and_normal_exit_stays_stopped(self):
+        for exit_code in (0, 7):
+            process, stopping = Mock(), Mock()
+            process.poll.return_value = exit_code
+            stopping.wait.side_effect = [False, True]
+            with (
+                self.subTest(code=exit_code),
+                patch("run._start_task_supervisor") as start,
+                patch("run._stop_task_supervisor") as stop,
+                patch("run.logger"),
+            ):
+                _monitor_task_supervisor(Mock(), process, stopping)
+                start.assert_not_called()
+                stop.assert_called_once_with(process)
+                self.assertEqual(stopping.wait.call_count, 1 if exit_code == 0 else 2)
+
+    def test_failed_readiness_probe_also_closes_control_pipe(self):
+        app = Flask(__name__)
+        app.config["ROOT_DIR"] = Path(tempfile.gettempdir()).resolve()
+        with (
+            patch("run.subprocess.Popen") as start,
+            patch(
+                "app.tasks.supervisor.wait_for_supervisor",
+                side_effect=OSError("探测失败"),
+            ),
+            patch("run._stop_task_supervisor") as stop,
+            self.assertRaisesRegex(OSError, "探测失败"),
+        ):
+            _start_task_supervisor(app)
+        stop.assert_called_once_with(start.return_value)
 
     def test_parent_closes_control_pipe_before_waiting_for_supervisor(self):
         process = Mock()

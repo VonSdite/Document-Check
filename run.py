@@ -1,6 +1,8 @@
 import logging
 import os
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 from app.bootstrap.diagnostics import run_entrypoint
@@ -10,6 +12,8 @@ logger = logging.getLogger("app.run")
 
 
 SUPERVISOR_STOP_TIMEOUT_SECONDS = 20
+SUPERVISOR_START_TIMEOUT_SECONDS = 10
+SUPERVISOR_MAX_BACKOFF_SECONDS = 30
 
 
 def main() -> None:
@@ -22,8 +26,15 @@ def main() -> None:
     host = os.environ.get("HOST", app.config["LISTEN_HOST"])
     port = int(os.environ.get("PORT", app.config["LISTEN_PORT"]))
     supervisor = _start_task_supervisor(app)
-
+    stopping = threading.Event()
+    monitor = threading.Thread(
+        target=_monitor_task_supervisor,
+        args=(app, supervisor, stopping),
+        name="task-supervisor-monitor",
+        daemon=True,
+    )
     try:
+        monitor.start()
         log_startup_self_check(app)
         logger.info(
             "服务监听：http://%s:%s pid=%s url_prefix=%s proxy_fix=%s "
@@ -42,7 +53,55 @@ def main() -> None:
             logger.info("可访问地址：%s", url, extra={"console_notice": True})
         serve_application(app, host, port)
     finally:
-        _stop_task_supervisor(supervisor)
+        stopping.set()
+        if monitor.ident is None:
+            _stop_task_supervisor(supervisor)
+        else:
+            monitor.join(
+                timeout=SUPERVISOR_START_TIMEOUT_SECONDS
+                + SUPERVISOR_STOP_TIMEOUT_SECONDS
+                + 5
+            )
+            if monitor.is_alive():
+                logger.warning(
+                    "任务调度监测线程关停超时，退出后由父进程控制管道通知调度器停止"
+                )
+
+
+def _monitor_task_supervisor(app, supervisor, stopping):
+    """仅在已就绪的调度器异常退出后恢复，退避期间立即响应关停。"""
+    delay = 1
+    started = time.monotonic()
+    try:
+        while True:
+            if supervisor is not None:
+                if stopping.wait(0.5):
+                    return
+                code = supervisor.poll()
+                if code is None:
+                    continue
+                if code == 0:
+                    return
+                if time.monotonic() - started >= 60:
+                    delay = 1
+                logger.warning(
+                    "任务调度进程异常退出 pid=%s exit_code=%s", supervisor.pid, code
+                )
+                _stop_task_supervisor(supervisor)
+                supervisor = None
+            if stopping.wait(delay):
+                return
+            delay = min(2 * delay, SUPERVISOR_MAX_BACKOFF_SECONDS)
+            try:
+                supervisor = _start_task_supervisor(app)
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                logger.exception("任务调度进程恢复失败，%s 秒后再次尝试", delay)
+            else:
+                started = time.monotonic()
+                logger.info("任务调度进程已恢复 pid=%s", supervisor.pid)
+    finally:
+        if supervisor is not None:
+            _stop_task_supervisor(supervisor)
 
 
 def _start_task_supervisor(app):
@@ -63,8 +122,14 @@ def _start_task_supervisor(app):
         stdin=subprocess.PIPE,
         start_new_session=False,
     )
-    if wait_for_supervisor(app, supervisor):
-        return supervisor
+    try:
+        if wait_for_supervisor(
+            app, supervisor, timeout=SUPERVISOR_START_TIMEOUT_SECONDS
+        ):
+            return supervisor
+    except BaseException:
+        _stop_task_supervisor(supervisor)
+        raise
 
     exit_code = supervisor.poll()
     reason = "等待就绪超时" if exit_code is None else f"子进程退出，退出码={exit_code}"
