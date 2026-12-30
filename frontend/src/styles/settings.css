@@ -1,5 +1,5 @@
 .settings-section {
-  margin-bottom: 26px;
+  margin-bottom: var(--space-5);
 }
 
 .skill-package-editor,
@@ -25,21 +25,57 @@
   background: var(--surface-soft);
 }
 
-.rules-view-tabs {
+.rules-view-tabs,
+.prompt-settings-tabs,
+.overview-quick-filters {
   display: flex;
-  gap: var(--space-4);
+  align-items: stretch;
+  width: fit-content;
+  max-width: 100%;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.rules-view-tabs,
+.prompt-settings-tabs {
   margin-bottom: var(--space-5);
-  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
 }
-.rules-view-tabs a {
-  padding: var(--space-3) var(--space-4);
-  color: var(--muted);
-  border-bottom: 3px solid transparent;
+.rules-view-tabs a,
+.prompt-settings-tab,
+.overview-quick-filter {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: var(--space-1) var(--space-4);
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-label);
+  color: var(--label);
+  white-space: nowrap;
+  transition:
+    background var(--motion),
+    color var(--motion);
 }
-.rules-view-tabs a.is-active {
-  color: var(--primary);
-  border-bottom-color: var(--primary);
-  font-weight: var(--weight-heading);
+:is(.rules-view-tabs a, .prompt-settings-tab, .overview-quick-filter):hover {
+  color: var(--heading);
+  background: color-mix(in srgb, var(--overlay) 50%, transparent);
+}
+:is(.rules-view-tabs a, .prompt-settings-tab, .overview-quick-filter):focus-visible {
+  outline-offset: -2px;
+}
+.rules-view-tabs a.is-active,
+.prompt-settings-tab.is-active,
+.overview-quick-filter.active {
+  color: var(--heading);
+  font-weight: var(--weight-emphasis);
+  background: var(--overlay);
+  box-shadow: var(--shadow-control);
 }
 .profile-picker-form {
   display: flex;
@@ -66,7 +102,8 @@
   cursor: pointer;
 }
 .profile-check-choice:has(input:checked) {
-  border-color: var(--primary);
+  background: var(--selected);
+  border-color: transparent;
 }
 .profile-check-choice[hidden] {
   display: none;
@@ -112,51 +149,14 @@
 }
 
 .settings-section-head p {
-  margin: 4px 0 0;
+  margin: var(--space-1) 0 0;
   color: var(--muted);
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--text-sm);
+  font-weight: 400;
 }
 
 .prompt-settings-head {
   margin-bottom: 16px;
-}
-
-.prompt-settings-tabs {
-  display: flex;
-  gap: 4px;
-  margin-bottom: 20px;
-  border-bottom: 1px solid var(--line);
-  overflow-x: auto;
-}
-
-.prompt-settings-tab {
-  flex: 0 0 auto;
-  min-width: 112px;
-  border: 0;
-  border-bottom: 3px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  padding: 10px 16px;
-  font-size: 14px;
-  font-weight: 750;
-  line-height: 1.4;
-}
-
-.prompt-settings-tab:hover {
-  color: var(--primary-strong);
-  background: var(--surface);
-}
-
-.prompt-settings-tab:focus-visible {
-  outline: 2px solid rgba(91, 130, 189, 0.38);
-  outline-offset: -2px;
-}
-
-.prompt-settings-tab.is-active {
-  border-bottom-color: var(--primary);
-  color: var(--primary-strong);
-  background: var(--surface);
 }
 
 .prompt-settings-panel[hidden] {
@@ -171,16 +171,16 @@
 .settings-concurrency-group {
   min-width: 0;
   margin: 0;
-  padding: 12px 16px 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  padding: var(--space-3) 0 0;
+  border: 0;
+  border-top: 1px solid var(--divider);
 }
 
 .settings-concurrency-group > legend {
-  padding: 0 6px;
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 700;
+  padding: 0 var(--space-3) 0 0;
+  color: var(--heading);
+  font-size: var(--text-base);
+  font-weight: var(--weight-emphasis);
 }
 
 .settings-concurrency-fields {
@@ -192,6 +192,8 @@
 
 .settings-concurrency-fields > * {
   min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
 }
 
 .settings-concurrency-actions {
@@ -773,15 +775,22 @@
   text-align: left;
   min-width: 220px;
 }
-.user-domain-editor,
 .domain-editor-fields,
 .domain-editor-selection,
 .domain-editor-options {
   display: grid;
   gap: var(--space-3);
 }
+.user-domain-editor {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
 .user-domain-editor > .ui-button {
-  justify-self: start;
+  color: var(--link);
+  font-weight: 400;
+  padding-inline: var(--space-1);
 }
 .user-domain-tags {
   display: flex;

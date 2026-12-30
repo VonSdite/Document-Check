@@ -52,16 +52,16 @@ onBeforeUnmount(() => {
       <UiButton
         variant="ghost"
         :aria-label="collapsed ? '展开侧栏' : '收起侧栏'"
+        :title="collapsed ? '展开侧栏' : '收起侧栏'"
         :aria-expanded="!collapsed"
         @click="collapse"
       >
         <UiIcon :name="collapsed ? 'expand' : 'collapse'" />
       </UiButton>
     </div>
-    <div v-if="!collapsed" class="app-navigation-label">工作空间</div>
     <AppNavigation :items="items" :collapsed="collapsed" />
     <footer class="app-sidebar-footer">
-      <div class="app-account">
+      <div class="app-account" :title="collapsed ? identity : undefined">
         <img
           v-if="avatar"
           class="nav-avatar"
@@ -70,7 +70,7 @@ onBeforeUnmount(() => {
           referrerpolicy="no-referrer"
           @error="avatar = ''"
         />
-        <span v-else class="app-avatar">{{ identity.slice(0, 1) || '文' }}</span>
+        <span v-else class="app-avatar"><UiIcon name="account" :size="19" /></span>
         <div v-show="!collapsed" class="app-identity">
           <span
             class="nav-identity"
@@ -90,10 +90,12 @@ onBeforeUnmount(() => {
           :title="theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'"
           @click="toggleTheme"
         >
-          <UiIcon :name="theme === 'dark' ? 'sun' : 'moon'" />
+          <UiIcon :name="theme === 'dark' ? 'sun' : 'moon'" :size="18" />
         </UiButton>
         <form v-if="logout" class="logout-form" method="post" :action="logout">
-          <UiButton variant="ghost" type="submit">退出</UiButton>
+          <UiButton variant="ghost" type="submit" aria-label="退出" title="退出管理账号">
+            <UiIcon name="logout" :size="18" />
+          </UiButton>
         </form>
       </div>
     </footer>

@@ -26,6 +26,13 @@ import { updateBulkDownloadControls } from './bulk-download'
     const button = document.querySelector('[data-bulk-delete-button]')
     const count = document.querySelector('[data-bulk-delete-count]')
 
+    const selection = document.querySelector('[data-task-selection]')
+    if (selection) {
+      selection.hidden = selectedCount === 0
+      selection.querySelector('[data-selection-summary]').textContent = selectedCount
+        ? `已选 ${selectedCount} 个任务`
+        : ''
+    }
     if (toggle instanceof HTMLInputElement) {
       toggle.disabled = checkboxes.length === 0
       toggle.checked = checkboxes.length > 0 && selectedCount === checkboxes.length
@@ -113,16 +120,9 @@ import { updateBulkDownloadControls } from './bulk-download'
       return
     }
     const enabled = autoRefreshEnabled()
-    const active = hasActiveRefreshTasks()
-    const label = toggle.querySelector('[data-refresh-label]')
-    toggle.classList.toggle('is-on', enabled && active)
-    toggle.classList.toggle('is-off', !enabled || !active)
     toggle.setAttribute('aria-pressed', enabled ? 'true' : 'false')
-    toggle.title = enabled ? '暂停自动刷新' : '开启自动刷新'
-    toggle.setAttribute('aria-label', toggle.title)
-    if (label) {
-      label.textContent = enabled ? (active ? '刷新中' : '无活动') : '已暂停'
-    }
+    toggle.title = enabled ? '有排队或检查中的任务时，每 10 秒刷新一次' : '开启自动刷新'
+    toggle.setAttribute('aria-label', '自动刷新')
   }
 
   const listMarkup = new WeakMap()
@@ -400,6 +400,10 @@ import { updateBulkDownloadControls } from './bulk-download'
     })
   }
 
+  document.addEventListener('change', (event) => {
+    if (event.target.matches('[data-task-filters] select')) event.target.form?.requestSubmit()
+  })
+
   document.addEventListener('submit', (event) => {
     const form = event.target
     if (
@@ -415,6 +419,14 @@ import { updateBulkDownloadControls } from './bulk-download'
     navigateTaskList(url)
   })
   document.addEventListener('click', (event) => {
+    if (event.target.closest('[data-clear-selection]')) {
+      document.querySelectorAll('[data-bulk-task]:checked').forEach((checkbox) => {
+        checkbox.checked = false
+      })
+      updateBulkTaskControls()
+      document.querySelector('[data-bulk-task-toggle]')?.focus({ preventScroll: true })
+      return
+    }
     if (event.target.closest('[data-manual-task-refresh]')) {
       runTaskListRefresh({ full: true, force: true })
       return

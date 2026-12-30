@@ -39,7 +39,7 @@
             <strong>{{ provider.name }}</strong>
             <div class="subline">更新 {{ provider.updated_at }}</div>
           </td>
-          <td class="provider-api-cell">{{ provider.api_base }}</td>
+          <td class="provider-api-cell"><span title="{{ provider.api_base }}">{{ provider.api_base }}</span></td>
           <td>
             {% set provider_models = models_by_provider[provider.id] %}
             <div class="provider-model-group" data-provider-model-group>

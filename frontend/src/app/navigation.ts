@@ -27,7 +27,7 @@ const icons: Record<string, string> = {
   'IP 用户': 'users',
   用户权限: 'shield',
   设置: 'settings',
-  规则: 'shield',
+  规则: 'rules',
   终审: 'review',
   使用指南: 'book',
 }

@@ -1,26 +1,29 @@
 <form method="get" class="filter-bar task-filter-bar" data-task-filters>
     <input type="hidden" name="per_page" value="{{ pagination.per_page }}">
+    <label class="task-search">
+      <span class="visually-hidden">关键词</span>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>
+      </svg>
+      <input type="search" name="keyword" value="{{ keyword }}" placeholder="{{ keyword_placeholder }}">
+    </label>
     <label>
-      状态
+      <span class="visually-hidden">状态</span>
       <select name="status">
-        <option value="">全部</option>
+        <option value="">全部状态</option>
         {% for key, label in status_labels.items() %}
         <option value="{{ key }}" {{ "selected" if key == status else "" }}>{{ label }}</option>
         {% endfor %}
       </select>
     </label>
     <label>
-      标注状态
+      <span class="visually-hidden">标注状态</span>
       <select name="review_status">
-        <option value="">全部</option>
+        <option value="">全部标注状态</option>
         {% for key, label in review_status_filters.items() %}
         <option value="{{ key }}" {{ "selected" if key == review_status else "" }}>{{ label }}</option>
         {% endfor %}
       </select>
-    </label>
-    <label>
-      关键词
-      <input type="search" name="keyword" value="{{ keyword }}" placeholder="{{ keyword_placeholder }}">
     </label>
     <div class="task-filter-actions">
       <button class="secondary-button" type="submit">筛选</button>

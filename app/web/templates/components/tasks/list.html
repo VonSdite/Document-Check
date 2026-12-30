@@ -1,3 +1,18 @@
+<section class="panel task-records" data-task-list-panel>
+  {% if not list_partial %}
+  <div class="panel-head compact-head task-panel-head">
+    <h2>任务记录</h2>
+    <div class="task-selection" data-task-selection hidden>
+      <span data-selection-summary role="status"></span>
+      <button type="button" data-clear-selection>取消选择</button>
+    </div>
+    <div class="task-panel-actions">
+      {{ task_bulk.download_form() }}
+      {{ task_bulk.delete_form(tasks, 'admin' if management else 'user') }}
+      {% include "_task_refresh_controls.html" %}
+    </div>
+  </div>
+  {% endif %}
 {% if management %}
 <div class="admin-metric-groups task-stats" data-refresh-region="stats" data-permission-signature="{{ task_permission_signature() }}" data-refresh-active="{{ '1' if stats.queued or stats.running else '0' }}" data-refresh-url="{{ refresh_url }}">
 {% if has_permission("stats.view_all") %}
@@ -43,16 +58,7 @@
 
 {% endif %}
 
-<section class="panel task-records" data-task-list-panel>
   {% if not list_partial %}
-  <div class="panel-head compact-head task-panel-head">
-    <h2>任务记录</h2>
-    <div class="task-panel-actions">
-      {{ task_bulk.download_form() }}
-      {{ task_bulk.delete_form(tasks, 'admin' if management else 'user') }}
-      {% include "_task_refresh_controls.html" %}
-    </div>
-  </div>
   {% include "_task_filters.html" %}
   {% else %}
   <template data-bulk-delete-action>{{ task_bulk.delete_form(tasks, 'admin' if management else 'user') }}</template>
@@ -81,18 +87,26 @@
           {{ task_bulk.select_cell(task, management=management) }}
           {% set full_title = task_display_title(task, true) %}
           <td class="task-file-cell">
-            <div class="task-file-line">
-              <a class="strong-link task-report-link" href="{{ url_for(task_endpoint('task_detail'), task_id=task.id) }}" target="_blank" rel="noopener" title="查看报告：{{ full_title }}">{{ task_display_title(task) }}</a>
-              {% if source_files_available %}<a class="task-download-link" href="{{ url_for(task_endpoint('download_task_document'), task_id=task.id) }}" title="下载文档" aria-label="下载文档：{{ full_title }}">
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                  <path d="M12 3v12"></path>
-                  <path d="m7 10 5 5 5-5"></path>
-                  <path d="M5 21h14"></path>
-                </svg>
-              </a>{% endif %}
+            <div class="task-file-info">
+              <svg class="task-file-glyph" data-kind="{{ task.file_type|lower }}" viewBox="0 0 26 32" fill="none" aria-hidden="true">
+                <path d="M5 1h10l9 9v17a4 4 0 0 1-4 4H5a4 4 0 0 1-4-4V5a4 4 0 0 1 4-4Z" fill="currentColor" opacity=".1"/>
+                <path d="M5 1h10l9 9v17a4 4 0 0 1-4 4H5a4 4 0 0 1-4-4V5a4 4 0 0 1 4-4ZM15 2v5a3 3 0 0 0 3 3h5M7 16h11M7 21h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <div>
+                <div class="task-file-line">
+                  <a class="strong-link task-report-link" href="{{ url_for(task_endpoint('task_detail'), task_id=task.id) }}" target="_blank" rel="noopener" title="查看报告：{{ full_title }}">{{ task_display_title(task) }}</a>
+                  {% if source_files_available %}<a class="task-download-link" href="{{ url_for(task_endpoint('download_task_document'), task_id=task.id) }}" title="下载文档" aria-label="下载文档：{{ full_title }}">
+                    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                      <path d="M12 3v12"></path>
+                      <path d="m7 10 5 5 5-5"></path>
+                      <path d="M5 21h14"></path>
+                    </svg>
+                  </a>{% endif %}
+                </div>
+                {% set profile = task_check_profile(task) %}
+                <div class="subline">{% if profile %}{{ profile.name }} · {% endif %}<span class="task-file-size">{{ task.file_type|upper }} · {{ (task.file_size / 1024)|round(1) }} KB</span>{% if not source_files_available %}<span class="source-file-status source-file-status-missing">原文件已清理或缺失</span>{% endif %}</div>
+              </div>
             </div>
-            {% set profile = task_check_profile(task) %}{% if profile %}<div class="subline">{{ profile.name }}</div>{% endif %}
-            <div class="subline">{{ task.file_type }} · {{ (task.file_size / 1024)|round(1) }} KB{% if not source_files_available %}<span class="source-file-status source-file-status-missing">原文件已清理或缺失</span>{% endif %}</div>
           </td>
           {% if management %}
           <td class="task-owner-cell">

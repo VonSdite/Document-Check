@@ -2,9 +2,13 @@
 {% import "_task_pagination.html" as pages %}
 {% block title %}报告终审 - 文档智能门禁{% endblock %}
 {% block content %}
+<div class="page-title">
+  <div>
+    <h1>报告终审</h1>
+    <p>仅初审“不认可”的条目需要终审。</p>
+  </div>
+</div>
 <section class="panel">
-  <div class="panel-head"><h1>报告终审</h1></div>
-  <p class="subline">仅初审“不认可”的条目需要终审。</p>
   <form method="get" action="{{ url_for(request.endpoint) }}" class="filter-bar final-review-queue-filter">
     <input type="hidden" name="page" value="1">
     <input type="hidden" name="per_page" value="{{ pagination.per_page }}">

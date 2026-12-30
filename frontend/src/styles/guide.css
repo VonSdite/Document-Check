@@ -52,7 +52,6 @@
   background: var(--selected);
   color: var(--link);
   font-weight: var(--weight-emphasis);
-  box-shadow: inset 3px 0 var(--primary);
 }
 .guide-reading {
   min-width: 0;

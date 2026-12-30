@@ -13,7 +13,7 @@ function closeHelpTip() {
     activeHelpTip.remove()
   }
   if (activeHelpTipAnchor) {
-    activeHelpTipAnchor.classList.remove('is-floating-tip')
+    activeHelpTipAnchor.removeAttribute('aria-describedby')
   }
   activeHelpTip = null
   activeHelpTipAnchor = null
@@ -61,6 +61,7 @@ function showHelpTip(anchor) {
 
   const tooltip = document.createElement('div')
   tooltip.className = 'floating-help-tip'
+  tooltip.id = 'active-help-tip'
   tooltip.setAttribute('role', 'tooltip')
   tooltip.textContent = message
 
@@ -68,7 +69,7 @@ function showHelpTip(anchor) {
   tooltipRoot.appendChild(tooltip)
   activeHelpTip = tooltip
   activeHelpTipAnchor = anchor
-  anchor.classList.add('is-floating-tip')
+  anchor.setAttribute('aria-describedby', tooltip.id)
   placeHelpTip(tooltip, anchor)
   window.requestAnimationFrame(() => tooltip.classList.add('is-visible'))
 }
@@ -105,6 +106,12 @@ document.addEventListener('focusout', (event) => {
   }
 })
 
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && activeHelpTip) {
+    event.preventDefault()
+    closeHelpTip()
+  }
+})
 window.addEventListener('resize', closeHelpTip)
 window.addEventListener('scroll', closeHelpTip, true)
 

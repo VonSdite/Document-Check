@@ -9,6 +9,7 @@ const props = withDefaults(
     label: string
     accept: string
     multiple?: boolean
+    independent?: boolean
     required?: boolean
     limit?: number
     help?: string
@@ -99,20 +100,49 @@ onMounted(() => {
           :aria-label="label"
           @change="select(Array.from(($event.target as HTMLInputElement).files || []))"
         />
-        <UiIcon name="upload" :size="files.length ? 16 : 18" />
-        <span class="ui-file-summary">
-          <strong>
-            {{ !files.length ? '选择或拖入文件' : multiple ? '继续添加文件' : '更换文件' }}
-          </strong>
-          <small v-if="!files.length">
+        <UiIcon v-if="files.length" :name="multiple ? 'plus' : 'upload'" :size="16" />
+        <svg v-else class="ui-upload-glyph" viewBox="0 0 40 40" aria-hidden="true" fill="none">
+          <rect
+            x="6"
+            y="6"
+            width="23"
+            height="29"
+            rx="4"
+            transform="rotate(-12 17 20)"
+            fill="currentColor"
+            opacity=".15"
+          />
+          <path
+            d="M16 4h9l9 9v19a4 4 0 0 1-4 4H16a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4Z"
+            fill="var(--surface)"
+            stroke="currentColor"
+            stroke-width="1.6"
+          />
+          <path
+            d="M25 5v5a3 3 0 0 0 3 3h5M23 29V18m-4 4 4-4 4 4"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <span v-if="files.length">{{ multiple ? '继续添加文件' : '更换文件' }}</span>
+        <span v-else class="ui-file-summary">
+          <span>
+            <strong>选择文件</strong>
+            或拖入此处
+          </span>
+          <small>
             {{
-              accept === '.pdf'
-                ? '仅支持 PDF 文档'
-                : limit
-                  ? `最多 ${limit} 份`
-                  : multiple
-                    ? '支持多选'
-                    : '选择 1 份'
+              independent && multiple
+                ? '可多选，每份文档独立检查'
+                : accept === '.pdf'
+                  ? '仅支持 PDF 文档'
+                  : limit
+                    ? `最多 ${limit} 份`
+                    : multiple
+                      ? '支持多选'
+                      : '选择 1 份'
             }}
           </small>
         </span>

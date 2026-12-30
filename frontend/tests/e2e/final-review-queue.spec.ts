@@ -47,7 +47,8 @@ test('报告终审按任务类型组合筛选，分页保留条件并兼容普�
     await type.selectOption('language_consistency_check')
     await form.getByRole('button', { name: '筛选', exact: true }).click()
     await expect(rows).toHaveCount(1)
-    await expect(page.getByRole('spinbutton', { name: '跳转页码' })).toHaveValue('1')
+    await expect(page.getByLabel('跳转页码')).toHaveValue('1')
+    await expect(page.locator('.pagination-controls')).toBeHidden()
     await expect(page.getByRole('combobox', { name: '每页条数' })).toHaveValue('50')
     await page.screenshot({ path: testInfo.outputPath('final-review-filter-desktop.png') })
 

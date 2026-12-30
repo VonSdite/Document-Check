@@ -116,6 +116,7 @@ onMounted(validate)
         v-for="(field, index) in files"
         :key="field.name"
         v-bind="field"
+        :independent="profiles !== undefined"
         @change="updateFiles(index, $event)"
       />
       <label class="ui-composer-model">
@@ -160,6 +161,9 @@ onMounted(validate)
       <p class="ui-file-total" :class="{ 'is-error': tooLarge }" aria-live="polite">
         <template v-if="selectedFiles.length">
           已选 {{ selectedFiles.length }} 个文件 · {{ fileSize(totalSize) }}
+          <template v-if="profiles && selectedFiles.length > 1 && !tooLarge">
+            · 分别生成 {{ selectedFiles.length }} 份报告
+          </template>
         </template>
         <template v-else-if="uploadLimit">单次上传上限 {{ uploadLimit }} MB</template>
         <template v-if="tooLarge">，请将总大小减至 {{ uploadLimit }} MB 以下。</template>

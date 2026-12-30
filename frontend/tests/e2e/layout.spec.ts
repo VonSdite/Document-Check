@@ -31,7 +31,7 @@ test('各工作区在桌面窗口下使用统一侧栏并把表格滚动限制�
     if (['tasks', 'comparison', 'language', 'images', 'videos', 'admin'].includes(name)) {
       await expect(page.locator('.ui-task-composer')).toBeVisible()
     }
-    for (const width of [1440, 1024, 1280, 1920]) {
+    for (const width of [1440, 1024, 1280, 1920, 2560]) {
       await page.setViewportSize({ width, height: width === 1024 ? 768 : 960 })
       await page.evaluate(async () => {
         await document.fonts.ready
@@ -42,6 +42,17 @@ test('各工作区在桌面窗口下使用统一侧栏并把表格滚动限制�
       )
       if (name !== 'login') {
         await expect(page.locator('.app-sidebar')).toBeVisible()
+        const account = await page.locator('.app-account').boundingBox()
+        const theme = await page.getByRole('button', { name: '切换主题' }).boundingBox()
+        expect(
+          Math.abs(account!.y + account!.height / 2 - theme!.y - theme!.height / 2),
+        ).toBeLessThan(2)
+        expect(theme!.x).toBeGreaterThanOrEqual(account!.x + account!.width)
+        expect(
+          await page
+            .locator('.app-sidebar-footer')
+            .evaluate((node) => node.scrollWidth - node.clientWidth),
+        ).toBeLessThanOrEqual(1)
         expect(
           await page.locator('main.page').evaluate((el) => el.getBoundingClientRect().left),
         ).toBeGreaterThanOrEqual(70)
@@ -82,7 +93,11 @@ test('各工作区在桌面窗口下使用统一侧栏并把表格滚动限制�
       }
       expect.soft(overflow, '/' + name + ' ' + width + 'px').toBeLessThanOrEqual(1)
       if (process.env.REVIEW_LAYOUT && /^[\w-]+$/.test(process.env.REVIEW_LAYOUT)) {
-        if (width === 1440 || width === 1024)
+        if (
+          width === 1440 ||
+          width === 1024 ||
+          (width === 2560 && ['tasks', 'admin', 'report', 'overview'].includes(name))
+        )
           await page.screenshot({
             path: join(
               process.env.DOCUMENTCHECK_TEST_DIR || '../tmp',
@@ -284,4 +299,86 @@ test('调整表格列宽保留操作空间，键盘和鼠标均可恢复整表�
   const icon = await line.locator('.task-download-link').boundingBox()
   expect(icon!.y).toBeLessThan(name!.y + name!.height)
   expect(icon!.x).toBeGreaterThanOrEqual(name!.x + name!.width - 1)
+})
+
+test('状态选择即时筛选，批量操作按需出现并保留上传草稿', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 2560, height: 940 })
+  await page.goto('/')
+  const form = page.locator('.ui-task-composer')
+  const list = page.locator('[data-task-list-panel]')
+  await expect(form).toBeVisible()
+  const input = form.locator('[type=file]')
+  const documents = Array.from({ length: 5 }, (_, i) => ({
+    name: [
+      '产品安装手册.pdf',
+      '参数核对清单.xlsx',
+      '发布说明.docx',
+      '快速入门.pdf',
+      '设备调试指南.docx',
+    ][i]!,
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.alloc(1024 * (18 + i * 25)),
+  }))
+  await input.setInputFiles(documents)
+  await expect(form.locator('.ui-file-row')).toHaveCount(5)
+  await expect(form.locator('.ui-file-total')).toContainText('分别生成 5 份报告')
+  const status = list.getByRole('combobox', { name: '状态', exact: true })
+  const toggle = list.getByRole('button', { name: '自动刷新', exact: true })
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  const bulk = list.locator('[data-bulk-download-button]')
+  await expect(bulk).toBeHidden()
+  await status.selectOption('completed')
+  await expect(page).toHaveURL(/status=completed/)
+  await list.locator('[data-bulk-task-toggle]').check()
+  await expect(bulk).toBeVisible()
+  await expect(list.locator('[data-bulk-delete-button]')).toBeEnabled()
+  for (const width of [2560, 1920, 1440, 1024]) {
+    await page.setViewportSize({ width, height: 940 })
+    await expect(bulk).toBeInViewport({ ratio: 1 })
+    expect(await list.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(
+      1,
+    )
+    if (width === 2560)
+      expect(
+        await form.locator('.ui-file-list').evaluate((el) => el.scrollHeight - el.clientHeight),
+      ).toBeLessThanOrEqual(1)
+    if (width === 2560 || width === 1024)
+      await page.screenshot({
+        path: testInfo.outputPath('selected-' + width + '.png'),
+        fullPage: true,
+      })
+  }
+  const checked = await list.locator('[data-bulk-task]:checked').count()
+  await expect(list.locator('[data-selection-summary]')).toHaveText(`已选 ${checked} 个任务`)
+  await list.getByRole('button', { name: '取消选择' }).click()
+  await expect(list.locator('[data-bulk-task-toggle]')).toBeFocused()
+  await expect(list.locator('[data-bulk-task]:checked')).toHaveCount(0)
+  await expect(bulk).toBeHidden()
+  await expect(list.locator('.metric-grid.task-stats')).toBeVisible()
+  await list.getByRole('link', { name: '清空筛选' }).click()
+  await expect(status).toHaveValue('')
+  expect(await input.evaluate((node: HTMLInputElement) => node.files?.length)).toBe(5)
+  await form.getByText('清空全部', { exact: true }).click()
+  await expect(form.locator('.ui-file-row')).toHaveCount(0)
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+})
+
+test('收起侧栏后账户区只保留一行，问号支持键盘关闭', async ({ page }) => {
+  for (const path of ['/', '/__frontend__/admin']) {
+    await page.goto(path)
+    await page.getByRole('button', { name: '收起侧栏' }).click()
+    const footer = page.locator('.app-sidebar-footer')
+    const theme = footer.getByRole('button', { name: '切换主题' })
+    await expect(theme).toBeVisible()
+    expect((await footer.boundingBox())!.height).toBeLessThanOrEqual(52)
+    expect(await footer.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await page.getByRole('button', { name: '展开侧栏' }).click()
+    const tip = page.locator('.check-row--fixed .check-chip-tip').first()
+    await tip.focus()
+    await expect(page.getByRole('tooltip')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
+    await expect(tip).toBeFocused()
+  }
 })
