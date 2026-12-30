@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 import requests
 
 from app.models.timeouts import model_request_timeout
-from app.models.transport import configure_model_session, watch_transfer
+from app.transport.http import configure_session, watch_transfer
 
 
 class ModelDiscoveryError(Exception):
@@ -27,7 +27,7 @@ def fetch_models(
     candidates = _build_model_endpoint_candidates(api_base)
     errors = []
     with requests.Session() as session:
-        configure_model_session(session, proxy_mode)
+        configure_session(session, proxy_mode)
         read_timeout = _fetch_timeout(request_timeout)
         request_kwargs = {
             "headers": headers,

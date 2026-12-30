@@ -17,9 +17,9 @@ from app.models.provider_errors import (
     _raise_for_http_error,
     _short_text,
 )
-from app.models.transport import (
-    _force_utf8_response,
-    record_model_progress,
+from app.transport.http import (
+    force_utf8_response,
+    record_progress,
 )
 
 logger = logging.getLogger(__name__)
@@ -76,7 +76,7 @@ def _read_stream_response(
     on_output: Optional[Callable[[dict], None]] = None,
 ) -> str:
     raise_if_request_canceled(cancel_event, check_canceled, poll=True)
-    _force_utf8_response(response)
+    force_utf8_response(response)
     _raise_for_http_error(response, request_id=request_id, task_id=task_id)
     if stream_trace_enabled:
         logger.info(
@@ -179,7 +179,7 @@ def _read_stream_lines(
 
         delta, reasoning = diagnostics.observe(data, raw=line)
         if delta or reasoning:
-            record_model_progress()
+            record_progress()
         if on_output and reasoning:
             on_output({"kind": "thinking", "text": reasoning})
         phase = (

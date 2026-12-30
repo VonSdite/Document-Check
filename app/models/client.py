@@ -60,7 +60,7 @@ from app.models.streaming import (
     _StreamOutputLimitError,
 )
 from app.models.timeouts import model_request_timeout
-from app.models.transport import _close_response, _force_utf8_response, watch_transfer
+from app.transport.http import close_response, force_utf8_response, watch_transfer
 
 logger = logging.getLogger(__name__)
 
@@ -742,7 +742,7 @@ def test_model_connection(
             with watch_transfer(read_timeout):
                 response = session.post(endpoint, json=payload, **request_kwargs)
             try:
-                _force_utf8_response(response)
+                force_utf8_response(response)
                 _raise_for_http_error(response)
                 try:
                     data = response.json()
@@ -769,7 +769,7 @@ def test_model_connection(
                     )
                 return "模型连通性测试通过。"
             finally:
-                _close_response(response)
+                close_response(response)
     except requests.ConnectTimeout as exc:
         raise LLMError(f"模型服务连接超时：{connect_timeout} 秒内未建立连接") from exc
     except requests.ReadTimeout as exc:
@@ -883,7 +883,7 @@ def _run_check_attempt(
                 )
                 return content
             finally:
-                _close_response(response)
+                close_response(response)
     except requests.ConnectTimeout as exc:
         raise_if_request_canceled(cancel_event, check_canceled, poll=True)
         logger.warning(

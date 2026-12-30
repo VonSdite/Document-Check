@@ -9,6 +9,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 import requests
 
 from app.contracts.records import json_object
+from app.transport.http import session_for_network, watch_transfer
 
 HYPERLINK_CHECK_CODE = "hyperlink-validity"
 HYPERLINK_REQUEST_TIMEOUT = (5, 8)
@@ -206,12 +207,17 @@ def probe_http_url(
             response = None
             try:
                 _check_canceled(cancel_event)
-                response = _request_link(session, "HEAD", current_url, network)
+                response = _request_link(
+                    session, "HEAD", current_url, network, cancel_event
+                )
                 if response.status_code in _GET_FALLBACK_STATUSES:
                     response.close()
                     response = None
                     _check_canceled(cancel_event)
-                    response = _request_link(session, "GET", current_url, network)
+                    response = _request_link(
+                        session, "GET", current_url, network, cancel_event
+                    )
+                _check_canceled(cancel_event)
                 status_code = int(response.status_code)
                 location = str(response.headers.get("Location") or "").strip()
             except requests.exceptions.SSLError:
@@ -447,13 +453,7 @@ def _ensure_safe_http_destination(target: str) -> None:
 
 
 def _http_session(network: dict) -> requests.Session:
-    session = requests.Session()
-    proxy_mode = str(network.get("proxy_mode") or "direct").strip().lower()
-    session.trust_env = proxy_mode == "system"
-    if proxy_mode == "custom":
-        proxy = str(network.get("proxy") or "").strip()
-        if proxy:
-            session.proxies.update({"http": proxy, "https": proxy})
+    session = session_for_network(network)
     session.headers.update(
         {
             "User-Agent": "Document-Check-LinkValidator/1.0",
@@ -464,17 +464,22 @@ def _http_session(network: dict) -> requests.Session:
     return session
 
 
-def _request_link(session, method: str, target: str, network: dict):
+def _request_link(session, method: str, target: str, network: dict, cancel_event=None):
     headers = {"Range": "bytes=0-0"} if method == "GET" else None
-    return session.request(
-        method,
-        target,
-        headers=headers,
-        allow_redirects=False,
-        stream=True,
-        timeout=HYPERLINK_REQUEST_TIMEOUT,
-        verify=bool(network.get("ssl_verify")),
-    )
+    try:
+        with watch_transfer(HYPERLINK_REQUEST_TIMEOUT[1], cancel_event):
+            return session.request(
+                method,
+                target,
+                headers=headers,
+                allow_redirects=False,
+                stream=True,
+                timeout=HYPERLINK_REQUEST_TIMEOUT,
+                verify=bool(network.get("ssl_verify")),
+            )
+    except requests.RequestException:
+        _check_canceled(cancel_event)
+        raise
 
 
 def _report_item(group: dict, result: dict) -> dict:

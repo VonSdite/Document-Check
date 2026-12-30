@@ -12,6 +12,8 @@ from dataclasses import dataclass
 import requests
 from flask import current_app
 
+from app.transport.http import session_for_network, watch_transfer
+
 logger = logging.getLogger(__name__)
 
 
@@ -204,7 +206,7 @@ def _fetch_userinfo(
 
     for attempt in range(2):
         try:
-            with _build_http_session() as http_session:
+            with _build_http_session() as http_session, watch_transfer(timeout):
                 response = http_session.get(
                     userinfo_url,
                     headers=headers,
@@ -226,15 +228,9 @@ def _fetch_userinfo(
 
 def _build_http_session() -> requests.Session:
     network_config = current_app.config.get("NETWORK", {})
-    network = network_config if isinstance(network_config, dict) else {}
-    proxy_mode = str(network.get("proxy_mode") or "direct").strip().lower()
-    session = requests.Session()
-    session.trust_env = proxy_mode == "system"
-    if proxy_mode == "custom":
-        proxy = str(network.get("proxy") or "").strip()
-        if proxy:
-            session.proxies.update({"http": proxy, "https": proxy})
-    return session
+    return session_for_network(
+        network_config if isinstance(network_config, dict) else {}
+    )
 
 
 def _parse_response(

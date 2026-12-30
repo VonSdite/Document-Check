@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 import requests
 
 from app.models.errors import LLMError, raise_if_request_canceled
-from app.models.transport import configure_model_session
+from app.transport.http import configure_session
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +22,7 @@ _CANCEL_POLL_SECONDS = 0.1
 
 def _create_http_session(proxy_mode: str):
     session = requests.Session()
-    return configure_model_session(session, proxy_mode)
+    return configure_session(session, proxy_mode)
 
 
 class SessionPool:

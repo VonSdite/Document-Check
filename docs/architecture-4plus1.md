@@ -72,6 +72,7 @@ run.py 主进程
 | `infrastructure` | 本地配置、网络、日志、文件操作；`runtime` 创建进程应用上下文 |
 | `persistence` | `connection` 管理连接，`schema` 管理初始化，`settings` 管理设置，`defaults` 管理默认检查项 |
 | `identity` | 独立身份数据类型、IP 与 cookie_session 身份解析、管理权限定义与包含关系 |
+| `transport` | 对外 HTTP 连接、响应等待、取消与中断 |
 | `models` | 提供商与模型配置、模型发现、模型请求和流式协议 |
 | `documents` | PDF、DOCX、表格和标记文本提取，图片提取、页面渲染与视频抽帧 |
 | `checks` | 检查项目录、词表检查、链接校验、语种分析、报告证据约束 |
@@ -100,6 +101,9 @@ flowchart TD
     tasks --> documents[documents 文档处理]
     tasks --> checks[checks 检查规则]
     tasks --> infrastructure[infrastructure 运行基础]
+    models --> transport[transport 外部 HTTP]
+    identity --> transport
+    checks --> transport
     models --> checks
     reporting --> checks
     checks --> persistence[persistence 持久化]
@@ -185,6 +189,8 @@ app/                              Python 命名空间包
     models.py                     用户身份数据
     service.py                    IP 与 cookie_session 身份解析
     cookie_session.py             Cookie 转发换取用户信息与缓存降级
+  transport/
+    http.py                       HTTP 会话、传输监测与连接中断
   models/
     service.py                    提供商与模型配置
     discovery.py                  模型发现
@@ -193,7 +199,6 @@ app/                              Python 命名空间包
     prompt_templates.py           模型提示词及输出约定
     streaming.py                  分块回复解析与内容提取
     provider_errors.py            服务错误与可重试性判断
-    transport.py                  连接管理、传输监测与中断
     session_pool.py               HTTP 会话复用、额度与取消
     errors.py                     请求错误及取消协议
   documents/
@@ -309,6 +314,7 @@ tests/                            行为、兼容、依赖和性能回归
 | supervisor 维护线程 | 1 | 文件清理和报告统计缓存刷新 |
 | 任务进程 | 最多 4 | 一个独立模块进程执行一个任务 |
 | 任务启动状态读取线程 | 每个任务进程 1 个，位于监督器 | 消费子进程输出，记录启动阶段并接收业务就绪信号 |
+| HTTP 传输监测线程 | 每个在途对外请求 1 | 模型、链接和身份查询的响应期限与取消信号 |
 | 任务取消监测线程 | 每任务 1 | 读取取消标记与执行权变化 |
 | 任务内检查线程 | 按 `check_item_concurrency` | 一个任务内并行执行检查项 |
 

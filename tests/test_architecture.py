@@ -17,10 +17,11 @@ MODULE_DEPENDENCIES = {
     "contracts": set(),
     "persistence": {"contracts"},
     "infrastructure": {"persistence"},
-    "identity": {"persistence"},
+    "transport": set(),
+    "identity": {"persistence", "transport"},
     "documents": set(),
-    "checks": {"contracts", "persistence"},
-    "models": {"checks", "contracts", "persistence"},
+    "checks": {"contracts", "persistence", "transport"},
+    "models": {"checks", "contracts", "persistence", "transport"},
     "reporting": {"checks", "contracts", "persistence"},
     "tasks": {
         "checks",
@@ -67,6 +68,7 @@ class ModuleArchitectureTest(unittest.TestCase):
                     self.assertEqual(node.level, 0, str(path))
                     targets = [node.module or ""]
                     if node.module == "flask" and module in {
+                        "transport",
                         "contracts",
                         "persistence",
                         "checks",
