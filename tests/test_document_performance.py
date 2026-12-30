@@ -68,6 +68,69 @@ class SpreadsheetPerformanceTest(unittest.TestCase):
             self.assertIn("2026-09-14 00:00:00 | True | #DIV/0! | 普通文本", text)
             self.assertEqual(hyperlinks[0]["target"], "https://example.test")
 
+    def test_sparse_columns_use_only_actual_cells_and_preserve_false_and_zero_links(
+        self,
+    ):
+        with tempfile.TemporaryDirectory(dir=tempfile.gettempdir()) as directory:
+            path = Path(directory) / "values.xlsx"
+            book = Workbook()
+            sheet = book.active
+            for number, value in enumerate((0, False), 1):
+                cell = sheet.cell(number, 1, value)
+                cell.hyperlink = "https://example.invalid/label"
+                sheet.cell(number, 16384, "末列")
+            book.save(path)
+            book.close()
+            with patch.object(
+                spreadsheets,
+                "_spreadsheet_cell_text",
+                wraps=spreadsheets._spreadsheet_cell_text,
+            ) as render:
+                text, links = extract_document(path, "xlsx")
+            self.assertLess(render.call_count, 10)
+            self.assertIn("0（超链接：", text)
+            self.assertIn("False（超链接：", text)
+            self.assertEqual([link["display_text"] for link in links], ["0", "False"])
+            self.assertEqual(text.count(" | "), 2 * 16383)
+            self.assertTrue(text.endswith("末列"))
+
+    def test_whole_column_and_sheet_links_keep_the_range_without_expanding_blank_cells(
+        self,
+    ):
+        with tempfile.TemporaryDirectory(dir=tempfile.gettempdir()) as directory:
+            root = Path(directory)
+            path = root / "area.xlsx"
+            book = Workbook()
+            sheet = book.active
+            sheet["A1"] = "链接标题"
+            sheet["A1"].hyperlink = "https://example.invalid/range"
+            book.save(path)
+            book.close()
+            with zipfile.ZipFile(path) as archive:
+                members = {name: archive.read(name) for name in archive.namelist()}
+            source = ET.fromstring(members["xl/worksheets/sheet1.xml"])
+            element = source.find(NS + "hyperlinks")[0]
+            for reference in ("A:A", "1:1", "A1:XFD1048576"):
+                element.set("ref", reference)
+                members["xl/worksheets/sheet1.xml"] = ET.tostring(source)
+                with zipfile.ZipFile(path, "w") as archive:
+                    for name, data in members.items():
+                        archive.writestr(name, data)
+                text, links = extract_document(path, "xlsx")
+                self.assertIn("链接标题", text)
+                self.assertIn(reference, text)
+                self.assertEqual(len(links), 1)
+                self.assertTrue(links[0]["location"].endswith("!" + reference))
+
+    def test_sheet_reference_with_exclamation_point_and_mixed_case(self):
+        target = "#'Sales!Q1''s'!A3"
+        self.assertTrue(
+            spreadsheets._spreadsheet_internal_target_exists(target, {"sales!q1's"})
+        )
+        self.assertFalse(
+            spreadsheets._spreadsheet_internal_target_exists(target, {"sales"})
+        )
+
     def test_indexed_hyperlinks_match_first_declared_overlapping_range(self):
         randomizer = random.Random(23)
         ranges = []

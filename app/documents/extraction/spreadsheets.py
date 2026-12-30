@@ -40,16 +40,34 @@ def _extract_openpyxl_workbook(
         except (ET.ParseError, KeyError, OSError, zipfile.BadZipFile):
             hyperlinks = {}
         parts = []
-        workbook_titles = set(workbook.sheetnames)
+        workbook_titles = {name.casefold() for name in workbook.sheetnames}
         for sheet in workbook.worksheets:
             check_extraction_canceled(cancel_event)
+            ranges, range_links = hyperlinks.get(sheet.title, ([], []))
             rows = _openpyxl_sheet_rows_text(
                 sheet,
-                hyperlinks.get(sheet.title, []),
+                ranges,
                 extracted_hyperlinks,
                 workbook_titles,
                 cancel_event=cancel_event,
             )
+            for reference, target, label in range_links:
+                rows.append(
+                    _format_hyperlink_text(
+                        f"链接区域 {reference} {label}".strip(), target
+                    )
+                )
+                _record_hyperlink(
+                    extracted_hyperlinks,
+                    label,
+                    target,
+                    f"工作表“{sheet.title}”!{reference}",
+                    internal_target_exists=_spreadsheet_internal_target_exists(
+                        target, workbook_titles
+                    )
+                    if target.startswith("#")
+                    else None,
+                )
             if rows:
                 parts.append(f"# 工作表：{sheet.title}\n" + "\n".join(rows))
         return "\n\n".join(parts)
@@ -63,7 +81,9 @@ def _extract_xls(
     workbook = xlrd.open_workbook(str(path), on_demand=True)
     try:
         parts = []
-        for sheet in workbook.sheets():
+        workbook_titles = {name.casefold() for name in workbook.sheet_names()}
+        for sheet_index in range(workbook.nsheets):
+            sheet = workbook.sheet_by_index(sheet_index)
             rows = []
             for row_index in range(sheet.nrows):
                 check_extraction_canceled(cancel_event)
@@ -78,7 +98,7 @@ def _extract_xls(
                             target = (
                                 f"{target}#{textmark}" if target else f"#{textmark}"
                             )
-                        label = value or hyperlink.desc
+                        label = _spreadsheet_cell_text(value) or hyperlink.desc
                         value = _format_hyperlink_text(label, target)
                         _record_hyperlink(
                             hyperlinks,
@@ -91,7 +111,7 @@ def _extract_xls(
                             internal_target_exists=(
                                 _spreadsheet_internal_target_exists(
                                     target,
-                                    set(workbook.sheet_names()),
+                                    workbook_titles,
                                 )
                                 if target.startswith("#")
                                 else None
@@ -101,6 +121,7 @@ def _extract_xls(
                 row_text = _spreadsheet_row_text(values)
                 if row_text:
                     rows.append(row_text)
+            workbook.unload_sheet(sheet_index)
             if rows:
                 parts.append(f"# 工作表：{sheet.name}\n" + "\n".join(rows))
         return "\n\n".join(parts)
@@ -172,6 +193,17 @@ class _RowHyperlinks:
         self.position = 0
         self.active = []
 
+    def columns(self, values):
+        """按列只处理有内容或链接的位置，重叠链接只展开一次。"""
+        if not self.starts:
+            return sorted(values)
+        columns = set(values)
+        through = 0
+        for start, _, end, _, _ in self.starts:
+            columns.update(range(max(through + 1, start), end + 1))
+            through = max(end, through)
+        return sorted(columns)
+
     def at(self, column_index):
         while (
             self.position < len(self.starts)
@@ -233,18 +265,22 @@ def _openpyxl_sheet_rows_text(
                             formulas[column] = formula
                         else:
                             formulas.pop(column, None)
-                last_column = max(max(values, default=0), row_links.last_column)
-                if not last_column:
-                    continue
                 output = []
-                for column in range(1, last_column + 1):
+                previous_column = 1
+                for column in row_links.columns(values):
                     value = values.get(column)
-                    hyperlink = row_links.at(column)
+                    hyperlink = (
+                        row_links.at(column)
+                        if column <= row_links.last_column
+                        else None
+                    )
                     target = _xlsx_formula_hyperlink_target(
                         formulas.get(column, value)
                     ) or (hyperlink[0] if hyperlink else "")
                     if target:
-                        label = value or (hyperlink[1] if hyperlink else "")
+                        label = _spreadsheet_cell_text(value) or (
+                            hyperlink[1] if hyperlink else ""
+                        )
                         value = _format_hyperlink_text(label, target)
                         _record_hyperlink(
                             extracted_hyperlinks,
@@ -259,17 +295,20 @@ def _openpyxl_sheet_rows_text(
                                 else None
                             ),
                         )
-                    output.append(value)
-                row_text = _spreadsheet_row_text(output)
-                if row_text:
-                    rows.append(row_text)
+                    cell_text = _spreadsheet_cell_text(value)
+                    if cell_text:
+                        output.append(" | " * (column - previous_column))
+                        output.append(cell_text)
+                        previous_column = column
+                if output:
+                    rows.append("".join(output))
             previous_row = row_index
     return rows
 
 
 def _extract_xlsx_hyperlinks(
     path: Path, workbook, *, cancel_event=None
-) -> dict[str, list[tuple]]:
+) -> dict[str, tuple[list, list]]:
     result = {}
     with zipfile.ZipFile(path) as archive:
         archive_names = set(archive.namelist())
@@ -282,34 +321,62 @@ def _extract_xlsx_hyperlinks(
                 archive_names,
                 sheet_path,
             )
-            items = []
+            links = _SpreadsheetLinks(relationships, cancel_event)
+            parser = ET.XMLParser(target=links)
             with archive.open(sheet_path) as source:
-                for _event, element in ET.iterparse(source, events=("end",)):
-                    if element.tag == f"{{{_SPREADSHEETML_NAMESPACE}}}row":
-                        check_extraction_canceled(cancel_event)
-                    if element.tag != f"{{{_SPREADSHEETML_NAMESPACE}}}hyperlink":
-                        element.clear()
-                        continue
-                    cell_range = str(element.get("ref") or "").strip()
-                    relationship_id = element.get(
-                        f"{{{_OFFICE_RELATIONSHIP_NAMESPACE}}}id"
-                    )
-                    target = _clean_hyperlink_target(
-                        relationships.get(relationship_id, "")
-                    )
-                    if not target:
-                        location = _clean_hyperlink_target(element.get("location"))
-                        target = f"#{location}" if location else ""
-                    try:
-                        bounds = range_boundaries(cell_range)
-                    except ValueError:
-                        bounds = None
-                    if target and bounds:
-                        items.append((*bounds, target, element.get("display") or ""))
-                    element.clear()
-            if items:
-                result[sheet.title] = items
+                while chunk := source.read(128 * 1024):
+                    check_extraction_canceled(cancel_event)
+                    parser.feed(chunk)
+                parser.close()
+            if links.cells or links.ranges:
+                result[sheet.title] = links.cells, links.ranges
     return result
+
+
+class _SpreadsheetLinks:
+    """只收集链接声明，整行、整列及超大覆盖区域按一个范围保留。"""
+
+    def __init__(self, relationships, cancel_event):
+        self.relationships = relationships
+        self.cancel_event = cancel_event
+        self.cells = []
+        self.ranges = []
+        self.expanded_cells = 0
+
+    def start(self, tag, attributes):
+        if tag != f"{{{_SPREADSHEETML_NAMESPACE}}}hyperlink":
+            return
+        check_extraction_canceled(self.cancel_event)
+        reference = str(attributes.get("ref") or "").strip()
+        relationship = attributes.get(f"{{{_OFFICE_RELATIONSHIP_NAMESPACE}}}id")
+        target = _clean_hyperlink_target(self.relationships.get(relationship, ""))
+        location = _clean_hyperlink_target(attributes.get("location"))
+        if location and "#" not in target:
+            target = f"{target}#{location.lstrip('#')}"
+        if not reference or not target:
+            return
+        try:
+            bounds = range_boundaries(reference)
+        except ValueError:
+            return
+        left, top, right, bottom = bounds
+        label = attributes.get("display") or ""
+        if None in bounds:
+            if any(value is not None for value in bounds):
+                self.ranges.append((reference, target, label))
+            return
+        if not (1 <= left <= right <= 16384 and 1 <= top <= bottom <= 1048576):
+            return
+        cells = (right - left + 1) * (bottom - top + 1)
+        # 控制空白位置的展开成本，原始单元格独立读取。
+        if cells > 1 and (
+            self.expanded_cells + cells > 65_536
+            or right * (bottom - top + 1) > 1_048_576
+        ):
+            self.ranges.append((reference, target, label))
+            return
+        self.expanded_cells += cells
+        self.cells.append((*bounds, target, label))
 
 
 def _xlsx_sheet_relationships(
@@ -351,19 +418,10 @@ def _spreadsheet_internal_target_exists(target: str, workbook_titles: set[str]) 
     location = str(target or "").lstrip("#").strip()
     if not location:
         return False
-    sheet_name = location.split("!", 1)[0].strip().strip("'").replace("''", "'")
+    sheet_name = location.rsplit("!", 1)[0].strip().strip("'").replace("''", "'")
     if "!" not in location:
         return True
-    return sheet_name in workbook_titles
-
-
-def _spreadsheet_rows_text(rows) -> list[str]:
-    result = []
-    for row in rows:
-        row_text = _spreadsheet_row_text(row)
-        if row_text:
-            result.append(row_text)
-    return result
+    return sheet_name.casefold() in workbook_titles
 
 
 def _spreadsheet_row_text(values) -> str:
