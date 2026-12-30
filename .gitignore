@@ -7,6 +7,7 @@ __pycache__/
 .mypy_cache/
 .codegraph/
 .uv-cache/
+/tmp/
 
 instance/
 uploads/
