@@ -4526,21 +4526,27 @@ class AdminSettingsRouteTest(unittest.TestCase):
                 .fetchone()
             )
 
-        response = self.client.post(
-            "/",
-            data={
-                "document": [
-                    (
-                        io.BytesIO(f"document {index}".encode("utf-8")),
-                        f"doc-{index:02d}.txt",
-                    )
-                    for index in range(21)
-                ],
-                "checks": self._configure_document_scheme(item["id"]),
-                "model_id": model_id,
-            },
-            content_type="multipart/form-data",
-        )
+        from app.tasks.submission import _check_snapshot_json
+
+        with patch(
+            "app.tasks.submission._check_snapshot_json", wraps=_check_snapshot_json
+        ) as snapshot:
+            response = self.client.post(
+                "/",
+                data={
+                    "document": [
+                        (
+                            io.BytesIO(f"document {index}".encode("utf-8")),
+                            f"doc-{index:02d}.txt",
+                        )
+                        for index in range(21)
+                    ],
+                    "checks": self._configure_document_scheme(item["id"]),
+                    "model_id": model_id,
+                },
+                content_type="multipart/form-data",
+            )
+        snapshot.assert_called_once()
 
         self.assertEqual(response.status_code, 302)
         with self.app.app_context():
@@ -4673,6 +4679,45 @@ class AdminSettingsRouteTest(unittest.TestCase):
                 .fetchone()["total"]
             )
         self.assertEqual(total, 0)
+        self.assertEqual(list(Path(self.app.config["UPLOAD_FOLDER"]).iterdir()), [])
+
+    def test_failed_second_insert_rolls_back_batch_and_all_files(self):
+        model_id = self._configure_provider()
+        with self.app.app_context():
+            db = get_db()
+            item_id = db.execute(
+                "SELECT id FROM check_items WHERE code='compliance'"
+            ).fetchone()[0]
+            db.execute("""CREATE TRIGGER abort_second BEFORE INSERT ON tasks
+                          WHEN NEW.original_filename='second.txt'
+                          BEGIN SELECT RAISE(ABORT,'second failed'); END""")
+        with self.assertLogs("app.tasks.submission", level="ERROR"):
+            response = self.client.post(
+                "/",
+                data={
+                    "document": [
+                        (io.BytesIO(b"one"), "first.txt"),
+                        (io.BytesIO(b"two"), "second.txt"),
+                    ],
+                    "checks": self._configure_document_scheme(item_id),
+                    "model_id": model_id,
+                },
+            )
+        self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            self.assertEqual(
+                get_db().execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 0
+            )
+        self.assertEqual(list(Path(self.app.config["UPLOAD_FOLDER"]).iterdir()), [])
+
+    def test_image_upload_without_extension_gets_format_message(self):
+        response = self.client.post(
+            "/images",
+            data={"document": (io.BytesIO(b"file"), "no-extension")},
+            follow_redirects=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("图片检查仅支持 PDF 文件", response.text)
         self.assertEqual(list(Path(self.app.config["UPLOAD_FOLDER"]).iterdir()), [])
 
     def test_create_image_task_defers_image_extraction_to_worker(self):

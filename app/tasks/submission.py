@@ -6,7 +6,6 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.checks.catalog import get_enabled_check_items
 from app.contracts.task_types import (
     CONSISTENCY_MAX_DATA_FILES,
     CONSISTENCY_MAX_MATERIAL_FILES,
@@ -19,7 +18,7 @@ from app.contracts.task_types import (
 )
 from app.documents.extraction import allowed_file, extension_of
 from app.documents.skill_packages import skill_metadata
-from app.documents.videos import allowed_video_file, video_extension_of
+from app.documents.videos import allowed_video_file
 from app.identity.models import UserIdentity
 from app.models.service import _find_enabled_model
 from app.persistence.check_item_pool import LOCAL_CHECK_CODES
@@ -28,7 +27,6 @@ from app.persistence.connection import get_db, now_text
 from app.persistence.settings import document_check_round_settings
 from app.tasks.files import (
     _clean_upload_filename,
-    _remove_uploaded_file,
     _remove_uploaded_files,
     _save_uploaded_file,
     _upload_destination,
@@ -109,41 +107,35 @@ def _consistency_title_from_groups(
 
 
 def _enabled_check_item_snapshots(
-    db, check_ids: list[int], task_type: str, profile_id: str = "default"
+    db, check_ids: list[int] | None, task_type: str, profile_id: str = "default"
 ) -> list[dict]:
-    unique_ids = []
-    seen = set()
-    for check_id in check_ids:
-        if check_id not in seen:
-            unique_ids.append(check_id)
-            seen.add(check_id)
-    if not unique_ids:
+    unique_ids = list(dict.fromkeys(check_ids or []))
+    if not unique_ids and (check_ids is not None or task_type != DOCUMENT_TASK_TYPE):
         return []
-
-    placeholders = ",".join("?" for _ in unique_ids)
     if task_type != DOCUMENT_TASK_TYPE:
         if profile_id != "default":
             return []
         return [
             dict(row)
             for row in db.execute(
-                f"""SELECT id, code, name, prompt FROM check_items
-                WHERE id IN ({placeholders}) AND task_type = ? AND profile_id = 'default' AND enabled = 1
+                """SELECT id, code, name, prompt FROM check_items
+                WHERE id IN (SELECT value FROM json_each(?)) AND task_type = ? AND profile_id = 'default' AND enabled = 1
                 ORDER BY sort_order ASC, id ASC""",
-                (*unique_ids, task_type),
+                (json.dumps(unique_ids), task_type),
             )
         ]
     rows = db.execute(
-        f"""
+        """
         SELECT c.id, c.code, c.template_code, c.name, c.prompt, c.check_method, c.skill_package_json,
             p.id AS profile_id, p.name AS profile_name, p.revision
         FROM check_items c JOIN check_profile_items m ON m.check_item_id = c.id
         JOIN check_profiles p ON p.id = m.profile_id
-        WHERE c.id IN ({placeholders}) AND c.task_type = ? AND p.id = ? AND c.enabled = 1 AND p.enabled = 1 AND c.pool_item_id = c.id
+        WHERE c.task_type = ? AND p.id = ? AND c.enabled = 1 AND p.enabled = 1 AND c.pool_item_id = c.id
         ORDER BY c.sort_order ASC, c.id ASC
         """,
-        tuple(unique_ids + [task_type, profile_id]),
+        (task_type, profile_id),
     ).fetchall()
+    selected = set(unique_ids) if check_ids is not None else None
     return [
         {
             "profile": {
@@ -173,6 +165,7 @@ def _enabled_check_item_snapshots(
             ),
         }
         for row in rows
+        if selected is None or row["id"] in selected
     ]
 
 
@@ -186,11 +179,109 @@ def _check_snapshot_json(checks):
     )
 
 
+_TASK_INSERT = """
+    INSERT INTO tasks(
+        task_type, ip, username_snapshot, owner_subject, owner_name_snapshot, owner_source,
+        submission_token, original_filename, stored_filename, file_type, file_size,
+        document_meta_json, checks_json, checks_snapshot_json, check_profile_id,
+        check_profile_snapshot_json, provider_id, provider_name, model_name, api_base,
+        api_key, request_timeout, max_input_chars, force_disable_thinking, reasoning_effort,
+        status, progress, created_at, updated_at
+    ) VALUES (
+        :task_type, :ip, :owner_name, :owner_subject, :owner_name, :owner_source,
+        :submission_token, :original_filename, :stored_filename, :file_type, :file_size,
+        :document_meta_json, :checks_json, :checks_snapshot_json, :check_profile_id,
+        :check_profile_snapshot_json, :provider_id, :provider_name, :model_name, :api_base,
+        :api_key, :request_timeout, :max_input_chars, :force_disable_thinking, :reasoning_effort,
+        'queued', 0, :created_at, :created_at
+    )
+"""
+
+
+def _submission_snapshot(identity, submission, task_type, label, messages):
+    """在保存文件前确定本批次的检查项、方案和模型配置。"""
+    ids = list(dict.fromkeys(submission.check_ids))
+    if not ids:
+        messages.append((f"请至少选择一个{label}。", "error"))
+        return None
+    checks = _enabled_check_item_snapshots(
+        get_db(),
+        None if task_type == DOCUMENT_TASK_TYPE else ids,
+        task_type,
+        submission.profile_id,
+    )
+    if {item["id"] for item in checks} != set(ids):
+        message = (
+            "方案检查项已调整，请刷新页面后按方案提交。"
+            if task_type == DOCUMENT_TASK_TYPE
+            else f"请选择当前可用的{label}。"
+        )
+        messages.append((message, "error"))
+        return None
+    model = _find_enabled_model(submission.model_id, identity.subject)
+    if model is None:
+        messages.append(("请选择可用模型。", "error"))
+        return None
+    profile = check_profile_snapshot(checks)
+    return {
+        "task_type": task_type,
+        "ip": identity.ip,
+        "owner_name": identity.display_name or None,
+        "owner_subject": identity.subject,
+        "owner_source": identity.source,
+        "submission_token": None,
+        "checks_json": json.dumps(ids),
+        "checks_snapshot_json": _check_snapshot_json(checks),
+        "check_profile_id": profile["id"],
+        "check_profile_snapshot_json": json.dumps(profile, ensure_ascii=False),
+        "provider_id": model["provider_id"],
+        "provider_name": model["provider_name"],
+        "model_name": model["model_name"],
+        "api_base": model["api_base"],
+        "api_key": model["api_key"],
+        "request_timeout": model["request_timeout"],
+        "max_input_chars": model["max_input_chars"],
+        "force_disable_thinking": int(model["force_disable_thinking"]),
+        "reasoning_effort": model["reasoning_effort"] or None,
+    }
+
+
+def _save_source(upload, snapshot, created_at, saved_paths):
+    file_type = extension_of(upload.filename)
+    original = _clean_upload_filename(upload.filename, file_type)
+    stored, path = _upload_destination(
+        original, snapshot["owner_subject"], created_at, file_type
+    )
+    size = _save_uploaded_file(upload, path)
+    saved_paths.append(path)
+    return {
+        "original_filename": original,
+        "stored_filename": stored,
+        "file_type": file_type,
+        "file_size": size,
+    }
+
+
+def _task_row(snapshot, source, created_at, **metadata):
+    return {
+        **snapshot,
+        **source,
+        "created_at": created_at,
+        "document_meta_json": json.dumps(
+            {"preprocessing": {"status": "pending"}, **metadata}, ensure_ascii=False
+        ),
+    }
+
+
+def _enqueue(rows):
+    with get_db() as db:
+        db.executemany(_TASK_INSERT, rows)
+
+
 def submit_document_task(
     identity: UserIdentity, submission: TaskSubmission
 ) -> SubmissionResult:
     messages = []
-    db = get_db()
     round_settings = document_check_round_settings()
     rounds_value = submission.check_rounds
     if rounds_value is None or rounds_value == "":
@@ -222,40 +313,19 @@ def submit_document_task(
             )
             return SubmissionResult(DOCUMENT_TASK_TYPE, messages)
 
-    check_ids = submission.check_ids
-    if not check_ids:
-        messages.append(("请至少选择一个检查项。", "error"))
-        return SubmissionResult(DOCUMENT_TASK_TYPE, messages)
-    check_snapshots = _enabled_check_item_snapshots(
-        db, check_ids, DOCUMENT_TASK_TYPE, submission.profile_id
+    snapshot = _submission_snapshot(
+        identity, submission, DOCUMENT_TASK_TYPE, "检查项", messages
     )
-    configured = {
-        item["id"]
-        for item in get_enabled_check_items(DOCUMENT_TASK_TYPE, submission.profile_id)
-    }
-    if set(check_ids) != configured:
-        messages.append(("方案检查项已调整，请刷新页面后按方案提交。", "error"))
+    if snapshot is None:
         return SubmissionResult(DOCUMENT_TASK_TYPE, messages)
-    if len(check_snapshots) != len(set(check_ids)):
-        messages.append(("请选择当前可用的检查项。", "error"))
-        return SubmissionResult(DOCUMENT_TASK_TYPE, messages)
-
-    model_id = submission.model_id
-    model = _find_enabled_model(model_id, identity.subject)
-    if model is None:
-        messages.append(("请选择可用模型。", "error"))
-        return SubmissionResult(DOCUMENT_TASK_TYPE, messages)
-
-    saved_paths: list[Path] = []
+    saved_paths = []
     try:
+        created_at = now_text()
         rows = [
-            _prepare_document_task_row(
-                upload,
-                identity,
-                model,
-                check_ids,
-                check_snapshots,
-                saved_paths,
+            _task_row(
+                snapshot,
+                _save_source(upload, snapshot, created_at, saved_paths),
+                created_at,
                 check_rounds=check_rounds,
             )
             for upload in uploads
@@ -265,85 +335,13 @@ def submit_document_task(
         logger.exception("准备单文档检查任务失败")
         messages.append((_unexpected_upload_preparation_message(exc), "error"))
         return SubmissionResult(DOCUMENT_TASK_TYPE, messages)
-
     try:
-        db.executemany(
-            """
-            INSERT INTO tasks(
-                task_type, ip, username_snapshot, owner_subject, owner_name_snapshot, owner_source,
-                original_filename, stored_filename, file_type, file_size,
-                document_text, document_meta_json, checks_json, checks_snapshot_json, check_profile_id, check_profile_snapshot_json, provider_id, provider_name, model_name,
-                api_base, api_key, request_timeout, max_input_chars, force_disable_thinking, reasoning_effort,
-                status, progress, created_at, updated_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?)
-            """,
-            rows,
-        )
-        db.commit()
+        _enqueue(rows)
     except Exception:
-        db.rollback()
         _remove_uploaded_files(saved_paths)
         logger.exception("创建单文档检查任务失败")
         messages.append(("创建任务失败，请稍后再试。", "error"))
-        return SubmissionResult(DOCUMENT_TASK_TYPE, messages)
     return SubmissionResult(DOCUMENT_TASK_TYPE, messages)
-
-
-def _prepare_document_task_row(
-    upload,
-    identity: UserIdentity,
-    model: dict,
-    check_ids: list[int],
-    check_snapshots: list[dict],
-    saved_paths: list[Path],
-    *,
-    check_rounds: int,
-):
-    file_type = extension_of(upload.filename)
-    original_filename = _clean_upload_filename(upload.filename, file_type)
-    created_at = now_text()
-    stored_filename, destination = _upload_destination(
-        original_filename,
-        identity.subject,
-        created_at,
-        file_type,
-    )
-    file_size = _save_uploaded_file(upload, destination)
-    saved_paths.append(destination)
-    owner_name = identity.display_name or None
-    return (
-        DOCUMENT_TASK_TYPE,
-        identity.ip,
-        owner_name,
-        identity.subject,
-        owner_name,
-        identity.source,
-        original_filename,
-        stored_filename,
-        file_type,
-        file_size,
-        None,
-        json.dumps(
-            {"preprocessing": {"status": "pending"}, "check_rounds": check_rounds},
-            ensure_ascii=False,
-        ),
-        json.dumps(check_ids, ensure_ascii=False),
-        _check_snapshot_json(check_snapshots),
-        check_profile_snapshot(check_snapshots)["id"],
-        json.dumps(check_profile_snapshot(check_snapshots), ensure_ascii=False),
-        model["provider_id"],
-        model["provider_name"],
-        model["model_name"],
-        model["api_base"],
-        model["api_key"],
-        model["request_timeout"],
-        model["max_input_chars"],
-        1 if model["force_disable_thinking"] else 0,
-        model["reasoning_effort"] or None,
-        created_at,
-        created_at,
-    )
 
 
 def _unexpected_upload_preparation_message(error: Exception) -> str:
@@ -367,105 +365,32 @@ def submit_image_task(
     identity: UserIdentity, submission: TaskSubmission
 ) -> SubmissionResult:
     messages = []
-    db = get_db()
     upload = submission.first_file("document")
     if upload is None or not upload.filename:
         messages.append(("请选择要提取图片的文档。", "error"))
         return SubmissionResult(IMAGE_TASK_TYPE, messages)
-    file_type = extension_of(upload.filename)
-    if file_type != "pdf":
+    if not allowed_file(upload.filename) or extension_of(upload.filename) != "pdf":
         messages.append(("图片检查仅支持 PDF 文件。", "error"))
         return SubmissionResult(IMAGE_TASK_TYPE, messages)
-
-    check_ids = submission.check_ids
-    if not check_ids:
-        messages.append(("请至少选择一个图片检查项。", "error"))
-        return SubmissionResult(IMAGE_TASK_TYPE, messages)
-    check_snapshots = _enabled_check_item_snapshots(
-        db, check_ids, IMAGE_TASK_TYPE, submission.profile_id
+    snapshot = _submission_snapshot(
+        identity, submission, IMAGE_TASK_TYPE, "图片检查项", messages
     )
-    if len(check_snapshots) != len(set(check_ids)):
-        messages.append(("请选择当前可用的图片检查项。", "error"))
+    if snapshot is None:
         return SubmissionResult(IMAGE_TASK_TYPE, messages)
-
-    model_id = submission.model_id
-    model = _find_enabled_model(model_id, identity.subject)
-    if model is None:
-        messages.append(("请选择可用模型。", "error"))
-        return SubmissionResult(IMAGE_TASK_TYPE, messages)
-
-    original_filename = _clean_upload_filename(upload.filename, file_type)
-    created_at = now_text()
-    stored_filename, destination = _upload_destination(
-        original_filename, identity.subject, created_at, file_type
-    )
+    saved_paths = []
     try:
-        file_size = _save_uploaded_file(upload, destination)
+        created_at = now_text()
+        source = _save_source(upload, snapshot, created_at, saved_paths)
+        _enqueue([_task_row(snapshot, source, created_at, source_document=source)])
     except Exception:
-        logger.exception("保存图片检查文档失败")
-        messages.append(("PDF 上传失败，请稍后再试。", "error"))
-        return SubmissionResult(IMAGE_TASK_TYPE, messages)
-
-    document_meta = {
-        "source_document": {
-            "original_filename": original_filename,
-            "stored_filename": stored_filename,
-            "file_type": file_type,
-            "file_size": file_size,
-        },
-        "preprocessing": {"status": "pending"},
-    }
-    owner_name = identity.display_name or None
-    try:
-        db.execute(
-            """
-            INSERT INTO tasks(
-                task_type, ip, username_snapshot, owner_subject, owner_name_snapshot, owner_source,
-                original_filename, stored_filename, file_type, file_size,
-                document_text, document_meta_json, checks_json, checks_snapshot_json, check_profile_id, check_profile_snapshot_json,
-                provider_id, provider_name, model_name, api_base, api_key, request_timeout,
-                max_input_chars, force_disable_thinking, reasoning_effort,
-                status, progress, created_at, updated_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?)
-            """,
-            (
-                IMAGE_TASK_TYPE,
-                identity.ip,
-                owner_name,
-                identity.subject,
-                owner_name,
-                identity.source,
-                original_filename,
-                stored_filename,
-                file_type,
-                file_size,
-                None,
-                json.dumps(document_meta, ensure_ascii=False),
-                json.dumps(check_ids, ensure_ascii=False),
-                _check_snapshot_json(check_snapshots),
-                check_profile_snapshot(check_snapshots)["id"],
-                json.dumps(check_profile_snapshot(check_snapshots), ensure_ascii=False),
-                model["provider_id"],
-                model["provider_name"],
-                model["model_name"],
-                model["api_base"],
-                model["api_key"],
-                model["request_timeout"],
-                model["max_input_chars"],
-                1 if model["force_disable_thinking"] else 0,
-                model["reasoning_effort"] or None,
-                created_at,
-                created_at,
-            ),
-        )
-        db.commit()
-    except Exception:
-        db.rollback()
-        _remove_uploaded_file(destination)
         logger.exception("创建图片检查任务失败")
-        messages.append(("创建图片检查任务失败，请稍后再试。", "error"))
-        return SubmissionResult(IMAGE_TASK_TYPE, messages)
+        message = (
+            "创建图片检查任务失败，请稍后再试。"
+            if saved_paths
+            else "PDF 上传失败，请稍后再试。"
+        )
+        _remove_uploaded_files(saved_paths)
+        messages.append((message, "error"))
     return SubmissionResult(IMAGE_TASK_TYPE, messages)
 
 
@@ -473,43 +398,23 @@ def submit_video_task(
     identity: UserIdentity, submission: TaskSubmission
 ) -> SubmissionResult:
     messages = []
-    db = get_db()
     uploads = submission.uploads("video")
     if not uploads:
         messages.append(("请至少选择一个要质检的视频。", "error"))
         return SubmissionResult(VIDEO_TASK_TYPE, messages)
 
-    check_ids = submission.check_ids
-    if not check_ids:
-        messages.append(("请至少选择一个视频检查项。", "error"))
-        return SubmissionResult(VIDEO_TASK_TYPE, messages)
-    check_snapshots = _enabled_check_item_snapshots(
-        db, check_ids, VIDEO_TASK_TYPE, submission.profile_id
+    snapshot = _submission_snapshot(
+        identity, submission, VIDEO_TASK_TYPE, "视频检查项", messages
     )
-    if len(check_snapshots) != len(set(check_ids)):
-        messages.append(("请选择当前可用的视频检查项。", "error"))
+    if snapshot is None:
         return SubmissionResult(VIDEO_TASK_TYPE, messages)
-
-    model_id = submission.model_id
-    model = _find_enabled_model(model_id, identity.subject)
-    if model is None:
-        messages.append(("请选择可用模型。", "error"))
-        return SubmissionResult(VIDEO_TASK_TYPE, messages)
-
     created_count = 0
     failures = []
     for upload in uploads:
         filename = (
             Path(str(upload.filename or "").replace("\\", "/")).name or "未命名视频"
         )
-        error = _create_video_task_from_upload(
-            db,
-            upload,
-            identity,
-            model,
-            check_ids,
-            check_snapshots,
-        )
+        error = _create_video_task_from_upload(upload, filename, snapshot)
         if error:
             failures.append((filename, error))
         else:
@@ -522,95 +427,22 @@ def submit_video_task(
     return SubmissionResult(VIDEO_TASK_TYPE, messages)
 
 
-def _create_video_task_from_upload(
-    db,
-    upload,
-    identity: UserIdentity,
-    model: dict,
-    check_ids: list[int],
-    check_snapshots: list[dict],
-) -> str | None:
-    upload_filename = (
-        Path(str(upload.filename or "").replace("\\", "/")).name or "未命名视频"
-    )
-    if not allowed_video_file(upload_filename):
+def _create_video_task_from_upload(upload, filename, snapshot) -> str | None:
+    if not allowed_video_file(filename):
         return "不是支持的视频类型，仅支持 mp4、mov、mkv、webm、avi、m4v 文件。"
-
-    file_type = video_extension_of(upload_filename)
-    original_filename = _clean_upload_filename(upload_filename, file_type)
+    saved_paths = []
     try:
         created_at = now_text()
-        stored_filename, destination = _upload_destination(
-            original_filename, identity.subject, created_at, file_type
+        source = _save_source(upload, snapshot, created_at, saved_paths)
+        _enqueue([_task_row(snapshot, source, created_at, source_video=source)])
+    except Exception:
+        logger.exception("创建视频检查任务失败 file=%s", filename)
+        _remove_uploaded_files(saved_paths)
+        return (
+            "创建视频检查任务失败，请稍后再试。"
+            if saved_paths
+            else "视频上传失败，请稍后再试。"
         )
-    except Exception:
-        logger.exception("准备视频检查上传路径失败 file=%s", original_filename)
-        return "视频上传准备失败，请稍后再试。"
-    try:
-        file_size = _save_uploaded_file(upload, destination)
-    except Exception:
-        logger.exception("保存视频检查文件失败 file=%s", original_filename)
-        return "视频上传失败，请稍后再试。"
-
-    try:
-        document_meta = {
-            "source_video": {
-                "original_filename": original_filename,
-                "stored_filename": stored_filename,
-                "file_type": file_type,
-                "file_size": file_size,
-            },
-            "preprocessing": {"status": "pending"},
-        }
-        owner_name = identity.display_name or None
-        db.execute(
-            """
-            INSERT INTO tasks(
-                task_type, ip, username_snapshot, owner_subject, owner_name_snapshot, owner_source,
-                original_filename, stored_filename, file_type, file_size,
-                document_text, document_meta_json, checks_json, checks_snapshot_json, check_profile_id, check_profile_snapshot_json,
-                provider_id, provider_name, model_name, api_base, api_key, request_timeout,
-                max_input_chars, force_disable_thinking, reasoning_effort,
-                status, progress, created_at, updated_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?)
-            """,
-            (
-                VIDEO_TASK_TYPE,
-                identity.ip,
-                owner_name,
-                identity.subject,
-                owner_name,
-                identity.source,
-                original_filename,
-                stored_filename,
-                file_type,
-                file_size,
-                None,
-                json.dumps(document_meta, ensure_ascii=False),
-                json.dumps(check_ids, ensure_ascii=False),
-                _check_snapshot_json(check_snapshots),
-                check_profile_snapshot(check_snapshots)["id"],
-                json.dumps(check_profile_snapshot(check_snapshots), ensure_ascii=False),
-                model["provider_id"],
-                model["provider_name"],
-                model["model_name"],
-                model["api_base"],
-                model["api_key"],
-                model["request_timeout"],
-                model["max_input_chars"],
-                1 if model["force_disable_thinking"] else 0,
-                model["reasoning_effort"] or None,
-                created_at,
-                created_at,
-            ),
-        )
-        db.commit()
-    except Exception:
-        db.rollback()
-        _remove_uploaded_file(destination)
-        logger.exception("创建视频检查任务失败 file=%s", original_filename)
-        return "创建视频检查任务失败，请稍后再试。"
     return None
 
 
@@ -630,7 +462,6 @@ def submit_consistency_task(
     identity: UserIdentity, submission: TaskSubmission
 ) -> SubmissionResult:
     messages = []
-    db = get_db()
     master_uploads = submission.uploads("master_documents")
     related_uploads = submission.uploads("related_documents")
     if not _validate_consistency_uploads(
@@ -642,114 +473,13 @@ def submit_consistency_task(
     ):
         return SubmissionResult(CONSISTENCY_TASK_TYPE, messages)
 
-    check_ids = submission.check_ids
-    if not check_ids:
-        messages.append(("请至少选择一个多文档对照项。", "error"))
-        return SubmissionResult(CONSISTENCY_TASK_TYPE, messages)
-    check_snapshots = _enabled_check_item_snapshots(
-        db, check_ids, CONSISTENCY_TASK_TYPE, submission.profile_id
+    return _submit_grouped_task(
+        identity,
+        submission,
+        CONSISTENCY_TASK_TYPE,
+        "多文档对照",
+        [("master", "素材文档", master_uploads), ("related", "资料", related_uploads)],
     )
-    if len(check_snapshots) != len(set(check_ids)):
-        messages.append(("请选择当前可用的多文档对照项。", "error"))
-        return SubmissionResult(CONSISTENCY_TASK_TYPE, messages)
-
-    model_id = submission.model_id
-    model = _find_enabled_model(model_id, identity.subject)
-    if model is None:
-        messages.append(("请选择可用模型。", "error"))
-        return SubmissionResult(CONSISTENCY_TASK_TYPE, messages)
-
-    created_at = now_text()
-    saved_paths = []
-    try:
-        master_files = _save_consistency_upload_group(
-            master_uploads, identity.subject, created_at, saved_paths
-        )
-        related_files = _save_consistency_upload_group(
-            related_uploads, identity.subject, created_at, saved_paths
-        )
-    except Exception:
-        _remove_uploaded_files(saved_paths)
-        logger.exception("准备多文档对照任务失败")
-        messages.append(("文档上传失败，请稍后再试。", "error"))
-        return SubmissionResult(CONSISTENCY_TASK_TYPE, messages)
-
-    document_meta = {
-        "groups": [
-            {
-                "role": "master",
-                "label": "素材文档",
-                "files": [
-                    _persisted_file_info(file_info) for file_info in master_files
-                ],
-            },
-            {
-                "role": "related",
-                "label": "资料",
-                "files": [
-                    _persisted_file_info(file_info) for file_info in related_files
-                ],
-            },
-        ],
-        "preprocessing": {"status": "pending"},
-    }
-    all_files = master_files + related_files
-    first_file = all_files[0]
-    file_size = sum(file_info["file_size"] for file_info in all_files)
-    original_filename = _consistency_title_from_groups(document_meta["groups"])
-    owner_name = identity.display_name or None
-
-    try:
-        db.execute(
-            """
-            INSERT INTO tasks(
-                task_type, ip, username_snapshot, owner_subject, owner_name_snapshot, owner_source,
-                original_filename, stored_filename, file_type, file_size,
-                document_text, document_meta_json, checks_json, checks_snapshot_json, check_profile_id, check_profile_snapshot_json,
-                provider_id, provider_name, model_name, api_base, api_key, request_timeout,
-                max_input_chars, force_disable_thinking, reasoning_effort,
-                status, progress, created_at, updated_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?)
-            """,
-            (
-                CONSISTENCY_TASK_TYPE,
-                identity.ip,
-                owner_name,
-                identity.subject,
-                owner_name,
-                identity.source,
-                original_filename,
-                first_file["stored_filename"],
-                "多文档",
-                file_size,
-                None,
-                json.dumps(document_meta, ensure_ascii=False),
-                json.dumps(check_ids, ensure_ascii=False),
-                _check_snapshot_json(check_snapshots),
-                check_profile_snapshot(check_snapshots)["id"],
-                json.dumps(check_profile_snapshot(check_snapshots), ensure_ascii=False),
-                model["provider_id"],
-                model["provider_name"],
-                model["model_name"],
-                model["api_base"],
-                model["api_key"],
-                model["request_timeout"],
-                model["max_input_chars"],
-                1 if model["force_disable_thinking"] else 0,
-                model["reasoning_effort"] or None,
-                created_at,
-                created_at,
-            ),
-        )
-        db.commit()
-    except Exception:
-        db.rollback()
-        _remove_uploaded_files(saved_paths)
-        logger.exception("创建多文档对照任务失败")
-        messages.append(("创建多文档对照任务失败，请稍后再试。", "error"))
-        return SubmissionResult(CONSISTENCY_TASK_TYPE, messages)
-    return SubmissionResult(CONSISTENCY_TASK_TYPE, messages)
 
 
 def submit_language_consistency_task(
@@ -769,123 +499,74 @@ def submit_language_consistency_task(
     if not _validate_language_consistency_upload(document_b, "文档B", messages):
         return SubmissionResult(LANGUAGE_CONSISTENCY_TASK_TYPE, messages)
 
-    check_ids = submission.check_ids
-    if not check_ids:
-        messages.append(("请至少选择一个跨语种检查项。", "error"))
-        return SubmissionResult(LANGUAGE_CONSISTENCY_TASK_TYPE, messages)
-    check_snapshots = _enabled_check_item_snapshots(
-        db, check_ids, LANGUAGE_CONSISTENCY_TASK_TYPE, submission.profile_id
+    return _submit_grouped_task(
+        identity,
+        submission,
+        LANGUAGE_CONSISTENCY_TASK_TYPE,
+        "跨语种检查",
+        [("document_a", "文档A", [document_a]), ("document_b", "文档B", [document_b])],
+        submission_token=submission_token,
     )
-    if len(check_snapshots) != len(set(check_ids)):
-        messages.append(("请选择当前可用的跨语种检查项。", "error"))
-        return SubmissionResult(LANGUAGE_CONSISTENCY_TASK_TYPE, messages)
 
-    model_id = submission.model_id
-    model = _find_enabled_model(model_id, identity.subject)
-    if model is None:
-        messages.append(("请选择可用模型。", "error"))
-        return SubmissionResult(LANGUAGE_CONSISTENCY_TASK_TYPE, messages)
 
+def _submit_grouped_task(
+    identity, submission, task_type, label, groups, *, submission_token=None
+):
+    messages = []
+    snapshot = _submission_snapshot(
+        identity, submission, task_type, label + "项", messages
+    )
+    if snapshot is None:
+        return SubmissionResult(task_type, messages)
+    snapshot["submission_token"] = submission_token
     created_at = now_text()
     saved_paths = []
     try:
-        file_a = _save_consistency_upload_group(
-            [document_a], identity.subject, created_at, saved_paths
-        )[0]
-        file_b = _save_consistency_upload_group(
-            [document_b], identity.subject, created_at, saved_paths
-        )[0]
+        documents = [
+            {
+                "role": role,
+                "label": group_name,
+                "files": [
+                    _save_source(upload, snapshot, created_at, saved_paths)
+                    for upload in uploads
+                ],
+            }
+            for role, group_name, uploads in groups
+        ]
+        files = [file for group in documents for file in group["files"]]
+        is_pair = task_type == LANGUAGE_CONSISTENCY_TASK_TYPE
+        title = (
+            f"跨语种检查：{files[0]['original_filename']} / {files[1]['original_filename']}"
+            if is_pair
+            else _consistency_title_from_groups(documents)
+        )
+        source = {
+            "original_filename": title,
+            "stored_filename": files[0]["stored_filename"],
+            "file_type": "双文档" if is_pair else "多文档",
+            "file_size": sum(file["file_size"] for file in files),
+        }
+        row = _task_row(snapshot, source, created_at, groups=documents)
     except Exception:
         _remove_uploaded_files(saved_paths)
-        logger.exception("准备跨语种检查任务失败")
-        messages.append(("文档上传失败，请稍后再试。", "error"))
-        return SubmissionResult(LANGUAGE_CONSISTENCY_TASK_TYPE, messages)
-
-    document_meta = {
-        "groups": [
-            {
-                "role": "document_a",
-                "label": "文档A",
-                "files": [_persisted_file_info(file_a)],
-            },
-            {
-                "role": "document_b",
-                "label": "文档B",
-                "files": [_persisted_file_info(file_b)],
-            },
-        ],
-        "preprocessing": {"status": "pending"},
-    }
-    file_size = file_a["file_size"] + file_b["file_size"]
-    original_filename = (
-        f"跨语种检查：{file_a['original_filename']} / {file_b['original_filename']}"
-    )
-    owner_name = identity.display_name or None
-
+        logger.exception("准备%s任务失败", label)
+        return SubmissionResult(task_type, [("文档上传失败，请稍后再试。", "error")])
     try:
-        db.execute(
-            """
-            INSERT INTO tasks(
-                task_type, ip, username_snapshot, owner_subject, owner_name_snapshot, owner_source, submission_token,
-                original_filename, stored_filename, file_type, file_size,
-                document_text, document_meta_json, checks_json, checks_snapshot_json, check_profile_id, check_profile_snapshot_json,
-                provider_id, provider_name, model_name, api_base, api_key, request_timeout,
-                max_input_chars, force_disable_thinking, reasoning_effort,
-                status, progress, created_at, updated_at
+        _enqueue([row])
+    except Exception as exc:
+        _remove_uploaded_files(saved_paths)
+        if (
+            submission_token
+            and isinstance(exc, sqlite3.IntegrityError)
+            and _language_consistency_submission_exists(
+                get_db(), identity.subject, submission_token
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?)
-            """,
-            (
-                LANGUAGE_CONSISTENCY_TASK_TYPE,
-                identity.ip,
-                owner_name,
-                identity.subject,
-                owner_name,
-                identity.source,
-                submission_token,
-                original_filename,
-                file_a["stored_filename"],
-                "双文档",
-                file_size,
-                None,
-                json.dumps(document_meta, ensure_ascii=False),
-                json.dumps(check_ids, ensure_ascii=False),
-                _check_snapshot_json(check_snapshots),
-                check_profile_snapshot(check_snapshots)["id"],
-                json.dumps(check_profile_snapshot(check_snapshots), ensure_ascii=False),
-                model["provider_id"],
-                model["provider_name"],
-                model["model_name"],
-                model["api_base"],
-                model["api_key"],
-                model["request_timeout"],
-                model["max_input_chars"],
-                1 if model["force_disable_thinking"] else 0,
-                model["reasoning_effort"] or None,
-                created_at,
-                created_at,
-            ),
-        )
-        db.commit()
-    except sqlite3.IntegrityError:
-        db.rollback()
-        duplicate = _language_consistency_submission_exists(
-            db, identity.subject, submission_token
-        )
-        _remove_uploaded_files(saved_paths)
-        if duplicate:
+        ):
             messages.append(("该跨语种检查任务已提交，无需重复提交。", "success"))
-            return SubmissionResult(LANGUAGE_CONSISTENCY_TASK_TYPE, messages)
-        logger.exception("创建跨语种检查任务失败")
-        messages.append(("创建跨语种检查任务失败，请稍后再试。", "error"))
-        return SubmissionResult(LANGUAGE_CONSISTENCY_TASK_TYPE, messages)
-    except Exception:
-        db.rollback()
-        _remove_uploaded_files(saved_paths)
-        logger.exception("创建跨语种检查任务失败")
-        messages.append(("创建跨语种检查任务失败，请稍后再试。", "error"))
-        return SubmissionResult(LANGUAGE_CONSISTENCY_TASK_TYPE, messages)
-    return SubmissionResult(LANGUAGE_CONSISTENCY_TASK_TYPE, messages)
+        else:
+            logger.exception("创建%s任务失败", label)
+            messages.append((f"创建{label}任务失败，请稍后再试。", "error"))
+    return SubmissionResult(task_type, messages)
 
 
 def _submission_token(raw_value: str) -> str:
@@ -943,35 +624,3 @@ def _validate_language_consistency_upload(
         )
         return False
     return True
-
-
-def _save_consistency_upload_group(
-    uploads: list, ip: str, created_at: str, saved_paths: list[Path]
-) -> list[dict]:
-    files = []
-    for upload in uploads:
-        file_type = extension_of(upload.filename)
-        original_filename = _clean_upload_filename(upload.filename, file_type)
-        stored_filename, destination = _upload_destination(
-            original_filename, ip, created_at, file_type
-        )
-        file_size = _save_uploaded_file(upload, destination)
-        saved_paths.append(destination)
-        files.append(
-            {
-                "original_filename": original_filename,
-                "stored_filename": stored_filename,
-                "file_type": file_type,
-                "file_size": file_size,
-            }
-        )
-    return files
-
-
-def _persisted_file_info(file_info: dict) -> dict:
-    return {
-        "original_filename": file_info["original_filename"],
-        "stored_filename": file_info["stored_filename"],
-        "file_type": file_info["file_type"],
-        "file_size": file_info["file_size"],
-    }
