@@ -1,6 +1,6 @@
 <tr class="check-item-row" draggable="true" data-check-item-row data-check-item-id="{{ item.id }}">
   <td class="check-item-drag-cell">
-    <button class="drag-handle" type="button" data-check-item-drag aria-label="拖动排序">
+    <button class="drag-handle" type="button" data-check-item-drag aria-label="拖动排序" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="拖动排序，或按 Alt 和上下方向键移动">
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <circle cx="9" cy="6" r="1.5"></circle>
         <circle cx="15" cy="6" r="1.5"></circle>
@@ -46,7 +46,12 @@
 <tr class="check-item-detail-row" id="check-item-detail-{{ item.id }}" data-check-item-detail="{{ item.id }}" hidden>
   <td colspan="2">
     <div class="check-item-detail-panel">
-      <form method="post" enctype="multipart/form-data" class="stack-form">
+      <div class="check-item-order" role="group" aria-label="调整检查项顺序">
+        <span>检查项顺序</span>
+        <button class="small-button" type="button" data-check-move="-1">上移</button>
+        <button class="small-button" type="button" data-check-move="1">下移</button>
+      </div>
+      <form method="post" enctype="multipart/form-data" class="stack-form" data-update-check-item-form>
         <input type="hidden" name="profile_id" value="{{ selected_profile.id if rules_only else item.profile_id }}">
         {% if rules_only %}<input type="hidden" name="tab" value="items">{% endif %}
         <input type="hidden" name="action" value="prompt">

@@ -1,5 +1,6 @@
 import { showToast } from '@/components/ui/toast'
-import { request as fetch } from '@/api/client'
+import { request } from '@/api/client'
+import { checkItemDetailFor, updateMoveButtons } from './check-item-order'
 
 const PROMPT_TAB_SESSION_KEY = 'document-check:admin-prompt-tab'
 
@@ -137,266 +138,91 @@ document.addEventListener('keydown', (event) => {
   }
 })
 
-async function createCheckItemWithoutReload(form) {
-  const submitButton = form.querySelector('button[type="submit"]')
-  const originalText = submitButton?.textContent || '创建检查项'
-  if (submitButton instanceof HTMLButtonElement) {
-    submitButton.disabled = true
-    submitButton.textContent = '创建中...'
+function addItem(form, table, data) {
+  const template = document.createElement('template')
+  template.innerHTML = String(data.html || '').trim()
+  const detail = template.content.querySelector('[data-check-item-detail]')
+  if (!table.tBodies[0] || !template.content.querySelector('[data-check-item-row]') || !detail) {
+    throw new Error('检查项已创建，但列表更新失败，请刷新页面查看。')
   }
+  table.tBodies[0].prepend(template.content)
+  detail.querySelectorAll('[data-check-method]').forEach((select) => syncCheckMethod(select.form))
+  form.reset()
+  syncCheckMethod(form)
+  updateMoveButtons(table)
+  return form.querySelector('input[name="name"]')
+}
+
+function removeItem(form, table) {
+  const row = form.closest('[data-check-item-row]')
+  const detail = checkItemDetailFor(row)
+  const next = detail?.nextElementSibling || row.previousElementSibling?.previousElementSibling
+  detail?.remove()
+  row.remove()
+  updateMoveButtons(table)
+  return next?.querySelector('[data-check-item-toggle]')
+}
+
+document.addEventListener('submit', async (event) => {
+  const form = event.target
+  if (
+    !(form instanceof HTMLFormElement) ||
+    !form.matches(
+      '[data-create-check-item-form],[data-delete-check-item-form],[data-update-check-item-form]',
+    )
+  )
+    return
+  event.preventDefault()
+  const panel = form.closest('[data-prompt-panel]')
+  const table = panel?.querySelector('[data-check-item-table]')
+  if (!table || table.dataset.reordering || panel.querySelector('form[aria-busy=true]')) {
+    showToast('请等待当前修改保存后再操作。', 'error')
+    return
+  }
+  const body = new FormData(form, event.submitter)
+  const submit = event.submitter
+  const creating = form.hasAttribute('data-create-check-item-form')
+  const original = submit?.textContent
+  let focus = submit
   form.setAttribute('aria-busy', 'true')
-
+  form.inert = true
+  if (creating && submit) submit.textContent = '创建中…'
   try {
-    const response = await fetch(form.getAttribute('action') || window.location.href, {
-      method: form.getAttribute('method') || 'POST',
-      body: new FormData(form),
-      credentials: 'same-origin',
-      headers: {
-        Accept: 'application/json',
-        'X-Requested-With': 'fetch',
-      },
+    const response = await request(form.getAttribute('action') || window.location.href, {
+      method: 'POST',
+      body,
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(120_000),
     })
-    const data = await response.json().catch(() => ({}))
-    if (!response.ok || !data.ok) {
-      throw new Error(data.error || '检查项创建失败，请稍后重试。')
+    const data = await response.json().catch(() => null)
+    if (!response.ok || response.redirected || !data?.ok)
+      throw new Error(data?.error || '保存失败，请刷新后核对。')
+    if (creating) focus = addItem(form, table, data)
+    else if (form.hasAttribute('data-delete-check-item-form')) focus = removeItem(form, table)
+    else {
+      window.location.assign(data.redirect || window.location.href)
+      return
     }
-
-    const panel = form.closest('[data-prompt-panel]')
-    const rows = panel?.querySelector('[data-check-item-table] tbody')
-    const template = document.createElement('template')
-    template.innerHTML = String(data.html || '').trim()
-    const createdRow = template.content.querySelector('[data-check-item-row]')
-    const createdDetail = template.content.querySelector('[data-check-item-detail]')
-    if (!rows || !createdRow || !createdDetail) {
-      throw new Error('检查项已创建，但列表更新失败，请刷新页面查看。')
-    }
-
-    rows.prepend(template.content)
-    createdDetail
-      .querySelectorAll('[data-check-method]')
-      .forEach((select) => syncCheckMethod(select.form))
-    form.reset()
-    syncCheckMethod(form)
-    const nameInput = form.querySelector('input[name="name"]')
-    if (nameInput instanceof HTMLInputElement) {
-      nameInput.focus({ preventScroll: true })
-    }
-    showToast(data.message || '扩展检查项已创建，可继续添加。', 'success')
+    showToast(data.message || '修改已保存。')
   } catch (error) {
-    showToast(error instanceof Error ? error.message : '检查项创建失败，请稍后重试。', 'error')
+    showToast(error instanceof Error ? error.message : '保存失败，请稍后重试。', 'error')
   } finally {
     form.removeAttribute('aria-busy')
-    if (submitButton instanceof HTMLButtonElement) {
-      submitButton.disabled = false
-      submitButton.textContent = originalText
-    }
+    form.inert = false
+    if (creating && submit) submit.textContent = original
+    if (document.activeElement === document.body) focus?.focus({ preventScroll: true })
   }
-}
-
-document.addEventListener('submit', (event) => {
-  const form = event.target.closest('[data-create-check-item-form]')
-  if (!(form instanceof HTMLFormElement)) {
-    return
-  }
-  event.preventDefault()
-  createCheckItemWithoutReload(form)
 })
-
-async function deleteCheckItemWithoutReload(form) {
-  const itemId = form.querySelector('input[name="item_id"]')?.value || ''
-  const row = document.querySelector(`[data-check-item-row][data-check-item-id="${itemId}"]`)
-  const detail = document.querySelector(`[data-check-item-detail="${itemId}"]`)
-  const rows = row?.closest('tbody')
-    ? Array.from(row.closest('tbody').querySelectorAll('[data-check-item-row]'))
-    : []
-  const rowIndex = rows.indexOf(row)
-  const focusRow = rows[rowIndex + 1] || rows[rowIndex - 1] || null
-  const submitButton = form.querySelector('button[type="submit"]')
-  if (submitButton instanceof HTMLButtonElement) {
-    submitButton.disabled = true
-  }
-  form.setAttribute('aria-busy', 'true')
-
-  try {
-    const response = await fetch(form.getAttribute('action') || window.location.href, {
-      method: form.getAttribute('method') || 'POST',
-      body: new FormData(form),
-      credentials: 'same-origin',
-      headers: {
-        Accept: 'application/json',
-        'X-Requested-With': 'fetch',
-      },
-    })
-    const data = await response.json().catch(() => ({}))
-    if (!response.ok || !data.ok) {
-      throw new Error(data.error || '检查项删除失败，请稍后重试。')
-    }
-
-    detail?.remove()
-    row?.remove()
-    const focusTarget = focusRow?.querySelector('[data-check-item-toggle]')
-    if (focusTarget instanceof HTMLButtonElement) {
-      focusTarget.focus({ preventScroll: true })
-    }
-    showToast(data.message || '扩展检查项已删除。', 'success')
-  } catch (error) {
-    showToast(error instanceof Error ? error.message : '检查项删除失败，请稍后重试。', 'error')
-  } finally {
-    form.removeAttribute('aria-busy')
-    if (submitButton instanceof HTMLButtonElement) {
-      submitButton.disabled = false
-    }
-  }
-}
-
-document.addEventListener('submit', (event) => {
-  const form = event.target.closest('[data-delete-check-item-form]')
-  if (!(form instanceof HTMLFormElement)) {
-    return
-  }
-  event.preventDefault()
-  deleteCheckItemWithoutReload(form)
-})
-
-let checkItemDragArmed = false
-let draggedCheckItemRow = null
-let suppressCheckItemClick = false
-
-function checkItemDetailFor(row) {
-  return document.querySelector(`[data-check-item-detail="${row.dataset.checkItemId}"]`)
-}
-
-function setCheckItemOpen(row, open) {
-  const detail = checkItemDetailFor(row)
-  const toggle = row.querySelector('[data-check-item-toggle]')
-  row.classList.toggle('is-expanded', open)
-  row.setAttribute('aria-expanded', open ? 'true' : 'false')
-  if (toggle) {
-    toggle.setAttribute('aria-expanded', open ? 'true' : 'false')
-  }
-  if (detail) {
-    detail.hidden = !open
-  }
-}
-
-function moveCheckItemPair(row, reference) {
-  const tbody = row.parentElement
-  const detail = checkItemDetailFor(row)
-  if (!tbody || reference === row || reference === detail) {
-    return
-  }
-  const fragment = document.createDocumentFragment()
-  fragment.appendChild(row)
-  if (detail) {
-    fragment.appendChild(detail)
-  }
-  tbody.insertBefore(fragment, reference || null)
-}
-
-function saveCheckItemOrder(table) {
-  const formData = new FormData()
-  formData.append('action', 'reorder_check_items')
-  formData.append('profile_id', table.dataset.checkProfile || 'default')
-  formData.append('task_type', table.dataset.checkItemTaskType || 'document_check')
-  table.querySelectorAll('[data-check-item-row]').forEach((row) => {
-    formData.append('item_ids', row.dataset.checkItemId)
-  })
-  return fetch(window.location.href, {
-    method: 'POST',
-    body: formData,
-    headers: { 'X-Requested-With': 'fetch' },
-  })
-}
 
 document.addEventListener('click', (event) => {
-  if (suppressCheckItemClick) {
-    suppressCheckItemClick = false
-    return
-  }
   const row = event.target.closest('[data-check-item-row]')
-  if (!row || event.target.closest('[data-check-item-drag], .check-item-delete-button')) {
-    return
-  }
-  setCheckItemOpen(row, !row.classList.contains('is-expanded'))
-})
-
-document.addEventListener('pointerdown', (event) => {
-  checkItemDragArmed = Boolean(event.target.closest('[data-check-item-drag]'))
-})
-
-document.addEventListener('pointerup', () => {
-  checkItemDragArmed = false
-})
-
-document.addEventListener('dragstart', (event) => {
-  const row = event.target.closest('[data-check-item-row]')
-  if (!row || !checkItemDragArmed) {
-    event.preventDefault()
-    return
-  }
-  draggedCheckItemRow = row
-  row.classList.add('is-dragging')
-  event.dataTransfer.effectAllowed = 'move'
-  event.dataTransfer.setData('text/plain', row.dataset.checkItemId)
-})
-
-document.addEventListener('dragover', (event) => {
-  if (!draggedCheckItemRow) {
-    return
-  }
-  const targetRow = event.target.closest('[data-check-item-row]')
-  if (
-    !targetRow ||
-    targetRow === draggedCheckItemRow ||
-    targetRow.closest('[data-check-item-table]') !==
-      draggedCheckItemRow.closest('[data-check-item-table]')
-  ) {
-    return
-  }
-  event.preventDefault()
-  event.dataTransfer.dropEffect = 'move'
-})
-
-document.addEventListener('drop', (event) => {
-  if (!draggedCheckItemRow) {
-    return
-  }
-  const targetRow = event.target.closest('[data-check-item-row]')
-  const table = draggedCheckItemRow.closest('[data-check-item-table]')
-  if (
-    !targetRow ||
-    targetRow === draggedCheckItemRow ||
-    !table ||
-    targetRow.closest('[data-check-item-table]') !== table
-  ) {
-    return
-  }
-  event.preventDefault()
-  suppressCheckItemClick = true
-  window.setTimeout(() => {
-    suppressCheckItemClick = false
-  }, 120)
-
-  const targetDetail = checkItemDetailFor(targetRow)
-  const targetRect = targetRow.getBoundingClientRect()
-  const reference =
-    event.clientY > targetRect.top + targetRect.height / 2
-      ? targetDetail?.nextElementSibling
-      : targetRow
-  moveCheckItemPair(draggedCheckItemRow, reference)
-  saveCheckItemOrder(table)
-    .then((response) => {
-      if (!response.ok) {
-        window.location.reload()
-      }
-    })
-    .catch(() => window.location.reload())
-})
-
-document.addEventListener('dragend', () => {
-  if (draggedCheckItemRow) {
-    draggedCheckItemRow.classList.remove('is-dragging')
-  }
-  draggedCheckItemRow = null
-  checkItemDragArmed = false
+  if (!row || event.target.closest('.check-item-delete-button')) return
+  const detail = checkItemDetailFor(row)
+  const toggle = row.querySelector('[data-check-item-toggle]')
+  if (!detail || !toggle) return
+  const open = detail.hidden
+  row.classList.toggle('is-expanded', open)
+  row.setAttribute('aria-expanded', String(open))
+  toggle.setAttribute('aria-expanded', String(open))
+  detail.hidden = !open
 })
