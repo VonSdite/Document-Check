@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 from flask import current_app, flash, g, redirect, request
@@ -43,6 +44,7 @@ from app.web.constants import STATUS_LABELS
 from app.web.frontend import application_version, frontend_assets, task_display_title
 
 FRONTEND_INJECTION_FILENAME = "frontend-injection.html"
+_VERSIONED_ASSET = re.compile(r"frontend/assets/[\w.-]+-[A-Za-z0-9_-]{8}\.(?:js|css)")
 
 
 def register_presentation_routes(app):
@@ -112,6 +114,15 @@ def register_presentation_routes(app):
 
     @app.after_request
     def include_user_profile(response):
+        if (
+            request.endpoint == "static"
+            and response.status_code in (200, 304)
+            and _VERSIONED_ASSET.fullmatch(
+                (request.view_args or {}).get("filename", "")
+            )
+        ):
+            # 文件名包含构建内容哈希，资产更新时页面会引用新的 URL。
+            response.headers["Cache-Control"] = "private, max-age=31536000, immutable"
         if request.endpoint and request.endpoint.startswith(("admin_", "user_")):
             response.headers["Cache-Control"] = "no-store"
         identity = g.get("user_identity")

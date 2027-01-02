@@ -232,6 +232,8 @@ def main():
 
     @fixture.app.before_request
     def review_test_identity():
+        if request.endpoint == "static":
+            return
         name = session.get("review_test_identity")
         if name:
             g.user_identity = UserIdentity(
