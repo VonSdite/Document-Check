@@ -136,7 +136,7 @@ describe('模型配置', () => {
   }
   it('沿用已存密钥时隐藏提示，仅在输入新密钥或更换地址时提示', async () => {
     const { form, wrapper } = editor(false, true)
-    form.dataset.credentialNotice = '请联系管理员启用凭据加密。'
+    form.dataset.credentialNotice = '暂时无法保存凭据，请联系管理员恢复凭据服务。'
     const key = wrapper.get('[name=api_key]')
     const address = wrapper.get('[name=api_base]')
     const note = () => wrapper.find('[role=note]')

@@ -7,13 +7,21 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from app.infrastructure.config import load_local_config
 from app.infrastructure.logging import _configure_logging
 from app.infrastructure.network import suppress_insecure_request_warning
-from app.persistence.connection import close_db
+from app.persistence.connection import close_db, get_db
+from app.persistence.model_key import load_model_key
 
 
 def create_task_app(root_dir: Path | None = None):
     app = _create_base_app(root_dir)
     # 每个任务应用上下文结束时释放独立数据库连接。
     app.teardown_appcontext(close_db)
+    if Path(app.config["DATABASE"]).is_file():
+        with app.app_context():
+            db = get_db()
+            if db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'"
+            ).fetchone():
+                load_model_key(db)
     return app
 
 
@@ -48,9 +56,8 @@ def _create_base_app(root_dir: Path | None = None):
         MODEL_PROVIDERS_ENABLED=providers.get("enabled", [])
         if isinstance(providers, dict)
         else [],
-        MODEL_CREDENTIAL_KEY=os.environ.get(
-            "DOCUMENTCHECK_MODEL_KEY", credentials.get("master_key", "")
-        ),
+        MODEL_CREDENTIAL_KEY=os.environ.get("DOCUMENTCHECK_MODEL_KEY")
+        or credentials.get("master_key", ""),
         ALLOW_IP_CREDENTIALS=credentials.get("allow_ip_credentials") is True,
         ADMIN_USERNAME=local_config["admin"]["username"],
         ADMIN_PASSWORD=local_config["admin"]["password"],

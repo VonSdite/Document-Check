@@ -1,7 +1,5 @@
 """绑定、版本及密文均在提供商事务内更新。"""
 
-import base64
-import binascii
 import json
 import os
 import uuid
@@ -14,20 +12,10 @@ from flask import current_app
 from app.models.endpoints import check_endpoint
 from app.models.providers.contracts import ErrorCode, ProviderError
 from app.persistence.connection import get_db, now_text
+from app.persistence.model_key import credential_key, load_model_key
 
-_KEY_HELP = "请管理员配置独立的 model_credentials.master_key 或 DOCUMENTCHECK_MODEL_KEY 并重启服务。"
+_KEY_HELP = "模型凭据暂时不可用，请联系管理员恢复原加密密钥并重启服务。"
 _IP_HELP = "当前使用 IP 身份。请使用稳定登录身份，或由管理员确认 IP 独享并开启 model_credentials.allow_ip_credentials。"
-
-
-def credential_key() -> bytes | None:
-    value = current_app.config.get("MODEL_CREDENTIAL_KEY")
-    if not isinstance(value, str) or not value or value == current_app.secret_key:
-        return None
-    try:
-        key = base64.b64decode(value.strip(), altchars=b"-_", validate=True)
-    except (ValueError, binascii.Error):
-        return None
-    return key if len(key) == 32 else None
 
 
 def persistence_issue(owner: str) -> str:
@@ -41,7 +29,7 @@ def persistence_issue(owner: str) -> str:
 def credential_hint(issue: str) -> str:
     """表单使用面向填写者的简短提示，接口错误保留部署说明。"""
     if issue == _KEY_HELP:
-        return "暂时无法保存新凭据，请联系管理员启用凭据加密。"
+        return "暂时无法保存凭据，请联系管理员恢复凭据服务。"
     if issue == _IP_HELP:
         return "当前 IP 身份无法保存新凭据，请使用登录账号。"
     return ""
@@ -216,12 +204,24 @@ def save_credentials(
     return binding.id
 
 
+def _verify_existing_key(row) -> bool:
+    binding = Binding.from_row(row)
+    try:
+        if row["ciphertext"] is not None:
+            binding.open("credentials", row["ciphertext"])
+        else:
+            binding.open("cache", row["cache"])
+    except ProviderError:
+        return False
+    return True
+
+
 def protect_existing_keys():
-    """部署密钥和归属策略就绪时，将已有内置密钥纳入绑定管理。"""
-    if credential_key() is None:
-        return
+    """核对主密钥后，将符合归属策略的内置密钥纳入绑定管理。"""
     with get_db() as db:
         db.execute("BEGIN IMMEDIATE")
+        if not load_model_key(db, verify_existing=_verify_existing_key):
+            return
         rows = db.execute(
             """SELECT id, owner_subject, api_key, api_base FROM user_model_providers
                WHERE provider_type='openai' AND credential_id IS NULL AND COALESCE(api_key,'') <> ''"""

@@ -1,6 +1,6 @@
 [project]
 name = "document-check"
-version = "2.0.0"
+version = "2.1.0"
 description = "文档智能门禁网站"
 readme = "README.md"
 requires-python = ">=3.12"

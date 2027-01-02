@@ -1,9 +1,7 @@
 """为前端浏览器验证提供隔离的示例工作区。"""
 
 import atexit
-import base64
 import io
-import os
 import sys
 import zipfile
 from pathlib import Path
@@ -34,7 +32,6 @@ def main():
     fixture.setUp()
     fixture.app.config["TEMPLATES_AUTO_RELOAD"] = True
     fixture.app.config.update(
-        MODEL_CREDENTIAL_KEY=base64.urlsafe_b64encode(os.urandom(32)).decode(),
         ALLOW_IP_CREDENTIALS=True,
         NETWORK={"proxy_mode": "system", "proxy": "", "ssl_verify": True},
     )

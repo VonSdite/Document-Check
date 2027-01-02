@@ -49,15 +49,12 @@ OWNER = "ip:127.0.0.1"
 OTHER = "ip:192.0.2.25"
 
 
-def write_demo_config(root, enabled, key, *, allow_ip=True):
+def write_demo_config(root, enabled):
     (root / "config.yaml").write_text(
         yaml.safe_dump(
             {
                 "extensions": {"model_providers": {"enabled": enabled}},
-                "model_credentials": {
-                    "master_key": key,
-                    "allow_ip_credentials": allow_ip,
-                },
+                "model_credentials": {"allow_ip_credentials": True},
                 "network": {"proxy_mode": "system", "ssl_verify": True},
             }
         ),
@@ -78,12 +75,12 @@ class PluginTest(unittest.TestCase):
         self.addCleanup(_reset_http_session_pools)
         for kind in TYPES:
             copy_demo(self.root, kind)
-        self.key = base64.urlsafe_b64encode(os.urandom(32)).decode()
-        self.enterContext(patch.dict(os.environ, {"DOCUMENTCHECK_MODEL_KEY": self.key}))
+        self.enterContext(patch.dict(os.environ, {"DOCUMENTCHECK_MODEL_KEY": ""}))
         self.restart()
+        self.key = self.app.config["MODEL_CREDENTIAL_KEY"]
 
     def restart(self, enabled=TYPES):
-        write_demo_config(self.root, enabled, self.key)
+        write_demo_config(self.root, enabled)
         self.app = create_app(self.root)
         self.app.testing = True
         self.client = self.app.test_client()
@@ -389,8 +386,8 @@ class PluginTest(unittest.TestCase):
     ):
         self.app.config["MODEL_CREDENTIAL_KEY"] = ""
         failure = self.save(ok=False)
-        self.assertIn("master_key", failure["error"])
-        self.assertIn("启用凭据加密", failure["hint"])
+        self.assertIn("恢复原加密密钥", failure["error"])
+        self.assertIn("恢复凭据服务", failure["hint"])
         page = self.client.get("/models").text
         self.assertIn(failure["hint"], page)
         self.assertNotIn("model_credentials.master_key", page)

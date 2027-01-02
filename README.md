@@ -108,7 +108,7 @@ http://127.0.0.1:31945/
 系统统一采用用户面与管理面分离的运行方式。参考 [配置样例](config.example.yaml)，复制为 `config.yaml` 后填写真实配置。
 
 - `extensions.model_providers.enabled` 填写已安装的可信扩展 ID 列表，默认 `[]`。内置 `openai` 始终可用。
-- `model_credentials.master_key` 使用独立的 32 字节随机密钥，按 URL 安全 Base64 编码。环境变量 `DOCUMENTCHECK_MODEL_KEY` 优先。与数据库分开备份并在所有 Web 和任务进程中使用同一密钥。
+- `model_credentials.master_key` 默认留空。首次启动自动生成 `instance/model_credentials.key`，Web 和任务进程共用。也可在首次部署时提供外部密钥，优先级依次为环境变量 `DOCUMENTCHECK_MODEL_KEY`、`model_credentials.master_key`、本地密钥文件。
 - `model_credentials.allow_ip_credentials` 默认 `false`。个人凭据优先使用稳定登录身份。IP 模式下，确认各用户独享稳定 IP 后可显式开启。
 - `admin.username`、`admin.password`、`admin_url`：管理员凭据和管理入口。`admin_url` 会规范为以斜杠开头的路径。
 - `server.host`、`server.port`：监听地址和端口；可用 `HOST`、`PORT` 环境变量临时覆盖。默认地址为 `127.0.0.1`；监听所有网卡时填写 `0.0.0.0`。
@@ -237,11 +237,11 @@ uv run python -m scripts.audit_ip_owners --delete-ip 127.0.0.1 --yes
 
 ### 凭据与扩展
 
-保存新密码或密钥前，由管理员配置独立主密钥和身份策略。可用以下命令生成带填充的主密钥，将结果安全地保存至本地配置或部署环境，重启服务。
+系统自动加密保存模型密码和 API Key。建议使用稳定登录账号。IP 身份的凭据保存由 `model_credentials.allow_ip_credentials` 控制。
 
-```bash
-uv run python -c "import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
-```
+**备份与恢复**　停止服务后，配套备份 `instance/document_check.sqlite3` 和 `instance/model_credentials.key`，将两份备份分开保管，限制密钥读取权限。使用外部密钥的部署应备份对应的原密钥。迁移或恢复时，先恢复数据库和匹配的密钥，再启动服务。`download.cmd` 原地保留密钥文件。
+
+启动时会核对密钥指纹。密钥缺失、损坏或不匹配时，系统保留密文并暂停相关凭据的读写。请恢复原密钥后重启全部进程。丢失原密钥及其备份会导致已加密的凭据无法恢复。
 
 仅修改模型、读取超时或文本上限时，已设置的凭据留空即可沿用。同一账号更新凭据后，原任务按原绑定读取新凭据。更换账号、地址或其他公开连接参数会建立新绑定，需要重新填写凭据。删除提供商会清理凭据和认证缓存，保留历史报告。扩展停用或缺失时保留配置，恢复匹配的扩展并重启即可继续使用。
 
@@ -457,6 +457,7 @@ HTTP 访问日志独立保存在 `instance/logs/access.log`，单个文件最大
 - `extensions/` 保存用户维护的所有本地扩展。
 - `instance/model-auth/` 保存跨进程认证刷新锁文件。
 - `instance/document_check.sqlite3` 保存 SQLite 数据库及加密凭据。
+- `instance/model_credentials.key` 保存自动生成的模型凭据主密钥。
 - `instance/uploads/`：上传文档。
 - `instance/extracted_images/`：图片检查任务从文档中提取出的图片。
 - `instance/sensitive_terms.xlsx`：单文档敏感词检查使用的本地词表。

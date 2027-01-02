@@ -38,7 +38,7 @@ ASGI 适配器在每个 WSGI 请求线程内创建独立 Flask 应用上下文�
 
 报告准备阶段按 `source_items` 的轮次和归一化条目序号核对原始来源，在可完整还原的字段上选取同一来源的完整简洁描述、影响和建议。判定分歧优先使用待确认来源，建议目标冲突时展示复核提示；各轮版本按相同文本归组并保留来源标签。简洁表述作为展示元数据供页面、跨检查项概览、HTML 和 Excel 使用，合并匹配、抑制规则、条目标识和复核继续使用完整字段。`tests/test_round_presentation.py` 验证来源定位、条件保留、数值分歧、完整字段回退及归组稳定性，路由测试覆盖页面和导出。
 
-模型服务按用户和 `provider_type` 解析提供商。`models/providers/contracts.py` 定义 v1 类型，`registry.py` 只加载部署白名单，`manifest.py` 校验字段和能力。`drafts.py` 和 `draft_state.py` 管理探测上下文与跨进程撤销，`credentials.py` 和 `auth.py` 管理加密绑定及刷新锁。`snapshots.py` 按任务原归属和原绑定取凭据，`runtime.py` 在每次尝试前将通用请求副本交给插件。外部包独立部署，详见[模型提供商扩展](model-providers.md)。
+模型服务按用户和 `provider_type` 解析提供商。`models/providers/contracts.py` 定义 v1 类型，`registry.py` 只加载部署白名单，`manifest.py` 校验字段和能力。`drafts.py` 和 `draft_state.py` 管理探测上下文与跨进程撤销，`persistence/model_key.py` 管理主密钥文件和数据库指纹。Web 初始化时持有 SQLite 写锁，任务进程只读核对密钥。`credentials.py` 和 `auth.py` 管理加密绑定及刷新锁。`snapshots.py` 按任务原归属和原绑定取凭据，`runtime.py` 在每次尝试前将通用请求副本交给插件。外部包独立部署，详见[模型提供商扩展](model-providers.md)。
 
 文档、表格、图片、视频和报表处理按任务实际路径加载相应依赖。独立任务进程先完成许可和业务初始化，再进入具体检查分支。
 

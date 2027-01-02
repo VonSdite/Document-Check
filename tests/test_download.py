@@ -114,6 +114,8 @@ class DownloadScriptTest(unittest.TestCase):
 
     def test_repeat_merge_excludes_all_case_variants_files_and_local_data(self):
         expected = self.populate()
+        key_file = self.install / "instance" / "model_credentials.key"
+        key_file.write_bytes(b"private key")
         self.build(
             [
                 "extensions",
@@ -124,6 +126,7 @@ class DownloadScriptTest(unittest.TestCase):
                 "extensions/new-empty/",
                 "CONFIG.YAML",
                 "Instance/data.sqlite3",
+                "instance/model_credentials.key",
                 "instance/new-file",
                 "sub/extensions/file.txt",
                 "empty/",
@@ -140,6 +143,7 @@ class DownloadScriptTest(unittest.TestCase):
                 (self.install / "instance" / "data.sqlite3").read_bytes(), b"user data"
             )
             self.assertFalse((self.install / "instance" / "new-file").exists())
+            self.assertEqual(key_file.read_bytes(), b"private key")
             self.assertTrue((self.install / "empty").is_dir())
             self.assertTrue((self.install / "sub/extensions/file.txt").is_file())
         plugin = self.extensions / "model_providers/local_plugin/provider.py"

@@ -1,6 +1,4 @@
-import base64
 import json
-import os
 import threading
 import time
 import unittest
@@ -104,7 +102,6 @@ class RuleAnalysisTest(unittest.TestCase):
         copy_demo(root, "demo_account")
         self.app.extensions["model_providers"] = Registry(root, ["demo_account"])
         self.app.config.update(
-            MODEL_CREDENTIAL_KEY=base64.urlsafe_b64encode(os.urandom(32)).decode(),
             ALLOW_IP_CREDENTIALS=True,
             NETWORK={"proxy_mode": "system", "ssl_verify": True},
         )
