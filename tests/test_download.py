@@ -11,6 +11,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from textwrap import dedent
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = "Document-Check-master"
@@ -346,17 +347,58 @@ class DownloadScriptTest(unittest.TestCase):
         settings["network"] = {"proxy_mode": "system", "ssl_verify": True}
         config.write_text(yaml.safe_dump(settings), encoding="utf-8", newline="\n")
         expected = snapshot(self.extensions)
-        probe = (
-            "assert registry_for(app).get('demo_workspace').implementation.user_revision==17\n"
-            "response=client.post('/models/fetch',json={'provider_type':'demo_workspace','config':{'workspace':'local'}})\n"
-            "assert response.json['fetched_models']==['workspace-vision'],response.json\n"
+        probe = dedent(
+            """
+            import json
+            from app.models.service import get_enabled_models
+
+            assert registry_for(app).get("demo_workspace").implementation.user_revision == 17
+            connection = {"provider_type": "demo_workspace", "config": {"workspace": "local"}}
+            response = client.post("/models/fetch", json=connection)
+            assert response.json["fetched_models"] == ["workspace-vision"], response.json
+            """
         )
-        with demo_server(Path(self.temp.name) / "https"):
-            boot(probe)
+        save = dedent(
+            """
+            detail = response.json["model_details"][0]
+            model = {
+                "model_name": detail.pop("id"),
+                "catalog_proof": detail.pop("catalog_proof"),
+                "capabilities": detail,
+            }
+            saved = client.post("/models", data={
+                "name": "本地演示",
+                "is_active": "on",
+                "provider_type": connection["provider_type"],
+                "config": json.dumps(connection["config"]),
+                "model_configs": json.dumps([model]),
+            }, headers={"Accept": "application/json"})
+            assert saved.json["ok"], saved.json
+            """
+        )
+        reuse = dedent(
+            """
+            with app.app_context():
+                [saved] = get_enabled_models("ip:127.0.0.1")
+            assert saved["provider_name"] == "本地演示"
+            assert saved["model_name"] == "workspace-vision"
+            tested = client.post("/models/test", json={
+                **connection,
+                "provider_id": saved["provider_id"],
+                "model_name": saved["model_name"],
+            })
+            assert tested.json["ok"], tested.json
+            """
+        )
+        with demo_server(Path(self.temp.name) / "https") as server:
+            boot(probe + save)
             (self.install / "run.py").write_bytes(b"previous version")
             self.update()
             self.assertEqual(
                 (self.install / "run.py").read_bytes(), (ROOT / "run.py").read_bytes()
             )
-            boot(probe)
+            boot(probe + reuse)
+            [request] = server.requests("/workspace/chat")
+            self.assertTrue(request["stream"])
+            self.assertEqual(request["options"]["workspace"], "local")
         self.assertEqual(snapshot(self.extensions), expected)
