@@ -160,11 +160,13 @@ test('鼠标勾选后移开可恢复轮询，键盘焦点和展开的操作菜�
   await page.goto('/')
   const toggle = page.getByRole('button', { name: '自动刷新', exact: true })
   await expect(toggle).toBeVisible()
+  await expect(toggle).toBeEnabled()
   if ((await toggle.getAttribute('aria-pressed')) === 'true') await toggle.click()
   await page
     .locator('[data-refresh-region="stats"]')
     .evaluate((node) => node.setAttribute('data-refresh-active', '1'))
   await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
   const row = page.locator('.task-table tbody tr').first()
   const checkbox = row.locator('[data-bulk-task]')
   const trigger = row.getByRole('button', { name: '更多操作' })

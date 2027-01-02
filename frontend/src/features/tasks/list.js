@@ -536,4 +536,9 @@ import { updateBulkDownloadControls } from './bulk-download'
 
   updateBulkTaskControls()
   applyAutoRefreshState()
+  document
+    .querySelectorAll('[data-auto-refresh-toggle], [data-manual-task-refresh]')
+    .forEach((button) => {
+      button.disabled = false
+    })
 })()
