@@ -77,6 +77,8 @@ def _read_config(config_path: Path) -> dict:
 def _default_config() -> dict:
     return {
         "secret_key": secrets.token_urlsafe(32),
+        "extensions": {"model_providers": {"enabled": []}},
+        "model_credentials": {"master_key": "", "allow_ip_credentials": False},
         "admin": {
             "username": "admin",
             "password": "admin123",
@@ -222,6 +224,15 @@ def _normalize_config(config: dict) -> dict:
     }
     config["network"] = normalize_network_config(config.get("network", {}))
     config["auth"] = _normalize_auth(config.get("auth", {}))
+    extensions = config.setdefault("extensions", {})
+    if isinstance(extensions, dict):
+        providers = extensions.setdefault("model_providers", {})
+        if isinstance(providers, dict):
+            providers.setdefault("enabled", [])
+    credentials = config.setdefault("model_credentials", {})
+    if isinstance(credentials, dict):
+        credentials.setdefault("master_key", "")
+        credentials.setdefault("allow_ip_credentials", False)
     config.pop("providers", None)
     return config
 

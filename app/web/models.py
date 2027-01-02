@@ -10,6 +10,7 @@ from app.models.client import test_model_connection
 from app.models.discovery import ModelDiscoveryError, fetch_models
 from app.models.errors import LLMError
 from app.models.payloads import normalize_reasoning_effort
+from app.models.providers.registry import registry_for
 from app.models.service import (
     PROVIDER_INPUT_LIMIT_DEFAULT,
     PROVIDER_TIMEOUT_DEFAULT,
@@ -31,6 +32,7 @@ from app.web.constants import MODEL_TEST_TIMEOUT_MAX
 
 
 def register_models_routes(app):
+    registry_for(app)
     admin_prefix = app.config["ADMIN_URL"]
     # 连接测试和拉取列表共享额度，为任务页面和取消请求保留处理线程。
     probe_slots = BoundedSemaphore(

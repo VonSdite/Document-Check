@@ -1,5 +1,14 @@
 # 管理入口使用管理员凭据登录；用户身份由 auth.mode 决定。
 secret_key: 请替换为随机长字符串
+extensions:
+  model_providers:
+    # 填写管理员部署的可信包 ID 列表，修改后重启 Web 与任务进程。
+    enabled: []
+model_credentials:
+  # 独立的 32 字节随机密钥，使用 URL 安全 Base64。环境变量 DOCUMENTCHECK_MODEL_KEY 优先。
+  master_key: ""
+  # 仅在部署方确认 IP 独享且稳定时开启个人凭据持久化。
+  allow_ip_credentials: false
 admin:
   username: admin
   password: 请替换为强密码

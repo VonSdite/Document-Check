@@ -24,12 +24,9 @@ from app.models.errors import (
     raise_if_request_canceled,
 )
 from app.models.payloads import (
-    _THINKING_DISABLE_ADAPTERS,
-    _apply_json_object_response_format,
     _apply_reasoning_effort,
     _disable_thinking_in_payload,
     _thinking_disabled_in_payload,
-    _thinking_payload_adapter,
 )
 from app.models.prompt_templates import (
     MULTIMODAL_OUTPUT_CONTRACT_STRUCTURED_REPORT,
@@ -48,6 +45,11 @@ from app.models.provider_errors import (
     _is_retryable_service_error,
     _raise_for_http_error,
     _short_text,
+)
+from app.models.providers.compatibility import (
+    _THINKING_DISABLE_ADAPTERS,
+    _apply_json_object_response_format,
+    _thinking_payload_adapter,
 )
 from app.models.session_pool import (
     _reset_http_session_pools as _reset_http_session_pools,

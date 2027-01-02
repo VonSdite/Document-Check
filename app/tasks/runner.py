@@ -14,6 +14,7 @@ from app.documents.extraction.common import DocumentReadError
 from app.documents.images import image_items_from_meta
 from app.models.client import run_check
 from app.models.errors import LLMError
+from app.models.providers.registry import registry_for
 from app.persistence.connection import get_db, now_text
 from app.persistence.settings import get_bool_setting, get_int_setting
 from app.tasks.activity import (
@@ -57,6 +58,7 @@ DEFAULT_CHECK_ITEM_CONCURRENCY = 1
 class TaskRunner:
     def __init__(self, app):
         self.app = app
+        registry_for(app)
 
     def run(self, task_id: int, claim_token: str | None = None):
         with self.app.app_context():

@@ -1518,7 +1518,7 @@ class LLMResponseParsingTest(unittest.TestCase):
     def test_reasoning_effort_none_counts_as_disabled_thinking(self):
         self.assertTrue(llm._thinking_disabled_in_payload({"reasoning_effort": "none"}))
 
-    def test_force_disable_thinking_adds_all_payload_flags_for_dingpan(self):
+    def test_force_disable_thinking_adds_all_payload_flags_for_custom_endpoint(self):
         fake_session = FakeSession(
             [
                 FakeResponse(
@@ -1532,7 +1532,7 @@ class LLMResponseParsingTest(unittest.TestCase):
 
         with patch.object(llm.requests, "Session", return_value=fake_session):
             result = llm.run_check(
-                api_base="https://dingpan.digitalpower.huawei.com/v1/chat/completions",
+                api_base="https://custom.example.test/v1/chat/completions",
                 api_key="key",
                 model_name="MiniMax-M2.7",
                 force_disable_thinking=True,
@@ -1545,51 +1545,7 @@ class LLMResponseParsingTest(unittest.TestCase):
         payload = fake_session.calls[0][1]["json"]
         self.assert_all_thinking_disable_flags(payload)
 
-    def test_force_disable_thinking_uses_codeagent_adapter_for_snapengine_hosts(self):
-        hosts = (
-            "snapengine.cida.cce.pro-szv-g.dragon.tools.huawei.com",
-            "snapengine.cida.cce.pro-szv-y.dragon.tools.huawei.com",
-            "snapengine.codemate.cce.prod-kwe-g.dragon.tools.huawei.com",
-            "snapengine.codemate.cce.prod-kwe-y.dragon.tools.huawei.com",
-        )
-
-        for host in hosts:
-            with self.subTest(host=host):
-                self.assertEqual(
-                    llm._thinking_payload_adapter(
-                        f"https://{host}/v1/chat/completions",
-                        "MiniMax-M2.7",
-                    ),
-                    "codeagent",
-                )
-
-                fake_session = FakeSession(
-                    [
-                        FakeResponse(
-                            lines=[
-                                'data: {"choices":[{"delta":{"content":"完成"}}]}',
-                                "data: [DONE]",
-                            ]
-                        ),
-                    ]
-                )
-
-                with patch.object(llm.requests, "Session", return_value=fake_session):
-                    result = llm.run_check(
-                        api_base=f"https://{host}/v1/chat/completions",
-                        api_key="key",
-                        model_name="MiniMax-M2.7",
-                        force_disable_thinking=True,
-                        check_name="规范性",
-                        prompt="检查",
-                        document_text="文档",
-                    )
-
-                self.assertEqual(result, "完成")
-                payload = fake_session.calls[0][1]["json"]
-                self.assert_all_thinking_disable_flags(payload)
-
-    def test_dingpan_reasoning_only_retry_uses_chat_template_thinking_flag(self):
+    def test_compatible_reasoning_only_retry_uses_chat_template_thinking_flag(self):
         fake_session = FakeSession(
             [
                 FakeResponse(
@@ -1609,9 +1565,9 @@ class LLMResponseParsingTest(unittest.TestCase):
             patch.object(llm.time, "sleep"),
         ):
             result = llm.run_check(
-                api_base="https://dingpan.digitalpower.huawei.com/v1/chat/completions",
+                api_base="https://custom.example.test/v1/chat/completions",
                 api_key="key",
-                model_name="qwen-model",
+                model_name="qwen3-plus",
                 check_name="规范性",
                 prompt="检查",
                 document_text="文档",
@@ -1628,8 +1584,8 @@ class LLMResponseParsingTest(unittest.TestCase):
 
         llm._disable_thinking_in_payload(
             payload,
-            api_base="https://dingpan.digitalpower.huawei.com/v1/chat/completions",
-            model_name="qwen-model",
+            api_base="https://custom.example.test/v1/chat/completions",
+            model_name="qwen3-plus",
         )
 
         self.assert_all_thinking_disable_flags(payload)

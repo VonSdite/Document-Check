@@ -22,6 +22,13 @@ def _create_base_app(root_dir: Path | None = None):
     local_config = load_local_config(root_dir)
     server_config = local_config["server"]
     worker_config = local_config["worker"]
+    extensions = local_config.get("extensions")
+    providers = (
+        extensions.get("model_providers") if isinstance(extensions, dict) else None
+    )
+    credentials = local_config.get("model_credentials")
+    if not isinstance(credentials, dict):
+        credentials = {}
     suppress_insecure_request_warning(local_config["network"]["ssl_verify"])
     suppress_insecure_request_warning(
         local_config["auth"]["cookie_session"]["ssl_verify"]
@@ -38,6 +45,13 @@ def _create_base_app(root_dir: Path | None = None):
 
     app.config.update(
         SECRET_KEY=local_config["secret_key"],
+        MODEL_PROVIDERS_ENABLED=providers.get("enabled", [])
+        if isinstance(providers, dict)
+        else [],
+        MODEL_CREDENTIAL_KEY=os.environ.get(
+            "DOCUMENTCHECK_MODEL_KEY", credentials.get("master_key", "")
+        ),
+        ALLOW_IP_CREDENTIALS=credentials.get("allow_ip_credentials") is True,
         ADMIN_USERNAME=local_config["admin"]["username"],
         ADMIN_PASSWORD=local_config["admin"]["password"],
         ADMIN_URL=local_config["admin_url"],

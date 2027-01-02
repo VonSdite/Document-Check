@@ -8,6 +8,7 @@ __pycache__/
 .codegraph/
 .uv-cache/
 /tmp/
+/extensions/
 
 instance/
 uploads/
