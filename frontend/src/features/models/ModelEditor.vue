@@ -300,7 +300,7 @@ function apply(selected: string[]) {
               {{ row.message }}
             </small>
           </td>
-          <td v-if="features.reasoning_effort">
+          <td v-if="features.reasoning_effort" class="model-effort-cell">
             <select
               v-model="row.reasoning_effort"
               data-model-reasoning-effort

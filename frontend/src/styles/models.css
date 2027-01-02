@@ -204,7 +204,14 @@
   border-top-right-radius: var(--radius-control);
 }
 .model-editor-table .model-effort {
-  width: 140px;
+  --column-min-width: 104px;
+  width: var(--column-min-width);
+}
+.model-editor-table td:has(+ .model-effort-cell) {
+  padding-inline-end: var(--space-1);
+}
+.model-editor-table .model-effort-cell {
+  padding-inline: var(--space-2);
 }
 .model-editor-table .model-thinking {
   width: 96px;
@@ -237,9 +244,13 @@
 .model-editor-table :is([data-model-name], [data-model-reasoning-effort]):focus-visible {
   border-color: var(--primary-muted);
 }
+.model-editor-table .model-effort,
 .model-editor-table [data-model-reasoning-effort] {
-  padding-inline: var(--space-6);
+  padding-inline: var(--space-2) var(--space-6);
   text-align: center;
+}
+.model-editor-table [data-model-reasoning-effort] {
+  background-position: right var(--space-2) center;
   text-align-last: center;
 }
 .model-editor-table .ui-checkbox-label {

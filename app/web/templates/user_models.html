@@ -44,11 +44,7 @@
         {% if providers %}
         {% for provider in providers %}
         <tr>
-          <td>
-            <strong>{{ provider.name }}</strong>
-            <div class="subline">{{ provider.type_name }}</div>
-            <div class="subline">更新 {{ provider.updated_at }}</div>
-          </td>
+          <td><strong>{{ provider.name }}</strong></td>
           <td class="provider-api-cell">
             {% if provider.unavailable %}
             <strong class="provider-unavailable">{{ provider.unavailable }}</strong>

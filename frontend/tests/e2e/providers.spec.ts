@@ -57,6 +57,7 @@ async function checkWidth(page: Page, dialog: Locator, id: string) {
 test('内置 API Key 按需查看，收起和关闭弹窗都清除明文', async ({ page }) => {
   await page.goto('/models')
   const provider = page.locator('.provider-table tbody tr').filter({ hasText: '示例模型服务' })
+  await expect(provider.getByRole('cell').first()).toHaveText('示例模型服务')
   await expect(provider).not.toContainText('已设置')
   const open = provider.getByRole('button', { name: '编辑' })
   await open.click()
@@ -88,8 +89,14 @@ test('账号扩展按当前草稿认证、搜索、增量拉取、测试和保�
   const effort = dialog.getByRole('combobox', { name: '思考强度' })
   await expect(header).toHaveCSS('text-align', 'center')
   await expect(effort).toHaveCSS('text-align', 'center')
-  const end = await effort.evaluate((node) => getComputedStyle(node).paddingInlineEnd)
-  await expect(effort).toHaveCSS('padding-inline-start', end)
+  const textCenter = (node: Element) => {
+    const rect = node.getBoundingClientRect()
+    const style = getComputedStyle(node)
+    const offset = parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    return (rect.left + rect.right + offset) / 2
+  }
+  expect(await effort.evaluate(textCenter)).toBeCloseTo(await header.evaluate(textCenter), 0)
+  expect(await effort.evaluate((node) => node.clientWidth)).toBeLessThanOrEqual(96)
   await expect(dialog.getByLabel('账号', { exact: true })).toHaveAttribute(
     'placeholder',
     '请输入工作账号',
