@@ -179,7 +179,7 @@ onMounted(validate)
     <p v-if="!model && modelsUrl" class="ui-form-alert" role="status">
       暂无可用模型，请先前往
       <a :href="modelsUrl" target="_blank" rel="noopener">模型管理</a>
-      添加并启用模型。
+      添加模型并保存。
     </p>
     <div class="ui-composer-footer">
       <UiCheckPicker

@@ -78,7 +78,10 @@ export function credentialHints(form: HTMLFormElement, type: ProviderType, setti
     if (input(field).value) {
       if (form.dataset.credentialNotice) hints[field.name] = form.dataset.credentialNotice
     } else if (moved && settings.secret_names?.includes(field.name)) {
-      hints[field.name] = '连接已更改，请重新填写此项。'
+      hints[field.name] =
+        type.id === 'openai'
+          ? '新地址不会沿用原 API Key，如需使用请重新填写。'
+          : `连接信息已更改，请重新填写${field.label}。`
     }
   }
   return hints

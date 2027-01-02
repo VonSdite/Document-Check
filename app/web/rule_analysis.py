@@ -183,7 +183,7 @@ def register_rule_analysis(app, scope):
                 return _response(result)
             model = _find_enabled_model(str(data.get("model") or ""), owner)
             if not model:
-                raise ValueError("请选择当前账号启用的模型。")
+                raise ValueError("请选择当前账号可用的模型。")
             return _start(owner, model, *prepare(scope(data), data, submit=True))
         except ValueError as exc:
             return _response({"error": str(exc)}, 400)

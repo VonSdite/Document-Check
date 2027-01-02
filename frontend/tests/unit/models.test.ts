@@ -149,7 +149,7 @@ describe('模型配置', () => {
     await key.setValue('')
     expect(note().exists()).toBe(false)
     await address.setValue('https://other.test')
-    expect(note().text()).toContain('连接已更改')
+    expect(note().text()).toContain('新地址不会沿用原 API Key')
     expect(key.attributes('placeholder')).not.toContain('留空')
     await address.setValue('https://example.test/v1/chat/completions')
     expect(note().exists()).toBe(false)

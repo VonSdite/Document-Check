@@ -35,9 +35,25 @@ class ModelProviderTest(unittest.TestCase):
             "api_key": "fixture",
             "request_timeout": 120,
             "max_input_chars": 5000,
-            "is_active": True,
             "models": [{"model_name": "new:model", "force_disable_thinking": False}],
         }
+
+    def test_saved_models_are_available_regardless_of_legacy_active_flag(self):
+        with get_db() as db:
+            db.execute(
+                "UPDATE user_model_providers SET is_active=0 WHERE id=?",
+                (self.provider_id,),
+            )
+        self.assertIsNotNone(_find_enabled_model(self.model_id, self.owner))
+        self.assertTrue(get_enabled_models(self.owner))
+        self.assertTrue(
+            _save_user_model_provider(
+                self.owner, self.provider_id, {**self.value, "is_active": "0"}
+            )
+        )
+        options = get_enabled_models(self.owner)
+        self.assertEqual([option["model_name"] for option in options], ["new:model"])
+        self.assertIsNotNone(_find_enabled_model(options[0]["id"], self.owner))
 
     def test_missing_or_different_owner_never_replaces_provider_models(self):
         original = _find_enabled_model(self.model_id, self.owner)

@@ -33,7 +33,6 @@ def save_form(payload, models=None):
     }
     return {
         **form,
-        "is_active": "on",
         "name": "示例提供商",
         "model_configs": json.dumps(models or [{"model_name": "manual-model"}]),
     }

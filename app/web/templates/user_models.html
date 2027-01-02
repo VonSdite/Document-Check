@@ -37,7 +37,6 @@
           </th>
           <th>模型 ID</th>
           <th>限制</th>
-          <th>状态</th>
           <th class="right">操作</th>
         </tr>
       </thead>
@@ -105,7 +104,6 @@
             <div class="subline">连接 {{ model_connect_timeout }} 秒</div>
             <div class="subline">{{ provider.max_input_chars or 500000 }} 字</div>
           </td>
-          <td><span class="status-pill {{ 'status-completed' if provider.is_active and not provider.unavailable else 'status-canceled' }}">{{ "不可用" if provider.unavailable else "启用" if provider.is_active else "停用" }}</span></td>
           <td class="right">
             <div class="task-actions">
               {% if not provider.unavailable %}<button class="small-button" type="button" data-modal-open="provider-modal-{{ provider.id }}" data-provider-action disabled>编辑</button>{% endif %}
@@ -120,7 +118,7 @@
         {% endfor %}
         {% else %}
         <tr>
-          <td colspan="6">
+          <td colspan="5">
             <div class="empty-state compact">
               <h3>暂无提供商</h3>
             </div>

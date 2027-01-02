@@ -19,6 +19,14 @@ async function create(page: Page, type: string, name: string) {
   await dialog.getByLabel('提供商类型').selectOption(type)
   await expect(dialog.locator('[name=name]')).toHaveValue(name)
   await expect(dialog.locator('[name=api_base]')).toHaveCount(0)
+  await expect(dialog.locator('[name=is_active]')).toHaveCount(0)
+  await expect(page.locator('.provider-table th')).toHaveText([
+    '提供商',
+    /连接信息/,
+    '模型 ID',
+    '限制',
+    '操作',
+  ])
   return dialog
 }
 async function checkWidth(page: Page, dialog: Locator, id: string) {
@@ -108,18 +116,19 @@ test('账号扩展按当前草稿认证、搜索、增量拉取、测试和保�
   await edit.getByRole('button', { name: '验证账号' }).click()
   await expect(edit.getByRole('status')).toContainText('验证通过')
   await edit.getByLabel('账号', { exact: true }).fill('other')
+  await expect(edit.getByRole('note')).toContainText('请重新填写密码')
   await edit.getByRole('button', { name: '验证账号' }).click()
   await expect(edit.getByRole('status')).toContainText('请填写密码')
   await edit.getByLabel('密码', { exact: true }).fill('discard-me')
   await edit.locator('[data-model-name]').first().fill('discard-this-too')
-  await edit.locator('[name=is_active]').uncheck()
+  await expect(edit.locator('[name=is_active]')).toHaveCount(0)
   await edit.getByRole('button', { name: '取消', exact: true }).click()
   await expect(edit).toHaveCount(0)
   await provider.getByRole('button', { name: '编辑' }).click()
   await expect(edit.getByLabel('账号', { exact: true })).toHaveValue('alice')
   await expect(edit.getByLabel('密码', { exact: true })).toHaveValue('')
   await expect(edit.locator('[data-model-name]').first()).toHaveValue('manual-extra')
-  await expect(edit.locator('[name=is_active]')).toBeChecked()
+  await expect(edit.getByRole('note')).toHaveCount(0)
   await edit.getByRole('button', { name: '保存' }).click()
   await expect(edit).toHaveCount(0)
   await page.goto('/images')

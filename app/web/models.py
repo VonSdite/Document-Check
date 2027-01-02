@@ -231,7 +231,7 @@ def _model_management_response(identity: UserIdentity, redirect_endpoint: str):
     registry = registry_for()
     models_by_provider = {
         provider["id"]: sorted(
-            [dict(model, enabled=True) for model in provider["models"]],
+            provider["models"],
             key=lambda model: (model["model_name"], model["force_disable_thinking"]),
         )
         for provider in providers

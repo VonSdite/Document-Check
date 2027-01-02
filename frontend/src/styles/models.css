@@ -12,14 +12,7 @@
   width: 126px;
 }
 .provider-table th:nth-child(5) {
-  width: 84px;
-}
-.provider-table th:nth-child(6) {
   width: 128px;
-  text-align: center;
-}
-.provider-table th:nth-child(5),
-.provider-table td:nth-child(5) {
   text-align: center;
 }
 .provider-table .task-actions {
@@ -60,9 +53,6 @@
     width: 108px;
   }
   .provider-table th:nth-child(5) {
-    width: 70px;
-  }
-  .provider-table th:nth-child(6) {
     width: 108px;
   }
 }
@@ -147,6 +137,7 @@
   min-height: 0;
 }
 .provider-modal-form .modal-actions {
+  justify-content: flex-end;
   padding: var(--space-3) var(--space-5);
   border-top: 1px solid var(--divider);
 }

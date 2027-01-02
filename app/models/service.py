@@ -161,7 +161,6 @@ def _provider_from_row(row, models: list[dict]) -> dict:
         "api_base": "" if issue else row["api_base"],
         "request_timeout": row["request_timeout"],
         "max_input_chars": row["max_input_chars"],
-        "is_active": bool(row["is_active"]),
         "models": models,
         "updated_at": row["updated_at"],
     }
@@ -210,14 +209,13 @@ def _save_user_model_provider(
             endpoint,
             draft.request_timeout,
             limit,
-            int(_form_bool(data.get("is_active"))),
             config_json,
             now,
         )
         if row:
             cursor = db.execute(
                 """UPDATE user_model_providers SET name=?, api_base=?,
-                   request_timeout=?, max_input_chars=?, is_active=?, provider_config_json=?, updated_at=?, revision=revision+1
+                   request_timeout=?, max_input_chars=?, provider_config_json=?, updated_at=?, revision=revision+1
                    WHERE id=? AND owner_subject=? AND provider_type=? AND revision=?""",
                 (*args, row["id"], owner_subject, ctx.provider_type, draft.revision),
             )
@@ -227,8 +225,8 @@ def _save_user_model_provider(
         else:
             cursor = db.execute(
                 """INSERT INTO user_model_providers(name, api_base, request_timeout,
-                   max_input_chars, is_active, provider_config_json, updated_at, created_at,
-                   owner_subject, provider_type, config_version) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                   max_input_chars, provider_config_json, updated_at, created_at,
+                   owner_subject, provider_type, config_version) VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (*args, now, owner_subject, ctx.provider_type, ctx.config_version),
             )
             saved_id = cursor.lastrowid
@@ -310,7 +308,7 @@ _ENABLED_MODELS = """
     FROM user_model_providers p JOIN user_model_configs c ON c.provider_id = p.id
     LEFT JOIN model_credentials b ON p.credential_id=b.id AND p.id=b.provider_id
         AND p.owner_subject=b.owner_subject AND p.provider_type=b.provider_type
-    WHERE p.owner_subject = ? AND p.is_active = 1
+    WHERE p.owner_subject = ?
 """
 
 

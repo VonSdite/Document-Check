@@ -3712,7 +3712,6 @@ class AdminSettingsRouteTest(unittest.TestCase):
                 "api_key": "",
                 "request_timeout": "30",
                 "max_input_chars": "80000",
-                "is_active": "on",
                 "model_configs": json.dumps(
                     [{"model_name": "console-model", "force_disable_thinking": False}],
                     ensure_ascii=False,
@@ -3798,7 +3797,6 @@ class AdminSettingsRouteTest(unittest.TestCase):
                 data = {
                     "name": f"自动补全 {page}",
                     "api_base": " http://127.0.0.1:31943/ ",
-                    "is_active": "on",
                     "models": "model-a",
                 }
                 response = self.client.post(page, data=data)
@@ -3857,7 +3855,6 @@ class AdminSettingsRouteTest(unittest.TestCase):
                 "api_key": "",
                 "request_timeout": "30",
                 "max_input_chars": "80000",
-                "is_active": "on",
                 "model_configs": json.dumps(
                     [
                         {
@@ -3916,7 +3913,6 @@ class AdminSettingsRouteTest(unittest.TestCase):
                 "api_key": "",
                 "request_timeout": "30",
                 "max_input_chars": "1000000",
-                "is_active": "on",
                 "model_configs": json.dumps(
                     [{"model_name": "model-a", "force_disable_thinking": False}],
                     ensure_ascii=False,
@@ -3941,7 +3937,6 @@ class AdminSettingsRouteTest(unittest.TestCase):
                 "api_base": "https://example.test/v1/chat/completions",
                 "api_key": "",
                 "request_timeout": "30",
-                "is_active": "on",
                 "model_configs": json.dumps(
                     [{"model_name": "model-a", "force_disable_thinking": True}],
                     ensure_ascii=False,
@@ -3966,7 +3961,6 @@ class AdminSettingsRouteTest(unittest.TestCase):
                 "api_base": "https://example.test/v1/chat/completions",
                 "api_key": "",
                 "request_timeout": "30",
-                "is_active": "on",
                 "model_configs": json.dumps(
                     [{"model_name": "legacy-model"}], ensure_ascii=False
                 ),
@@ -3994,7 +3988,6 @@ class AdminSettingsRouteTest(unittest.TestCase):
                 "api_key": "",
                 "request_timeout": "30",
                 "max_input_chars": "80000",
-                "is_active": "on",
                 "model_configs": json.dumps(
                     [
                         {

@@ -368,7 +368,6 @@ class DownloadScriptTest(unittest.TestCase):
             }
             saved = client.post("/models", data={
                 "name": "本地演示",
-                "is_active": "on",
                 "provider_type": connection["provider_type"],
                 "config": json.dumps(connection["config"]),
                 "model_configs": json.dumps([model]),

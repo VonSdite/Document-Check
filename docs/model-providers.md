@@ -36,7 +36,7 @@ uv run python -c "import base64, secrets; print(base64.urlsafe_b64encode(secrets
 
 - `user_model_providers` 存类型、公开配置、配置版本、凭据绑定及连接摘要。按账号延后解析地址时 `api_base` 可为空。`user_model_configs` 保存模型 ID、思考设置和已知能力。
 - `model_credentials` 按用户、提供商实例、类型、随机绑定 ID 和版本读取。凭据与认证缓存分别用 AES-256-GCM 加密，使用独立随机数。缓存按主体隔离，刷新使用 `instance/model-auth/` 中的进程锁，在锁内再次检查有效期。归属迁移同步更新记录并清空认证缓存。
-- 新任务只保存公开配置快照、类型、版本、原绑定及模型参数，`tasks.api_key` 留空。更新同一账号密码保留绑定、递增版本并清空认证缓存。修改账号或其他公开连接参数时重新绑定，需显式输入新凭据。执行和重试核对原用户与绑定，原任务可使用同一绑定的新凭据。停用单个提供商只影响新任务。
+- 新任务只保存公开配置快照、类型、版本、原绑定及模型参数，`tasks.api_key` 留空。更新同一账号密码保留绑定、递增版本并清空认证缓存。修改账号或其他公开连接参数时重新绑定，需显式输入新凭据。执行和重试核对原用户与绑定，原任务可使用同一绑定的新凭据。
 - 密码、API Key、令牌和原始认证响应仅用于认证或发送请求。地址、模型 ID、普通字段、显示名和错误提示均视为公开内容。凭据放在 `secret` 字段，动态令牌放在 `ctx.cache`。向用户传输密码的 Web 入口也应部署 HTTPS。
 
 ### 离线演示
@@ -203,7 +203,7 @@ class Provider(BaseProvider):
 
 ## Web 接口
 
-用户入口 `GET/POST /models` 和管理员入口 `GET/POST <admin_url>/models` 使用同一表单及当前用户。部署子路径由页面产生的 URL 保留。保存请求提交表单，`config`、`secrets` 和 `model_configs` 分别为 JSON 字符串，另含 `name`、`request_timeout`、`max_input_chars` 和 `is_active`。编辑提交 `provider_id` 及页面的 `revision`。删除提交 `action=delete` 和 `provider_id`。声明 `Accept: application/json` 时返回 JSON，普通表单提交后跳转。
+用户入口 `GET/POST /models` 和管理员入口 `GET/POST <admin_url>/models` 使用同一表单及当前用户。部署子路径由页面产生的 URL 保留。保存请求提交表单，`config`、`secrets` 和 `model_configs` 分别为 JSON 字符串，另含 `name`、`request_timeout` 和 `max_input_chars`。保存后，当前用户可在新任务中选择配置可用的模型。编辑提交 `provider_id` 及页面的 `revision`。删除提交 `action=delete` 和 `provider_id`。声明 `Accept: application/json` 时返回 JSON，普通表单提交后跳转。
 
 探测使用同源 POST JSON。公共字段为 `provider_type`、可选的 `provider_id`、`revision`、`draft_id`、`config`、`secrets`、`request_timeout`。`config` 和 `secrets` 是对象，仅发送新填凭据。新建缺省类型为 `openai`，支持内置类型的顶层 `api_base` 和 `api_key`。用户归属由服务端解析。
 
