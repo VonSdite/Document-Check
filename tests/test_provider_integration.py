@@ -26,6 +26,7 @@ from app.models.client import (
 from app.models.errors import LLMRequestCanceled
 from app.models.providers.contracts import ProviderError
 from app.models.providers.credentials import stored_credentials
+from app.models.providers.runtime import bound_call
 from app.models.providers.snapshots import check_snapshot, request_binding
 from app.models.service import _find_enabled_model, get_enabled_models
 from app.models.session_pool import _reset_http_session_pools
@@ -432,6 +433,38 @@ class PluginTest(unittest.TestCase):
                     self.model(target)["credential_id"],
                 )
 
+    def test_disabling_ip_credentials_suspends_existing_bindings_and_private_cache(
+        self,
+    ):
+        self.save()
+        original = self.model()
+        with patch.dict(self.app.config, ALLOW_IP_CREDENTIALS=False):
+            self.assertIn("allow_ip_credentials", self.client.get("/models").text)
+            with self.app.app_context():
+                self.assertFalse(get_enabled_models(OWNER))
+                self.assertIsNone(_find_enabled_model(original["id"], OWNER))
+                with self.assertRaisesRegex(ProviderError, "allow_ip_credentials"):
+                    check_snapshot(original, retry=True)
+            with self.assertRaisesRegex(ProviderError, "allow_ip_credentials"):
+                self.invoke(original)
+            self.assertFalse(self.server.calls)
+            self.save({"api_base": os.environ["DOCUMENTCHECK_DEMO_ORIGIN"]})
+            anonymous = self.model()
+            with self.app.app_context():
+                call = bound_call(
+                    request_binding(anonymous)["provider_snapshot"],
+                    network=self.app.config["NETWORK"],
+                    timeout=30,
+                    action="inference",
+                    model_id=anonymous["model_name"],
+                )
+                call.ctx.cache.set("session", "local", expires_at=4102444800)
+                self.assertEqual(call.ctx.cache.get("session"), "local")
+            self.assertFalse(
+                self.query("SELECT id FROM model_credentials WHERE cache IS NOT NULL")
+            )
+        self.assertIn("演示检查通过", self.invoke(original))
+
     def test_sensitive_calls_require_trusted_certificate_when_default_verification_is_off(
         self,
     ):
@@ -526,6 +559,8 @@ class PluginTest(unittest.TestCase):
             for name, ok, count, code in (
                 ("expire-once", True, 2, ""),
                 ("expired", False, 2, "auth_expired"),
+                ("token-expired", True, 2, ""),
+                ("bad-login", False, 1, "invalid_credentials"),
                 ("forbidden", False, 1, "permission_denied"),
                 ("missing", False, 1, "model_not_found"),
                 ("busy", False, 3, "rate_limited"),
@@ -551,7 +586,7 @@ class PluginTest(unittest.TestCase):
                         self.assertFalse(calls[-1]["enable_thinking"])
                     self.assertTrue(all(body["routing"] == ["east"] for body in calls))
                     self.assertNotIn("private-response", response.text)
-        self.assertEqual(len(self.server.requests("/session")), 3)
+        self.assertEqual(len(self.server.requests("/session")), 4)
         self.assertFalse(self.server.requests("/redirect-target"))
         for secret in (PASSWORD, "private-token-", "private-response"):
             self.assertNotIn(secret, str(logs.output))

@@ -20,6 +20,13 @@ from app.models.providers.contracts import (
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
 
+_EXPIRED_TOKEN = re.compile(
+    r"\b(?:(?:access|auth|bearer)[\s_-]*)?token[\s:_-]*(?:(?:is|has|already|been)\s+)*expired\b"
+    r"|\bexpired[\s_-]*(?:(?:access|auth|bearer)[\s_-]*)?token\b"
+    r"|(?:令牌|token)\s*(?:已(?:经)?)?过期",
+    re.I,
+)
+
 
 def _is_json_response_format_unsupported_error(error: Exception) -> bool:
     text = str(error or "").lower()
@@ -115,10 +122,7 @@ def upstream_failure(
         )
     ):
         category = ErrorCode.FORBIDDEN
-    elif any(
-        x in compact
-        for x in ("tokenexpired", "expiredtoken", "accesstokenexpired", "令牌已过期")
-    ):
+    elif _EXPIRED_TOKEN.search(text):
         category = ErrorCode.EXPIRED
     elif status == 401 or _is_authentication_error(data, detail):
         category = ErrorCode.INVALID
@@ -240,6 +244,13 @@ def _is_retryable_request_error(error: requests.RequestException) -> bool:
 def _is_authentication_error(data, detail: str) -> bool:
     codes = {
         "invalidapikey",
+        "invalidcredentials",
+        "badcredentials",
+        "invalidpassword",
+        "wrongpassword",
+        "badpassword",
+        "incorrectpassword",
+        "authenticationfailed",
         "authenticationerror",
         "unauthorized",
         "permissiondenied",
@@ -275,6 +286,16 @@ def _is_authentication_error(data, detail: str) -> bool:
             "invalid api-key",
             "api key is invalid",
             "incorrect api key",
+            "invalid credentials",
+            "bad credentials",
+            "invalid password",
+            "wrong password",
+            "incorrect password",
+            "invalid username or password",
+            "incorrect username or password",
+            "密码错误",
+            "密码不正确",
+            "凭据无效",
             "authentication failed",
             "unauthorized",
             "forbidden",

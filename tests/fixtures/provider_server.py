@@ -172,6 +172,20 @@ class DemoService:
             return 200, {"choices": [{"message": {"content": "OK"}}]}
         if model == "blank":
             return 200, [{"choices": [{"delta": {"content": ""}}]}]
+        if model == "bad-login":
+            return 200, [
+                {
+                    "error": {
+                        "code": "INVALID_CREDENTIALS",
+                        "message": "private-response",
+                    }
+                }
+            ]
+        if (
+            model == "token-expired"
+            and sum(body.get("model") == model for _, body in self.calls) == 1
+        ):
+            return 200, [{"error": {"message": "Access token has expired"}}]
         if model == "partial-expired":
             return 200, [
                 {"choices": [{"delta": {"content": "partial"}}]},

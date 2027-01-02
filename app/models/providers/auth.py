@@ -16,7 +16,7 @@ from flask import current_app
 from app.models.errors import raise_if_request_canceled
 from app.models.providers import draft_state
 from app.models.providers.contracts import ErrorCode, ProviderError
-from app.models.providers.credentials import Binding, credential_key, dump_config
+from app.models.providers.credentials import Binding, dump_config, persistence_issue
 
 _DRAFT_LIMIT = 256
 
@@ -108,7 +108,11 @@ class ScopedCache:
         check_canceled,
     ):
         self.state = state
-        self.binding = binding if binding and credential_key() else None
+        self.binding = (
+            binding
+            if binding and not persistence_issue(binding.owner_subject)
+            else None
+        )
         self.timeout = timeout
         self.cancel_event = cancel_event
         self.check_canceled = check_canceled

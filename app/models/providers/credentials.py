@@ -162,6 +162,8 @@ def stored_credentials(
     )
     if row is None:
         raise ProviderError(ErrorCode.BINDING)
+    if row["ciphertext"] is not None and (issue := persistence_issue(owner)):
+        raise ProviderError(ErrorCode.CONFIG, issue)
     binding = Binding.from_row(row)
     return binding, binding.open("credentials", row["ciphertext"])
 

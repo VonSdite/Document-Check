@@ -191,6 +191,10 @@ class LLMRetryPolicyTest(unittest.TestCase):
 
     def test_http_200_permanent_service_errors_stop_in_sse_and_json(self):
         errors = (
+            {"error": {"code": "invalid_credentials", "message": "服务拒绝请求"}},
+            {"error": {"message": "Invalid username or password"}},
+            {"success": False, "errorCode": "WRONG_PASSWORD"},
+            {"error": "账号或密码错误"},
             {"error": {"code": "invalid_api_key", "message": "服务拒绝请求"}},
             {"error": {"code": "InvalidApiKey", "message": "服务拒绝请求"}},
             {"error": {"type": "permission_error", "message": "服务拒绝请求"}},

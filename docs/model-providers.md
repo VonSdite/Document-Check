@@ -24,6 +24,8 @@ model_credentials:
 
 使用稳定的 `cookie_session` 登录身份。模型管理、验证和推理均以当前 `owner_subject` 为边界，console 也使用当前主体。共用出口、动态地址和未正确配置的代理可能使多人共用一个 IP 身份。仅在地址稳定且独享的部署中显式设置 `model_credentials.allow_ip_credentials: true`。
 
+关闭 IP 凭据保存并重启后，IP 身份下已加密的个人凭据暂停使用，原绑定保留。恢复授权或迁移到稳定登录身份后可继续使用。无凭据的服务仍可使用，IP 身份在任务中产生的认证缓存仅在当次调用内有效。
+
 使用以下命令生成一次主密钥。将结果连同结尾的 `=` 存入部署环境 `DOCUMENTCHECK_MODEL_KEY` 或本地 `model_credentials.master_key`。环境变量优先，所有进程使用同一密钥。密钥独立于应用 `secret_key`，使用 32 个随机字节的 URL 安全 Base64 编码。
 
 ```bash
@@ -76,7 +78,8 @@ uv run python run.py
 | --- | --- |
 | [示例账号服务](../tests/fixtures/model_providers/demo_account) | 填 `alice`、虚构密码和区域。验证后拉取 `vision-a`、`vision-b`、`text-only`。目录展开路由、过滤未授权 ID 并去重。勾选后增量加入，可另填手工模型、逐行测试、保存并创建任务。 |
 | 账号场景 | 密码 `wrong` 触发凭据错误。账号 `empty` 返回空目录，`offline` 模拟目录失败，`slow` 可验证切换类型或关闭弹窗时撤销。使用虚构账号和密码。 |
-| 手工模型场景 | `manual-extra` 返回正文，`forbidden` 无权限，`busy` 限流，`missing` 模型不存在，`blank` 缺少正文。`expire-once` 首次请求过期后刷新成功，`expired` 持续过期，`partial-expired` 在输出后过期。 |
+| 手工模型场景 | `manual-extra` 返回正文，`forbidden` 无权限，`busy` 限流，`missing` 模型不存在，`blank` 缺少正文。 |
+| 认证失败场景 | `bad-login` 通过流式响应返回凭据错误。`expire-once` 和 `token-expired` 分别通过 HTTP 状态码和流式消息提示首次过期，刷新后成功。`expired` 持续过期，`partial-expired` 在输出后过期。 |
 | [示例工作区](../tests/fixtures/model_providers/demo_workspace) | 输入工作区、1 至 9 的优先级、紧凑输出开关。从目录选择 `workspace-vision`，可独立预热和测试。该类型只接受目录模型。 |
 | 内置 OpenAI 兼容 | 以演示地址作为服务根地址，拉取或手填 `compatible`，测试并保存。清空启用列表后可单独验证。 |
 

@@ -7,7 +7,6 @@ from app.models.payloads import normalize_reasoning_effort
 from app.models.providers.auth import drafts
 from app.models.providers.contracts import ErrorCode, ProviderError
 from app.models.providers.credentials import (
-    credential_key,
     dump_config,
     persistence_issue,
     save_credentials,
@@ -129,8 +128,8 @@ def _issue(row) -> str:
         and row["provider_type"] != "openai"
     ):
         return "原凭据绑定已失效"
-    if row["secret_names_json"] not in (None, "[]") and not credential_key():
-        return "请管理员配置凭据主密钥并重启服务"
+    if row["secret_names_json"] not in (None, "[]"):
+        return persistence_issue(row["owner_subject"])
     return ""
 
 
@@ -303,7 +302,7 @@ def _delete_user_model_provider(owner_subject: str, provider_id) -> bool:
 
 
 _MODEL_FIELDS = """
-    p.id AS provider_id, p.name AS provider_name, p.api_base, p.provider_type, p.config_version, p.credential_id,
+    p.id AS provider_id, p.name AS provider_name, p.owner_subject, p.api_base, p.provider_type, p.config_version, p.credential_id,
     b.id AS binding_id, b.secret_names_json, c.model_name, c.capabilities_json,
     c.force_disable_thinking, c.reasoning_effort
 """
