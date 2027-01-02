@@ -64,13 +64,7 @@ class ProviderCall:
         self.cache = ScopedCache(
             state or AuthState(), binding, timeout, cancel_event, check_canceled
         )
-        self.http = ProviderHttp(
-            network,
-            timeout,
-            cancel_event,
-            check_canceled,
-            sensitive=bool(secrets) or action == "verify_account",
-        )
+        self.http = ProviderHttp(network, timeout, cancel_event, check_canceled)
         self.http.classify = self.classify
         self.http.enabled = action != "save"
         self.ctx = ProviderContext(
@@ -181,7 +175,7 @@ class ProviderCall:
         endpoint = self.invoke("resolve_endpoint")
         if optional and endpoint in ("", None):
             return ""
-        check_endpoint(endpoint, sensitive=bool(self.secrets), public=True)
+        check_endpoint(endpoint, public=True)
         if any(
             secret in endpoint for secret in self.secrets.values() if len(secret) >= 6
         ):
@@ -193,7 +187,6 @@ class ProviderCall:
             raise ProviderError(
                 ErrorCode.CONFIG, "本地校验使用公开配置，认证地址可在首次请求时解析。"
             )
-        self.http.sensitive = True
         previous = self.cache.state.generation
         try:
             result = self.cache.ensure(lambda: self.invoke("refresh_auth"), force=force)
@@ -274,14 +267,8 @@ class ProviderCall:
             )
         ):
             raise ProviderError(ErrorCode.PROTOCOL, "提供商应返回有效的流式请求。")
-        check_endpoint(result.endpoint, sensitive=self.sensitive(result))
+        check_endpoint(result.endpoint)
         return result
-
-    def sensitive(self, request):
-        return self.http.sensitive or any(
-            k.lower() not in {"content-type", "user-agent", "accept"}
-            for k in request.headers
-        )
 
     def probe(self, method):
         self.provider.require(method)

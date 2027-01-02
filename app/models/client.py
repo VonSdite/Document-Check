@@ -626,9 +626,7 @@ def _run_payload_with_retries(
                         "stream_options": {"include_usage": True},
                     },
                 )
-                check_endpoint(
-                    endpoint, sensitive="Authorization" in headers, public=True
-                )
+                check_endpoint(endpoint, public=True)
             content = _run_check_attempt(
                 endpoint=request.endpoint,
                 headers=request.headers,
@@ -847,7 +845,7 @@ def test_model_connection(
         return "模型连通性测试通过。"
     endpoint = _chat_completions_endpoint(api_base)
     cancel_event = provider_call.ctx.cancel_event if provider_call else None
-    check_endpoint(endpoint, sensitive=bool(api_key), public=True)
+    check_endpoint(endpoint, public=True)
     if provider_call:
         request = provider_call.invoke(
             "prepare_request", ModelRequest(endpoint, headers, payload, False)

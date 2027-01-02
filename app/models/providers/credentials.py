@@ -231,7 +231,7 @@ def protect_existing_keys():
             if persistence_issue(owner):
                 continue
             try:
-                check_endpoint(row["api_base"], sensitive=False, public=True)
+                check_endpoint(row["api_base"], public=True)
             except ProviderError:
                 continue
             binding_id = save_credentials(

@@ -118,7 +118,7 @@ def _issue(row) -> str:
         return reason
     if row["api_base"]:
         try:
-            check_endpoint(row["api_base"], sensitive=False, public=True)
+            check_endpoint(row["api_base"], public=True)
         except ProviderError:
             return "连接地址格式无效或包含保密参数，请在保密字段中单独配置凭据"
     if (

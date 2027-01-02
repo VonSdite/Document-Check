@@ -22,7 +22,7 @@ def check_snapshot(row, *, retry=False):
     version = row_value(row, "config_version", 1)
     registry_for().get(kind, version)
     if kind == "openai" and row_value(row, "api_base"):
-        check_endpoint(row["api_base"], sensitive=False, public=True)
+        check_endpoint(row["api_base"], public=True)
     binding = row_value(row, "credential_id")
     if binding:
         stored_credentials(row["owner_subject"], row["provider_id"], kind, binding)

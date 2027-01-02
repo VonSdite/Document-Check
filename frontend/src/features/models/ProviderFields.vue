@@ -76,7 +76,7 @@ function secretAttributes(field: ProviderField): Record<string, string> {
           v-if="provider.id === 'openai' && field.name === 'api_base'"
           class="help-tip"
           tabindex="0"
-          data-tip="可填写服务根地址、API 基础路径或完整请求地址。根地址自动补全 /v1/chat/completions，基础路径自动补全 /chat/completions。携带凭据时使用 HTTPS。"
+          data-tip="支持 HTTP 和 HTTPS。可填写服务根地址、API 基础路径或完整请求地址。根地址自动补全 /v1/chat/completions，基础路径自动补全 /chat/completions。"
         >
           ?
         </span>

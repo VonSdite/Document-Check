@@ -35,7 +35,7 @@ class OpenAIProvider(BaseProvider):
     def validate_config(self, ctx: ProviderContext) -> dict:
         try:
             endpoint = normalize_chat_completions_endpoint(ctx.config["api_base"])
-            check_endpoint(endpoint, sensitive=bool(ctx.secret("api_key")), public=True)
+            check_endpoint(endpoint, public=True)
             return {"api_base": endpoint}
         except ValueError as exc:
             raise ProviderError(ErrorCode.CONFIG, str(exc), field="api_base") from None

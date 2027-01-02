@@ -131,7 +131,7 @@ http://127.0.0.1:31945/
 
 - `network.proxy_mode`：`direct` 为直连，默认值；`system` 读取运行本服务的机器上的 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY` 等环境变量；`custom` 使用 `network.proxy` 指定的代理地址。
 - `network.proxy`：仅 `proxy_mode: custom` 时填写，例如 `http://127.0.0.1:7890`；其他模式会忽略该字段。
-- `network.ssl_verify`：统一控制模型认证、目录拉取、测试、预热、任务执行和超链接检查的 HTTPS 证书校验。默认 `false`，正式环境建议设为 `true`。模型认证和携带凭据的请求使用 HTTPS，禁止自动重定向。
+- `network.ssl_verify`：统一控制模型认证、目录拉取、测试、预热、任务执行和超链接检查的 HTTPS 证书校验。默认 `false`，正式环境建议设为 `true`。模型服务支持 HTTP 和 HTTPS，禁止自动重定向。HTTP 会明文传输凭据和模型输入。
 
 这些字段也可以在管理端“系统设置”里修改。配置通过临时文件完整写入后原子替换本地 `config.yaml`。各 Web 进程在下一次请求时同步网络设置，任务进程使用启动时读取的配置。
 
@@ -226,7 +226,7 @@ uv run python -m scripts.audit_ip_owners --delete-ip 127.0.0.1 --yes
 用户页与 console 的“模型管理”共用当前用户的配置。打开页面只读取本地信息。新任务可选择当前用户已保存且配置可用的模型。
 
 1. 点击“添加提供商”，填写名称。默认使用 OpenAI 兼容类型，安装并启用扩展后可切换类型。已保存的提供商固定类型。
-2. 内置服务支持根地址、API 基础路径或完整 Chat Completions 地址。根地址补全 `/v1/chat/completions`，基础路径补全 `/chat/completions`，以 `/chat` 结尾时补全 `/completions`。可保留公开查询参数。API Key 可选，填写后通过 HTTPS 的 Bearer 请求头发送。
+2. 内置服务支持根地址、API 基础路径或完整 Chat Completions 地址。根地址补全 `/v1/chat/completions`，基础路径补全 `/chat/completions`，以 `/chat` 结尾时补全 `/completions`。可保留公开查询参数。API Key 可选，填写后通过 `Authorization: Bearer` 请求头发送。
 3. 扩展按清单展示字段。可先“验证账号”，也可直接“拉取模型”或“测试”。“拉取模型”支持搜索、多选和查看能力。扩展按选择增量加入，保留原模型和思考设置，移除请用行内按钮。支持手动添加时，可直接填写真实模型 ID。
 4. 逐行设置思考强度或强制关闭思考。列表按模型 ID 与关闭思考标志的组合去重。“测试”使用当前草稿发送简短请求，可能消耗额度。支持独立唤醒的服务提供“预热”按钮。
 5. 保留至少一个模型，点击“保存”。草稿验证和连通性测试均为可选操作。标有“仅文本”的模型限用于文本任务，图像能力未知时可尝试图片与视频任务。

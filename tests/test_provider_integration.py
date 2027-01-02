@@ -1,4 +1,4 @@
-"""通过实际 HTTPS 和任务进程验收独立复制的 v1 提供商。"""
+"""通过实际 HTTP、HTTPS 和任务进程验收独立复制的 v1 提供商。"""
 
 import base64
 import io
@@ -507,6 +507,41 @@ class PluginTest(unittest.TestCase):
             )
         self.assertIn("演示检查通过", self.invoke(original))
 
+    def test_http_supports_api_key_and_plugin_password(self):
+        server = self.enterContext(demo_server(None))
+        self.restart()
+        builtin = {
+            "api_base": os.environ["DOCUMENTCHECK_DEMO_ORIGIN"],
+            "api_key": PASSWORD,
+        }
+        self.assertTrue(builtin["api_base"].startswith("http://"))
+        with patch.object(server, "handle", wraps=server.handle) as handle:
+            for data in (builtin, {**builtin, "provider_type": "openai"}):
+                result = self.client.post("/models/fetch", json=data)
+                self.assertEqual(result.json["fetched_models"], ["compatible"])
+                self.assertEqual(
+                    handle.call_args.args[1]["Authorization"], f"Bearer {PASSWORD}"
+                )
+            result = self.client.post(
+                "/models/test", json={**builtin, "model_name": "compatible"}
+            )
+            self.assertTrue(result.json["ok"], result.json)
+            self.save(builtin, models=[{"model_name": "compatible"}])
+            self.assertIn("演示检查通过", self.invoke(self.model()))
+            self.assertEqual(
+                handle.call_args.args[1]["Authorization"], f"Bearer {PASSWORD}"
+            )
+
+        account = account_data()
+        result = self.client.post("/models/verify", json=account)
+        self.assertTrue(result.json["ok"], result.json)
+        self.assertEqual(server.requests("/session")[0]["password"], PASSWORD)
+        result = self.client.post("/models/fetch", json=account)
+        self.assertIn("vision-a", result.json["fetched_models"])
+        self.save(account, owner=OTHER)
+        self.assertIn("演示检查通过", self.invoke(self.model(OTHER)))
+        self.assertTrue(server.requests("/chat/east"))
+
     def test_model_requests_follow_global_ssl_verification(self):
         # 直连使用系统信任库，演示服务的自签名证书仅在关闭校验时可用。
         builtin = {
@@ -995,7 +1030,6 @@ class PluginTest(unittest.TestCase):
             self.assertTrue(result.json["ok"])
             self.assertEqual(send.call_args.kwargs["api_key"], "")
         for url in (
-            "http://127.0.0.1",
             "https://secret@service.invalid",
             "https://service.invalid/?token=leak",
         ):

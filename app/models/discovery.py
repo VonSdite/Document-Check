@@ -21,7 +21,7 @@ def fetch_models(
     ssl_verify: bool = False,
     request_timeout: int = 30,
 ) -> list[str]:
-    check_endpoint(api_base, sensitive=bool(api_key), public=True)
+    check_endpoint(api_base, public=True)
     headers = {"Accept": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"

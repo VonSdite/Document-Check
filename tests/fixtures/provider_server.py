@@ -1,4 +1,4 @@
-"""本地 HTTPS 提供商与流式推理演示。证书和私钥仅供隔离测试。"""
+"""本地 HTTP 和 HTTPS 提供商与流式推理演示。证书和私钥仅供隔离测试。"""
 
 import argparse
 import ipaddress
@@ -236,25 +236,23 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def demo_server(folder: Path, port=0):
-    folder.mkdir(parents=True, exist_ok=True)
-    pem, tls = _certificate(folder)
+def demo_server(folder: Path | None, port=0):
     with ThreadingHTTPServer(("127.0.0.1", port), _Handler) as server:
-        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        env = {"NO_PROXY": "127.0.0.1,localhost"}
+        scheme = "http"
+        if folder is not None:
+            folder.mkdir(parents=True, exist_ok=True)
+            pem, tls = _certificate(folder)
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+            env["REQUESTS_CA_BUNDLE"] = str(pem)
+            scheme = "https"
         server.service = DemoService()
         worker = threading.Thread(
             target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
         )
         worker.start()
-        origin = f"https://127.0.0.1:{server.server_port}"
-        with patch.dict(
-            os.environ,
-            {
-                "DOCUMENTCHECK_DEMO_ORIGIN": origin,
-                "REQUESTS_CA_BUNDLE": str(pem),
-                "NO_PROXY": "127.0.0.1,localhost",
-            },
-        ):
+        env["DOCUMENTCHECK_DEMO_ORIGIN"] = f"{scheme}://127.0.0.1:{server.server_port}"
+        with patch.dict(os.environ, env):
             try:
                 yield server.service
             finally:

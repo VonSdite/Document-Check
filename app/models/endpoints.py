@@ -39,7 +39,7 @@ _SENSITIVE_QUERY = re.compile(
 )
 
 
-def check_endpoint(endpoint: str, *, sensitive: bool, public=False):
+def check_endpoint(endpoint: str, *, public=False):
     try:
         if (
             not isinstance(endpoint, str)
@@ -69,5 +69,3 @@ def check_endpoint(endpoint: str, *, sensitive: bool, public=False):
         raise ProviderError(
             ErrorCode.CONFIG, "提供商地址必须是有效的 http:// 或 https:// URL。"
         ) from None
-    if sensitive and parsed.scheme != "https":
-        raise ProviderError(ErrorCode.CONFIG, "携带凭据的模型请求需要使用 HTTPS 地址。")

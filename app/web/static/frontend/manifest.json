@@ -1,13 +1,13 @@
 {
-  "_UiDialog-CFVwMID_.js": {
-    "file": "assets/UiDialog-CFVwMID_.js",
+  "_UiDialog-C5p-2mGG.js": {
+    "file": "assets/UiDialog-C5p-2mGG.js",
     "name": "UiDialog",
     "imports": [
       "src/main.ts"
     ]
   },
-  "_UiSelect-DFEsblBf.js": {
-    "file": "assets/UiSelect-DFEsblBf.js",
+  "_UiSelect-BKRM_DLq.js": {
+    "file": "assets/UiSelect-BKRM_DLq.js",
     "name": "UiSelect",
     "imports": [
       "src/main.ts"
@@ -26,7 +26,7 @@
     "name": "confirmation"
   },
   "src/main.ts": {
-    "file": "assets/main-DrO5BLMz.js",
+    "file": "assets/main-CWVxIA-k.js",
     "name": "main",
     "src": "src/main.ts",
     "isEntry": true,
@@ -46,46 +46,46 @@
     ]
   },
   "src/pages/guide.ts": {
-    "file": "assets/guide-D1oUx-1M.js",
+    "file": "assets/guide-BcEbCcNY.js",
     "name": "guide",
     "src": "src/pages/guide.ts",
     "isDynamicEntry": true,
     "imports": [
-      "_UiDialog-CFVwMID_.js",
+      "_UiDialog-C5p-2mGG.js",
       "src/main.ts",
       "_client-Bs1y2Yh8.js"
     ]
   },
   "src/pages/models.ts": {
-    "file": "assets/models-BJKUmuRV.js",
+    "file": "assets/models-Dyys3MHO.js",
     "name": "models",
     "src": "src/pages/models.ts",
     "isDynamicEntry": true,
     "imports": [
-      "_UiDialog-CFVwMID_.js",
-      "_UiSelect-DFEsblBf.js",
+      "_UiDialog-C5p-2mGG.js",
+      "_UiSelect-BKRM_DLq.js",
       "src/main.ts",
       "_client-Bs1y2Yh8.js"
     ]
   },
   "src/pages/permissions.ts": {
-    "file": "assets/permissions-Dz_9zGsi.js",
+    "file": "assets/permissions-DgveFknh.js",
     "name": "permissions",
     "src": "src/pages/permissions.ts",
     "isDynamicEntry": true,
     "imports": [
-      "_UiDialog-CFVwMID_.js",
+      "_UiDialog-C5p-2mGG.js",
       "src/main.ts",
       "_client-Bs1y2Yh8.js"
     ]
   },
   "src/pages/reports.ts": {
-    "file": "assets/reports-B2JUHYuC.js",
+    "file": "assets/reports-DcF8fRqm.js",
     "name": "reports",
     "src": "src/pages/reports.ts",
     "isDynamicEntry": true,
     "imports": [
-      "_UiDialog-CFVwMID_.js",
+      "_UiDialog-C5p-2mGG.js",
       "src/main.ts",
       "_client-Bs1y2Yh8.js",
       "_confirmation-FMiBp2vx.js",
@@ -96,13 +96,13 @@
     ]
   },
   "src/pages/settings.ts": {
-    "file": "assets/settings-DIxdmUHL.js",
+    "file": "assets/settings-B9eLZ6X5.js",
     "name": "settings",
     "src": "src/pages/settings.ts",
     "isDynamicEntry": true,
     "imports": [
-      "_UiDialog-CFVwMID_.js",
-      "_UiSelect-DFEsblBf.js",
+      "_UiDialog-C5p-2mGG.js",
+      "_UiSelect-BKRM_DLq.js",
       "src/main.ts",
       "_client-Bs1y2Yh8.js",
       "_confirmation-FMiBp2vx.js",
@@ -113,12 +113,12 @@
     ]
   },
   "src/pages/tasks.ts": {
-    "file": "assets/tasks-DWZi-t6C.js",
+    "file": "assets/tasks-2obqpJa8.js",
     "name": "tasks",
     "src": "src/pages/tasks.ts",
     "isDynamicEntry": true,
     "imports": [
-      "_UiSelect-DFEsblBf.js",
+      "_UiSelect-BKRM_DLq.js",
       "src/main.ts",
       "_confirmation-FMiBp2vx.js",
       "_client-Bs1y2Yh8.js"

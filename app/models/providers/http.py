@@ -30,12 +30,11 @@ def request_options(network, timeout):
 
 
 class ProviderHttp:
-    def __init__(self, network, timeout, cancel_event, check_canceled, *, sensitive):
+    def __init__(self, network, timeout, cancel_event, check_canceled):
         self.network = network
         self.timeout = min(60, timeout)
         self.cancel_event = cancel_event
         self.check_canceled = check_canceled
-        self.sensitive = sensitive
         self.classify = None
         self.enabled = True
 
@@ -47,11 +46,7 @@ class ProviderHttp:
             raise ProviderError(ErrorCode.CONFIG, "本地校验和保存阶段仅允许解析配置。")
         if method not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
             raise ProviderError(ErrorCode.CONFIG, "提供商请求方法无效。")
-        sensitive = self.sensitive or any(
-            key.lower() not in {"accept", "content-type", "user-agent"}
-            for key in (headers or {})
-        )
-        check_endpoint(url, sensitive=sensitive)
+        check_endpoint(url)
         kwargs = request_options(self.network, self.timeout)
         self._check()
         try:
