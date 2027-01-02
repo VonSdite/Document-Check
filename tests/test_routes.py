@@ -1743,11 +1743,11 @@ class AdminSettingsRouteTest(unittest.TestCase):
 
         second_path.write_text("second", encoding="utf-8")
 
-        complete_download = self.client.get(f"/admin/tasks/{task_id}/document")
-        self.assertEqual(complete_download.status_code, 200)
-        self.assertEqual(complete_download.mimetype, "application/zip")
-        with zipfile.ZipFile(io.BytesIO(complete_download.data)) as archive:
-            self.assertEqual(len(archive.namelist()), 2)
+        with self.client.get(f"/admin/tasks/{task_id}/document") as complete_download:
+            self.assertEqual(complete_download.status_code, 200)
+            self.assertEqual(complete_download.mimetype, "application/zip")
+            with zipfile.ZipFile(io.BytesIO(complete_download.data)) as archive:
+                self.assertEqual(len(archive.namelist()), 2)
 
     def test_user_bulk_delete_removes_queued_and_history_tasks(self):
         deletable_task_ids = [
