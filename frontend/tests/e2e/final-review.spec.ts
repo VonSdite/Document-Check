@@ -31,6 +31,7 @@ async function finalReview(item: Locator, decision: string, note: string) {
   await item.locator('textarea[name=note]').fill(note)
   await item.getByRole('button', { name: '保存终审' }).click()
   await expect(item.locator('[data-final-save-status]')).toHaveText('已保存')
+  await expect(item.getByRole('button', { name: '保存终审' })).toBeEnabled()
   await expect(item.locator('select[name=decision]')).toHaveValue(decision)
   await expect(item.locator('textarea[name=note]')).toHaveValue(note)
   await expectInitialReadonly(item)
@@ -296,7 +297,19 @@ test('终审保存失败和版本冲突时保留输入，不改写审核记录',
     await page.getByRole('link', { name: '检查报告', exact: true }).click()
     const item = page.locator('[data-report-item]').first()
     await initialReview(page, item, true)
+    const save = item.getByRole('button', { name: '保存终审' })
+    let disabledBeforeLoad = false
+    await page.route(
+      '**/static/frontend/assets/reports-*.js',
+      async (route) => {
+        disabledBeforeLoad = await save.isDisabled()
+        await route.continue()
+      },
+      { times: 1 },
+    )
     await page.getByRole('link', { name: '报告终审与记录', exact: true }).click()
+    await expect(save).toBeEnabled()
+    expect(disabledBeforeLoad).toBe(true)
     await item.locator('select[name=decision]').selectOption('returned')
     await item.locator('textarea[name=note]').fill('仍需核对的审核说明。')
     await page.route(

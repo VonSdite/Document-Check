@@ -267,11 +267,18 @@ function placeReportRejectionModal(modal, anchor) {
   modal.style.top = `${top}px`
 }
 
+function enableFinalReview(root) {
+  root.querySelectorAll('[data-final-review-form] button[type=submit]').forEach((button) => {
+    button.disabled = false
+  })
+}
+
 function applyReviewFragments(item, data, currentSummary) {
   const fragments = data.review_fragments
   if (!fragments) return
   item.querySelector('[data-initial-review-cell]').innerHTML = fragments.initial
   item.querySelector('[data-final-review-cell]').innerHTML = fragments.final
+  enableFinalReview(item)
   const history = item.nextElementSibling
   if (history?.matches('[data-review-history-row], .report-history-row')) {
     history.querySelector('[data-review-history-cell]').innerHTML = fragments.history
@@ -378,6 +385,8 @@ document.addEventListener('submit', (event) => {
   const payload = Object.fromEntries(new FormData(form))
   submitReportReview(form.closest('[data-report-item]'), form.action, payload, 'final')
 })
+
+enableFinalReview(document)
 
 document.addEventListener('input', (event) => {
   const form = event.target.closest('[data-final-review-form]')
