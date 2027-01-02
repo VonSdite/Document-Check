@@ -193,8 +193,9 @@ def main():
         task_type = request.args.get("task_type", DOCUMENT_TASK_TYPE)
         if task_type not in TASK_TYPE_LABELS:
             return {"error": "Unknown fixture task type"}, 400
-        if review_task_id is None:
-            review_task_id = fixture._insert_report_task()
+        if review_task_id is not None:
+            remove_review_fixture()
+        review_task_id = fixture._insert_report_task()
         db = get_db()
         db.execute(
             "UPDATE tasks SET owner_subject=?, task_type=? WHERE id=?",
