@@ -151,7 +151,6 @@
   scroll-padding: calc(var(--control) + var(--space-2)) var(--space-2) var(--space-2);
 }
 .model-editor-head,
-.model-editor-summary,
 .model-editor-actions {
   display: flex;
   flex-wrap: wrap;
@@ -162,12 +161,7 @@
   justify-content: space-between;
   margin-top: var(--space-2);
 }
-.model-editor-summary {
-  gap: var(--space-3);
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-.model-editor-summary h3 {
+.model-editor-head h3 {
   margin: 0;
   font-size: var(--text-section);
   font-weight: var(--weight-heading);
@@ -242,6 +236,11 @@
 }
 .model-editor-table :is([data-model-name], [data-model-reasoning-effort]):focus-visible {
   border-color: var(--primary-muted);
+}
+.model-editor-table [data-model-reasoning-effort] {
+  padding-inline: var(--space-6);
+  text-align: center;
+  text-align-last: center;
 }
 .model-editor-table .ui-checkbox-label {
   justify-content: center;

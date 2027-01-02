@@ -317,7 +317,7 @@ describe('模型配置', () => {
     expect(wrapper.find('.ui-model-result').exists()).toBe(false)
     wrapper.unmount()
   })
-  it('调整思考选项、移除和整理仅保留当前配置的测试', async () => {
+  it('调整思考选项或移除模型时取消进行中的测试', async () => {
     vi.mocked(modelsApi.test).mockReturnValue(new Promise(() => {}))
     const { wrapper } = editor()
     const button = (text: string) => wrapper.findAll('button').find((node) => node.text() === text)!
@@ -326,14 +326,11 @@ describe('模型配置', () => {
     await button('测试').trigger('click')
     await wrapper.get('[data-model-thinking]').setValue(true)
     await button('测试').trigger('click')
-    await button('整理').trigger('click')
-    await button('测试').trigger('click')
     await button('移除').trigger('click')
     const calls = vi.mocked(modelsApi.test).mock.calls
-    expect(calls).toHaveLength(4)
+    expect(calls).toHaveLength(3)
     expect(calls.every(([, , signal]) => signal?.aborted)).toBe(true)
     expect(wrapper.find('.ui-model-result').exists()).toBe(false)
-    await button('整理').trigger('click')
     expect(wrapper.findAll('[data-model-name]')).toHaveLength(1)
     wrapper.unmount()
   })

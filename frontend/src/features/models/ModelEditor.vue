@@ -235,20 +235,8 @@ function apply(selected: string[]) {
     </label>
   </div>
   <div class="model-editor-head">
-    <div class="model-editor-summary">
-      <h3 data-model-summary>{{ configs.length }} 个模型</h3>
-      <span v-if="features.test_model">测试模型可能消耗额度</span>
-    </div>
+    <h3 data-model-summary>{{ configs.length }} 个模型</h3>
     <div class="model-editor-actions">
-      <UiButton
-        v-if="features.manual_models"
-        size="small"
-        variant="ghost"
-        title="合并重复配置并清除空行"
-        @click="replaceRows(configs)"
-      >
-        整理
-      </UiButton>
       <UiButton
         v-if="features.verify_account"
         size="small"

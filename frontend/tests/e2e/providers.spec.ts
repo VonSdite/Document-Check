@@ -81,6 +81,15 @@ test('账号扩展按当前草稿认证、搜索、增量拉取、测试和保�
 }) => {
   const name = '浏览器验证·账号'
   const dialog = await create(page, 'demo_account', name)
+  const toolbar = dialog.locator('.model-editor-head')
+  await expect(toolbar.getByRole('button')).toHaveText(['验证账号', '拉取模型', '＋ 添加模型'])
+  await expect(toolbar).not.toContainText('测试模型可能消耗额度')
+  const header = dialog.getByRole('columnheader', { name: /^思考强度/ })
+  const effort = dialog.getByRole('combobox', { name: '思考强度' })
+  await expect(header).toHaveCSS('text-align', 'center')
+  await expect(effort).toHaveCSS('text-align', 'center')
+  const end = await effort.evaluate((node) => getComputedStyle(node).paddingInlineEnd)
+  await expect(effort).toHaveCSS('padding-inline-start', end)
   await expect(dialog.getByLabel('账号', { exact: true })).toHaveAttribute(
     'placeholder',
     '请输入工作账号',
