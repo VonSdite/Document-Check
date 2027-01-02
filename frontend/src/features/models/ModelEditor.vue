@@ -177,9 +177,22 @@ function apply(selected: string[]) {
         required
       />
     </label>
-    <label v-if="types.length > 1">
-      提供商类型
+    <div v-if="types.length > 1" class="provider-type">
+      <div class="field-with-help">
+        <label :for="dialogId + '-type'">提供商类型</label>
+        <a
+          v-if="provider.guide_url"
+          class="guide-link"
+          :href="provider.guide_url"
+          target="_blank"
+          rel="noopener"
+        >
+          使用说明
+          <span aria-hidden="true">↗</span>
+        </a>
+      </div>
       <UiSelect
+        :id="dialogId + '-type'"
         name="provider_type"
         aria-label="提供商类型"
         :options="typeChoices"
@@ -187,7 +200,7 @@ function apply(selected: string[]) {
         :disabled="!!settings.provider_type"
         @update:model-value="switchType"
       />
-    </label>
+    </div>
     <ProviderFields
       :key="provider.id"
       :form="form"

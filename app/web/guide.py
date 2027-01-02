@@ -6,8 +6,14 @@ from pathlib import Path
 from flask import abort, render_template, request, url_for
 
 from app.contracts.task_types import DOCUMENT_TASK_TYPE, TASK_TYPE_LABELS
+from app.models.providers.registry import registry_for
 from app.web.auth import admin_required, has_permission, is_superadmin
 from app.web.common import _task_endpoint
+from app.web.provider_guides import (
+    provider_topic,
+    render_provider_guide,
+    send_guide_image,
+)
 from app.web.submission import _task_list_endpoint
 
 GUIDE_DIR = Path(__file__).with_name("guide")
@@ -28,6 +34,15 @@ def _guide_response():
         "创建任务": TASK_TYPE_LABELS,
         "核对结果": {"report": "如何看懂报告", "faq": "常见问题"},
     }
+    providers = {
+        provider_topic(key): provider
+        for key, provider in registry_for().providers.items()
+        if provider.guide
+    }
+    if providers:
+        sections["模型提供商"] = {
+            key: provider.manifest.name for key, provider in providers.items()
+        }
     management = {}
     if has_permission("reports.final_review"):
         management["review"] = "报告终审"
@@ -42,6 +57,21 @@ def _guide_response():
     titles = {key: title for group in sections.values() for key, title in group.items()}
     if topic not in titles:
         abort(404)
+    image = request.args.get("image")
+    provider_html = None
+    intro, parts = "", []
+    if topic in providers:
+        guide = providers[topic].guide
+        article_url = url_for(_task_endpoint("guide"), topic=topic)
+        provider_html, references = render_provider_guide(guide, article_url)
+        if image is not None:
+            return send_guide_image(guide, image, references)
+    else:
+        if image is not None:
+            abort(404)
+        body = (GUIDE_DIR / f"{topic}.md").read_text(encoding="utf-8")
+        intro, *parts = re.split(r"(?m)(?=^### )", body)
+
     action = None
     if topic in TASK_TYPE_LABELS or topic == "start":
         task_type = topic if topic in TASK_TYPE_LABELS else DOCUMENT_TASK_TYPE
@@ -49,6 +79,8 @@ def _guide_response():
             TASK_TYPE_LABELS[task_type],
             _task_list_endpoint(task_type),
         )
+    elif topic in providers:
+        action = ("模型管理", _task_endpoint("models"))
     elif topic in ("models", "rules", "review", "admin"):
         label, endpoint = {
             "models": ("模型管理", "models"),
@@ -66,11 +98,10 @@ def _guide_response():
         "report": ("report", "单文档报告中高亮的原文摘录与 PDF 原页"),
     }
     fragment = request.args.get("fragment") == "1"
-    body = (GUIDE_DIR / f"{topic}.md").read_text(encoding="utf-8")
-    intro, *parts = re.split(r"(?m)(?=^### )", body)
     return render_template(
         "_guide_article.html" if fragment else "guide.html",
         fragment=fragment,
+        provider_html=provider_html,
         intro=intro.strip(),
         parts=parts,
         sections=sections,

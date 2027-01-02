@@ -327,6 +327,14 @@
   align-items: start;
   gap: var(--space-3) var(--space-4);
 }
+.provider-type {
+  display: grid;
+  gap: 7px;
+}
+.provider-type .guide-link {
+  margin-inline-start: auto;
+  font-size: var(--text-sm);
+}
 .provider-field .ui-checkbox-label {
   min-height: var(--control);
   margin-top: var(--space-5);

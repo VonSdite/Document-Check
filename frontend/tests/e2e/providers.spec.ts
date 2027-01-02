@@ -54,6 +54,29 @@ async function checkWidth(page: Page, dialog: Locator, id: string) {
   }
 }
 
+test('提供商说明随类型切换，新窗口显示随包图片并保留表单草稿', async ({ page }) => {
+  await page.goto('/models')
+  await page.getByRole('button', { name: '添加提供商' }).click()
+  const dialog = page.locator('#provider-modal-new')
+  const type = dialog.getByLabel('提供商类型')
+  const link = dialog.getByRole('link', { name: '使用说明' })
+  await expect(link).toHaveCount(0)
+  await type.selectOption('demo_account')
+  await dialog.getByLabel('账号', { exact: true }).fill('alice')
+  const opened = page.waitForEvent('popup')
+  await link.click()
+  const guide = await opened
+  await expect(guide.locator('.guide-index [aria-current]')).toHaveText('示例账号服务')
+  await expect(guide.locator('.guide-index')).not.toContainText('示例工作区')
+  await guide
+    .getByAltText('示例账号服务的连接设置')
+    .evaluate((img: HTMLImageElement) => img.decode())
+  await guide.close()
+  await expect(dialog.getByLabel('账号', { exact: true })).toHaveValue('alice')
+  await type.selectOption('demo_workspace')
+  await expect(link).toHaveCount(0)
+})
+
 test('内置 API Key 按需查看，收起和关闭弹窗都清除明文', async ({ page }) => {
   await page.goto('/models')
   const provider = page.locator('.provider-table tbody tr').filter({ hasText: '示例模型服务' })
@@ -160,6 +183,10 @@ test('账号扩展按当前草稿认证、搜索、增量拉取、测试和保�
   await provider.getByRole('button', { name: '编辑' }).click()
   const edit = page.locator('.provider-modal[open]')
   await expect(edit.getByLabel('提供商类型')).toBeDisabled()
+  await expect(edit.getByRole('link', { name: '使用说明' })).toHaveAttribute(
+    'href',
+    '/admin/guide?topic=provider.demo_account',
+  )
   await expect(edit.getByLabel('密码', { exact: true })).toHaveValue('')
   await expect(edit.getByLabel('密码', { exact: true })).toHaveAttribute(
     'placeholder',

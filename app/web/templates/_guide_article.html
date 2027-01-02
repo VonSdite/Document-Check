@@ -10,12 +10,16 @@
     {% endif %}
   </header>
   <div class="guide-content{% if screenshot %} guide-illustrated{% endif %}">
+    {% if provider_html is not none %}
+    <div class="guide-copy markdown-body provider-guide">{{ provider_html }}</div>
+    {% else %}
     <div class="guide-copy">
       {% if intro %}{{ intro|markdown }}{% endif %}
       <div class="guide-sections">
         {% for part in parts %}<section>{{ part|markdown }}</section>{% endfor %}
       </div>
     </div>
+    {% endif %}
     {% if screenshot %}
     {% set image_url = url_for('static', filename='guide/' ~ screenshot[0] ~ '.png') %}
     <figure>

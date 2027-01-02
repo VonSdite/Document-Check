@@ -82,6 +82,35 @@ uv run python run.py
 
 两个包按目录独立复制。仅启用其中一个时，另一个包可保留原位。添加第二个包只需安装、更新本地列表和重启，前端资源、主程序源码和数据库列保持一致。
 
+## 随包使用指南
+
+将可选的 `guide.md` 放在 `plugin.yaml` 同级，按 UTF-8、LF 保存，大小上限为 256 KiB。将截图放在包内的 `images/` 目录。参考[示例账号服务指南](../tests/fixtures/model_providers/demo_account/guide.md)。
+
+```text
+extensions/model_providers/sample/
+├── plugin.yaml
+├── provider.py
+├── guide.md
+└── images/
+    └── connection.png
+```
+
+指南标题取自清单的 `name`。以下示例在正文中插入连接设置截图。
+
+```markdown
+### 连接服务
+
+1. 在 **提供商类型** 中选择本服务。
+2. 输入账号、密码并选择区域，点击 **验证账号**。
+
+![连接设置](images/connection.png)
+```
+
+- 正文支持 Markdown 标题、列表、代码、表格和 HTTP、HTTPS 链接。原始 HTML 按文本显示。指南面向所有模型管理用户，请使用虚构账号和脱敏截图。
+- 图片使用 `images/文件名` 或 `./images/文件名`，支持 PNG、JPEG、WebP 和 GIF。文件名可用中英文、数字、下划线、短横线和点，首字符用字母、汉字或数字。页面只提供当前正文引用的本包图片，其他图片显示替代文字。
+- 部署后重启服务。加载成功且有有效正文的插件按启用顺序列在 **使用指南 → 模型提供商** 下。添加或编辑提供商时，类型旁的 **使用说明** 在新标签页打开对应章节，表单保留输入。
+- 缺少指南、正文为空或文件编码无效时，插件仍可独立使用。停用插件并重启后，目录项、表单入口、章节和图片一并停用。
+
 ## v1 接口
 
 [类型定义与默认实现](../app/models/providers/contracts.py) 的稳定导入路径是 `app.models.providers.contracts`。入口是无参构造的无状态同步对象，每个注册表持有一个实例。多个请求可能并发调用它，所有用户信息通过当次上下文传递。
@@ -154,7 +183,7 @@ fields:
 | `number` | 有限数值，绝对值小于 2 的 53 次方。`min`、`max` 均含边界。 |
 | `boolean` | 布尔值，`false` 为有效值。 |
 
-`verify_account`、`fetch_models`、`warmup_model` 需提供对应方法。`manual_models` 允许手填，关闭时由服务端核验目录签发的选择或当前连接已有的模型。`test_model` 使用正式请求适配和通用流解析。`reasoning_effort`、`disable_thinking` 分别控制思考强度和强制关闭思考。页面只接收 ID、名称、字段和能力，服务端独立校验每个动作。
+`verify_account`、`fetch_models`、`warmup_model` 需提供对应方法。`manual_models` 允许手填，关闭时由服务端核验目录签发的选择或当前连接已有的模型。`test_model` 使用正式请求适配和通用流解析。`reasoning_effort`、`disable_thinking` 分别控制思考强度和强制关闭思考。页面接收 ID、名称、字段、能力和可选的指南链接，服务端独立校验每个动作。
 
 ### 方法和默认行为
 

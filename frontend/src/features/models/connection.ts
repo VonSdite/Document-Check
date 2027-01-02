@@ -20,6 +20,7 @@ export interface ProviderField {
 export interface ProviderType {
   id: string
   name: string
+  guide_url?: string
   fields: ProviderField[]
   capabilities: Partial<
     Record<

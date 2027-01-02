@@ -29,8 +29,9 @@ from app.models.service import (
 )
 from app.models.timeouts import MODEL_CONNECT_TIMEOUT
 from app.web.auth import _current_user_identity, admin_required
-from app.web.common import _form_bool
+from app.web.common import _form_bool, _task_endpoint
 from app.web.constants import MODEL_TEST_TIMEOUT_MAX
+from app.web.provider_guides import provider_topic
 
 
 def _error(exc):
@@ -241,6 +242,12 @@ def _model_management_response(identity: UserIdentity, redirect_endpoint: str):
 
     providers = _load_user_model_providers(identity.subject)
     registry = registry_for()
+    provider_types = registry.public()
+    for item in provider_types:
+        if registry.providers[item["id"]].guide:
+            item["guide_url"] = url_for(
+                _task_endpoint("guide"), topic=provider_topic(item["id"])
+            )
     models_by_provider = {
         provider["id"]: sorted(
             provider["models"],
@@ -251,7 +258,7 @@ def _model_management_response(identity: UserIdentity, redirect_endpoint: str):
     return render_template(
         "user_models.html",
         providers=providers,
-        provider_types=registry.public(),
+        provider_types=provider_types,
         load_failures=registry.failures if redirect_endpoint == "admin_models" else {},
         credential_notice=credential_hint(persistence_issue(identity.subject)),
         models_by_provider=models_by_provider,

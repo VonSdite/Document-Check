@@ -35,10 +35,45 @@ _RESERVED = {
 }
 
 
+@dataclass(frozen=True, eq=False)
+class ProviderGuide:
+    folder: Path
+    body: str
+
+    def image_path(self, name: str) -> Path | None:
+        directory = self.folder / "images"
+        path = directory / name
+        try:
+            _check_path(directory, self.folder)
+            _check_path(path, directory)
+            if path.is_file() and path.resolve() == path:
+                return path
+        except (OSError, ValueError, RuntimeError):
+            pass
+        return None
+
+
+def _read_guide(folder: Path) -> ProviderGuide | None:
+    path = folder / "guide.md"
+    try:
+        if not path.is_file():
+            return None
+        _check_path(path, folder)
+        if path.stat().st_size > 256 * 1024:
+            raise ValueError
+        body = path.read_text(encoding="utf-8-sig").strip()
+        if body and "\x00" not in body:
+            return ProviderGuide(folder, body)
+    except (OSError, ValueError, RuntimeError):
+        logger.warning("模型扩展使用指南读取失败 id=%s", folder.name)
+    return None
+
+
 @dataclass(frozen=True)
 class RegisteredProvider:
     manifest: Manifest
     implementation: BaseProvider
+    guide: ProviderGuide | None = None
 
     def supports(self, capability: str) -> bool:
         return self.manifest.capabilities.get(capability, False)
@@ -135,7 +170,7 @@ def _load(root_dir, provider_type):
         except ManifestError:
             raise ManifestError("扩展初始化失败") from None
         _check_methods(impl, manifest)
-        return RegisteredProvider(manifest, impl)
+        return RegisteredProvider(manifest, impl, _read_guide(folder))
     except BaseException:
         for name in list(sys.modules):
             if name == namespace or name.startswith(namespace + "."):

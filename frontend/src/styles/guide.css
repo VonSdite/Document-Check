@@ -41,6 +41,7 @@
 }
 .guide-index a {
   display: block;
+  overflow-wrap: anywhere;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-control);
   color: var(--text);
@@ -140,6 +141,21 @@
   width: 100%;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
+}
+.provider-guide {
+  min-width: 0;
+  overflow-x: auto;
+}
+.provider-guide img {
+  width: auto;
+  max-width: 100%;
+  margin-block: var(--space-3);
+}
+.provider-guide table {
+  min-width: 0;
+}
+.provider-guide h3 {
+  margin-top: var(--space-5);
 }
 .guide-article figcaption {
   margin-top: var(--space-2);
