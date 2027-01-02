@@ -131,7 +131,7 @@ http://127.0.0.1:31945/
 
 - `network.proxy_mode`：`direct` 为直连，默认值；`system` 读取运行本服务的机器上的 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY` 等环境变量；`custom` 使用 `network.proxy` 指定的代理地址。
 - `network.proxy`：仅 `proxy_mode: custom` 时填写，例如 `http://127.0.0.1:7890`；其他模式会忽略该字段。
-- `network.ssl_verify`：控制常规 HTTPS 证书校验，默认 `false`，正式环境建议设为 `true`。模型认证与携带凭据的请求始终使用可信 HTTPS，并禁止自动重定向。
+- `network.ssl_verify`：统一控制模型认证、目录拉取、测试、预热、任务执行和超链接检查的 HTTPS 证书校验。默认 `false`，正式环境建议设为 `true`。模型认证和携带凭据的请求使用 HTTPS，禁止自动重定向。
 
 这些字段也可以在管理端“系统设置”里修改。配置通过临时文件完整写入后原子替换本地 `config.yaml`。各 Web 进程在下一次请求时同步网络设置，任务进程使用启动时读取的配置。
 

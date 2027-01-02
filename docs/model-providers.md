@@ -52,9 +52,9 @@ foreach ($id in 'demo_account', 'demo_workspace') {
 uv run python tests/fixtures/provider_server.py
 ```
 
-保留此终端。模拟服务仅监听 `127.0.0.1`，默认端口 `9347`，可用 `--port` 指定其他端口。脚本在项目 `tmp/` 下创建临时证书，退出时清理。每次重新启动演示服务，使用终端新显示的证书路径。
+保留此终端。模拟服务仅监听 `127.0.0.1`，默认端口 `9347`，可用 `--port` 指定其他端口。脚本在项目 `tmp/` 下创建临时证书，退出时清理。开启证书校验时，每次重新启动演示服务后使用终端新显示的证书路径。
 
-在测试副本配置两个 ID，按上节设置身份策略。单机演示使用独享的回环 IP 时，可在该测试副本显式开启 IP 凭据保存。配置出站网络如下，让 Requests 使用当前进程的 CA 文件。
+在测试副本配置两个 ID，按上节设置身份策略。单机演示使用独享的回环 IP 时，可在该测试副本显式开启 IP 凭据保存。默认关闭证书校验时，只需在第二个终端设置 `DOCUMENTCHECK_DEMO_ORIGIN` 并启动主程序。如需验证演示证书，可按下方示例配置出站网络，让 Requests 使用当前进程的 CA 文件。
 
 ```yaml
 network:
@@ -178,7 +178,7 @@ fields:
 - `provider_type`、`owner_subject`、`provider_id`、`draft_id` 和 `config_version` 描述当前归属、已存记录或草稿。新建时 `provider_id` 为空，已存任务调用的 `draft_id` 为空。`config` 是当前公开配置的只读映射。
 - `model_id` 在非模型操作中可为空，`action` 区分 `save`、`verify_account`、`fetch_models`、`test_model`、`warmup_model`、`inference` 和 `rule_analysis`。`retry_count` 从 0 开始。耗时操作检查 `cancel_event`，它可能为空。用户取消优先结束当前调用。
 - `ctx.secret(name) -> str` 只读取当前连接的凭据，缺失时为空串。`ctx.cache.get(key, default=None)`、`set(key, value, *, expires_at)` 和 `delete(key)` 管理可序列化的 JSON 值。有效期为 Unix 秒，单个绑定的缓存总大小上限为 256 KiB。`ctx.ensure_auth() -> float` 返回当前认证有效期。
-- `ctx.http.request(method, url, *, headers=None, json=None, data=None) -> HttpResponse` 允许大写 GET、POST、PUT、PATCH、DELETE。成功结果含 `status_code`、`body: bytes`、`headers`，可用 `.json()` 解码。响应上限 8 MiB，HTTP 300 及以上进入错误分类。使用宿主代理、并发、连接池、超时与取消机制，禁止跟随重定向。认证和含凭据的请求强制可信 HTTPS。
+- `ctx.http.request(method, url, *, headers=None, json=None, data=None) -> HttpResponse` 允许大写 GET、POST、PUT、PATCH、DELETE。成功结果含 `status_code`、`body: bytes`、`headers`，可用 `.json()` 解码。响应上限 8 MiB，HTTP 300 及以上进入错误分类。使用宿主代理、并发、连接池、超时与取消机制，禁止跟随重定向。认证和携带凭据的请求使用 HTTPS。所有模型请求按全局 `network.ssl_verify` 设置校验证书，默认关闭。
 - `ctx.log(event)` 只记录宿主认可的事件名 `auth_started`、`auth_ready`、`catalog_ready`、`request_ready`、`warmup_ready`。日志内容使用类型、动作和事件名。插件保持无状态，账号、令牌、网络会话和数据库连接由当前上下文管理。
 
 **模型与请求**

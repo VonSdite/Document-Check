@@ -34,7 +34,7 @@ def fetch_models(
         request_kwargs = {
             "headers": headers,
             "timeout": model_request_timeout(read_timeout),
-            "verify": True if api_key else ssl_verify,
+            "verify": ssl_verify,
             "allow_redirects": False,
         }
         if proxy_mode == "custom":

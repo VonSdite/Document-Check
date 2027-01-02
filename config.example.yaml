@@ -41,7 +41,7 @@ network:
   proxy_mode: direct
   # proxy 仅在 proxy_mode: custom 时填写，例如 http://127.0.0.1:7890；用户模型配置里不允许再填写代理。
   proxy: ""
-  # 常规 HTTPS 请求的证书校验，正式环境建议开启。模型认证和携带凭据的请求始终校验证书。
+  # 控制模型请求和超链接检查的 HTTPS 证书校验，默认关闭，正式环境建议开启。
   ssl_verify: false
 auth:
   # 可选值：ip、cookie_session。默认先用 ip，接入公司统一登录域后切到 cookie_session。

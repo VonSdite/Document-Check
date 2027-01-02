@@ -15,9 +15,9 @@ from app.transport.http import record_progress, watch_transfer
 _MAX_BYTES = 8 * 1024 * 1024
 
 
-def request_options(network, timeout, *, sensitive):
+def request_options(network, timeout):
     options = {
-        "verify": True if sensitive else network["ssl_verify"],
+        "verify": network["ssl_verify"],
         "timeout": model_request_timeout(timeout),
         "allow_redirects": False,
     }
@@ -52,7 +52,7 @@ class ProviderHttp:
             for key in (headers or {})
         )
         check_endpoint(url, sensitive=sensitive)
-        kwargs = request_options(self.network, self.timeout, sensitive=sensitive)
+        kwargs = request_options(self.network, self.timeout)
         self._check()
         try:
             with (

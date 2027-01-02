@@ -616,7 +616,6 @@ def _run_payload_with_retries(
             emit_output({"kind": "start"})
             if provider_call:
                 request = provider_call.prepare(active_payload, attempt)
-                sensitive = provider_call.sensitive(request)
             else:
                 request = ModelRequest(
                     endpoint,
@@ -627,8 +626,9 @@ def _run_payload_with_retries(
                         "stream_options": {"include_usage": True},
                     },
                 )
-                sensitive = "Authorization" in headers
-                check_endpoint(endpoint, sensitive=sensitive, public=True)
+                check_endpoint(
+                    endpoint, sensitive="Authorization" in headers, public=True
+                )
             content = _run_check_attempt(
                 endpoint=request.endpoint,
                 headers=request.headers,
@@ -636,7 +636,7 @@ def _run_payload_with_retries(
                 classify=provider_call.classify if provider_call else None,
                 proxy_mode=proxy_mode,
                 proxy=proxy,
-                ssl_verify=True if sensitive else ssl_verify,
+                ssl_verify=ssl_verify,
                 request_timeout=request_timeout,
                 on_delta=on_attempt_delta,
                 request_id=request_id,
@@ -856,7 +856,6 @@ def test_model_connection(
     request_kwargs = request_options(
         {"proxy_mode": proxy_mode, "proxy": proxy, "ssl_verify": ssl_verify},
         request_timeout,
-        sensitive=bool(api_key),
     )
     try:
         with pooled_http_session(
@@ -949,7 +948,6 @@ def _run_check_attempt(
             request_kwargs = request_options(
                 {"proxy_mode": proxy_mode, "proxy": proxy, "ssl_verify": ssl_verify},
                 request_timeout,
-                sensitive=False,
             )
             request_kwargs["headers"] = headers
             stream_payload = payload

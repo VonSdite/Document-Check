@@ -49,13 +49,15 @@ OWNER = "ip:127.0.0.1"
 OTHER = "ip:192.0.2.25"
 
 
-def write_demo_config(root, enabled):
+def write_demo_config(root, enabled, *, network=None):
+    if network is None:
+        network = {"proxy_mode": "system", "ssl_verify": True}
     (root / "config.yaml").write_text(
         yaml.safe_dump(
             {
                 "extensions": {"model_providers": {"enabled": enabled}},
                 "model_credentials": {"allow_ip_credentials": True},
-                "network": {"proxy_mode": "system", "ssl_verify": True},
+                "network": network,
             }
         ),
         encoding="utf-8",
@@ -505,39 +507,43 @@ class PluginTest(unittest.TestCase):
             )
         self.assertIn("演示检查通过", self.invoke(original))
 
-    def test_sensitive_calls_require_trusted_certificate_when_default_verification_is_off(
-        self,
-    ):
-        network = {"proxy_mode": "direct", "proxy": "", "ssl_verify": False}
-        origin = os.environ["DOCUMENTCHECK_DEMO_ORIGIN"]
-        with patch("app.web.models.outbound_network_config", return_value=network):
+    def test_model_requests_follow_global_ssl_verification(self):
+        # 直连使用系统信任库，演示服务的自签名证书仅在关闭校验时可用。
+        builtin = {
+            "provider_type": "openai",
+            "api_base": os.environ["DOCUMENTCHECK_DEMO_ORIGIN"],
+            "api_key": PASSWORD,
+        }
+        self.save()
+        model = self.model()
+        for network in ({}, {"ssl_verify": True}, {"ssl_verify": False}):
+            verify = network.get("ssl_verify", False)
+            write_demo_config(self.root, TYPES, network=network)
+            calls = len(self.server.calls)
             for action, data in (
                 ("verify", account_data()),
                 ("fetch", account_data()),
-                (
-                    "test",
-                    {
-                        "provider_type": "openai",
-                        "api_base": origin,
-                        "api_key": PASSWORD,
-                        "model_name": "compatible",
-                    },
-                ),
+                ("fetch", builtin),
+                ("test", {**builtin, "model_name": "compatible"}),
             ):
-                with self.subTest(action=action):
+                with self.subTest(
+                    network=network, action=action, provider=data["provider_type"]
+                ):
                     response = self.client.post(f"/models/{action}", json=data)
-                    self.assertEqual(
-                        response.json["code"], "network_error", response.json
-                    )
                     self.assertNotIn(PASSWORD, response.text)
-        self.save()
-        with (
-            patch.dict(self.app.config, NETWORK=network),
-            self.assertRaises(ProviderError) as error,
-        ):
-            self.invoke(self.model())
-        self.assertEqual(error.exception.code, "network_error")
-        self.assertFalse(self.server.calls)
+                    if verify:
+                        self.assertEqual(
+                            response.json["code"], "network_error", response.json
+                        )
+                    else:
+                        self.assertEqual(response.status_code, 200, response.json)
+            if verify:
+                with self.assertRaises(ProviderError) as error:
+                    self.invoke(model)
+                self.assertEqual(error.exception.code, "network_error")
+                self.assertEqual(len(self.server.calls), calls)
+            else:
+                self.assertIn("演示检查通过", self.invoke(model))
 
     def test_wrong_deployment_key_and_mismatched_record_stop_before_network(self):
         self.save()

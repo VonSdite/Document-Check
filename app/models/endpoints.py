@@ -70,6 +70,4 @@ def check_endpoint(endpoint: str, *, sensitive: bool, public=False):
             ErrorCode.CONFIG, "提供商地址必须是有效的 http:// 或 https:// URL。"
         ) from None
     if sensitive and parsed.scheme != "https":
-        raise ProviderError(
-            ErrorCode.CONFIG, "携带凭据的模型请求需要受信任的 HTTPS 地址。"
-        )
+        raise ProviderError(ErrorCode.CONFIG, "携带凭据的模型请求需要使用 HTTPS 地址。")

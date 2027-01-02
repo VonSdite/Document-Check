@@ -241,7 +241,7 @@
     <label class="switch-line settings-network-toggle">
       <input type="checkbox" name="ssl_verify" {{ "checked" if network.ssl_verify else "" }}>
       <span>SSL 校验</span>
-      <button class="help-tip" type="button" aria-label="SSL 校验说明" data-tip="开启后校验常规 HTTPS 请求的证书。模型认证和携带凭据的请求始终要求可信 HTTPS 证书。">?</button>
+      <button class="help-tip" type="button" aria-label="SSL 校验说明" data-tip="控制所有模型请求和超链接检查的 HTTPS 证书校验，默认关闭。">?</button>
     </label>
     <button class="primary-button settings-save-button settings-network-save-button" type="submit">保存网络设置</button>
   </form>

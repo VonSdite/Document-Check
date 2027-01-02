@@ -1078,8 +1078,8 @@ class LLMResponseParsingTest(unittest.TestCase):
         )
         self.assertTrue(fake_session.calls[0][1]["stream"])
         self.assertTrue(fake_session.calls[1][1]["stream"])
-        self.assertTrue(fake_session.calls[0][1]["verify"])
-        self.assertTrue(fake_session.calls[1][1]["verify"])
+        self.assertFalse(fake_session.calls[0][1]["verify"])
+        self.assertFalse(fake_session.calls[1][1]["verify"])
         sleep.assert_called_once_with(2)
 
     def test_stops_repeated_stream_without_retry(self):

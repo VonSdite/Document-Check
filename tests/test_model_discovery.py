@@ -94,12 +94,14 @@ class ModelDiscoveryTest(unittest.TestCase):
                 ):
                     models = model_discovery.fetch_models(
                         api_base="https://example.test/v1/chat/completions",
+                        api_key="secret",
                         **timeout_kwargs,
                     )
                 self.assertEqual(models, ["model-a"])
                 self.assertEqual(len(session.calls), 2)
                 for _, kwargs, _ in session.calls:
                     self.assertEqual(kwargs["timeout"], expected)
+                    self.assertFalse(kwargs["verify"])
                 self.assertTrue(all(response.closed for response in responses))
 
 
