@@ -6,14 +6,13 @@
 
 1. 审查扩展源码及依赖。Python 入口在 Web 和任务进程内以服务账号权限执行，有权访问传入的凭据和模型输入。仅由管理员部署可信代码。宿主保留进程权限，隔离范围是不同包的模块名和不同用户的认证状态。
 2. 将包完整放到运行根目录的 `extensions/model_providers/<id>/`。使用普通目录和普通文件。入口模块与 `plugin.yaml` 同级，包内使用相对导入。部署方负责准备依赖，启动过程只加载启用列表。两个演示包只需要项目锁定依赖。
-3. 在本地 `config.yaml` 合并以下设置。默认启用列表为 `[]`，仅接受 ID。使用自动生成的主密钥时，`master_key` 保持为空。
+3. 在本地 `config.yaml` 合并以下设置。默认启用列表为 `[]`，仅接受 ID。主密钥默认由 Web 自动生成。
 
 ```yaml
 extensions:
   model_providers:
     enabled: [demo_account, demo_workspace]
 model_credentials:
-  master_key: ""
   allow_ip_credentials: false
 ```
 
@@ -26,7 +25,7 @@ model_credentials:
 
 关闭 IP 凭据保存并重启后，IP 身份下已加密的个人凭据暂停使用，原绑定保留。恢复授权或迁移到稳定登录身份后可继续使用。无凭据的服务仍可使用，IP 身份在任务中产生的认证缓存仅在当次调用内有效。
 
-默认由 Web 首次启动时生成独立的 32 字节随机主密钥，以 URL 安全 Base64 编码保存到 `instance/model_credentials.key`。如需外部管理，在首次启动前提供同格式的密钥，保留结尾的 `=`。所有进程依次使用非空的 `DOCUMENTCHECK_MODEL_KEY`、`model_credentials.master_key` 或本地密钥文件。使用外部密钥时由部署方保管原值。主密钥须独立于应用 `secret_key`。
+默认由 Web 首次启动时生成独立的 32 字节随机主密钥，以 URL 安全 Base64 编码保存到 `instance/model_credentials.key`。如需外部管理，在首次启动前提供同格式的密钥，保留结尾的 `=`。所有进程优先使用非空的环境变量 `DOCUMENTCHECK_MODEL_KEY`，其余情况读取本地密钥文件。使用外部密钥时由部署方保管原值。主密钥须独立于应用 `secret_key`。
 
 Web 在数据库写事务中核对密钥，首次登记前用已有密文验证密钥。数据库仅登记主密钥的 SHA-256 指纹。自动生成仅限没有指定密钥、没有密钥文件且数据库没有指纹、加密凭据或加密缓存时。任务进程只读取与数据库指纹匹配的密钥。凭据主密钥和身份策略就绪后，Web 将已有内置 API Key 纳入加密绑定。
 
@@ -138,6 +137,14 @@ class Provider(BaseProvider):
 | `capabilities` | 布尔映射，省略的能力均为 `false`。至少提供一种模型录入方式供用户使用。 |
 
 每个字段有 `name`、`label` 和 `type`，可附 `description`、`required` 和非保密的 `default`。字段名与 ID 同格式，保留 `constructor`、`prototype`。`required` 默认 `false`。宿主将普通字段写入 `config`，保密字段写入 `secrets`，验证字段位置、类型、枚举及范围，拒绝未声明字段。
+
+文本、密码、数字字段和下拉框可用 `placeholder` 设置占位提示，内容为 1 至 256 个字符的非空公开文本。未声明时显示“请输入”加字段标签。下拉框用该提示作为空选项。提示只用于展示，表单提交使用实际填写的值。
+
+```yaml
+fields:
+  - {name: account, label: 账号, type: text, placeholder: 请输入工作账号}
+  - {name: password, label: 密码, type: secret}
+```
 
 | `type` | 值和约束 |
 | --- | --- |

@@ -151,6 +151,27 @@ class RegistryTest(unittest.TestCase):
             registry = Registry(self.root, ["sample"])
         self.assertIn("链接", registry.reason("sample"))
 
+    def test_placeholder_is_public_display_text_only(self):
+        spec = {
+            **_MANIFEST["fields"][0],
+            "placeholder": "请输入工作账号",
+            "required": False,
+        }
+        self.install(fields=[spec])
+        registry = Registry(self.root, ["sample"])
+        self.assertEqual(
+            registry.public()[1]["fields"][0]["placeholder"], spec["placeholder"]
+        )
+        self.assertEqual(registry.get("sample").manifest.validate({}, {}), ({}, {}))
+        for invalid in (False, 123, None, [], " ", "x" * 257, "a\x00b"):
+            with self.subTest(invalid=invalid), self.assertRaises(ManifestError):
+                parse_manifest(
+                    yaml.safe_dump(
+                        {**_MANIFEST, "fields": [{**spec, "placeholder": invalid}]}
+                    ),
+                    "sample",
+                )
+
     def test_safe_yaml_field_schema_and_input_types(self):
         for change in (
             {

@@ -59,6 +59,17 @@ test('账号扩展按当前草稿认证、搜索、增量拉取、测试和保�
 }) => {
   const name = '浏览器验证·账号'
   const dialog = await create(page, 'demo_account', name)
+  await expect(dialog.getByLabel('账号', { exact: true })).toHaveAttribute(
+    'placeholder',
+    '请输入工作账号',
+  )
+  await expect(dialog.getByLabel('密码', { exact: true })).toHaveAttribute(
+    'placeholder',
+    '请输入密码',
+  )
+  await expect(dialog.getByLabel('区域', { exact: true }).locator('option').first()).toHaveText(
+    '请选择服务区域',
+  )
   const pass = 'ui-example-password'
   await dialog.getByLabel('账号', { exact: true }).fill('alice')
   await dialog.getByLabel('密码', { exact: true }).fill(pass)
@@ -112,11 +123,16 @@ test('账号扩展按当前草稿认证、搜索、增量拉取、测试和保�
   const edit = page.locator('.provider-modal[open]')
   await expect(edit.getByLabel('提供商类型')).toBeDisabled()
   await expect(edit.getByLabel('密码', { exact: true })).toHaveValue('')
-  await expect(edit.getByLabel('密码', { exact: true })).toHaveAttribute('placeholder', /已设置/)
+  await expect(edit.getByLabel('密码', { exact: true })).toHaveAttribute(
+    'placeholder',
+    '请输入密码',
+  )
+  await expect(edit.getByText('已设置，留空不变')).toBeVisible()
   await edit.getByRole('button', { name: '验证账号' }).click()
   await expect(edit.getByRole('status')).toContainText('验证通过')
   await edit.getByLabel('账号', { exact: true }).fill('other')
   await expect(edit.getByRole('note')).toContainText('请重新填写密码')
+  await expect(edit.getByText('已设置，留空不变')).toHaveCount(0)
   await edit.getByRole('button', { name: '验证账号' }).click()
   await expect(edit.getByRole('status')).toContainText('请填写密码')
   await edit.getByLabel('密码', { exact: true }).fill('discard-me')
@@ -141,6 +157,7 @@ test('目录专用扩展按清单约束字段和预热操作，停用时提示�
   await expect(dialog.getByLabel('紧凑输出')).toBeChecked()
   await dialog.getByLabel('紧凑输出').uncheck()
   await dialog.getByLabel('工作区', { exact: true }).fill('team')
+  await expect(dialog.getByLabel('优先级')).toHaveAttribute('placeholder', '请输入优先级')
   await dialog.getByLabel('优先级').fill('10')
   expect(
     await dialog

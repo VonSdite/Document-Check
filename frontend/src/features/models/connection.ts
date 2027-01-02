@@ -8,6 +8,7 @@ export interface ProviderField {
   label: string
   required?: boolean
   description?: string
+  placeholder?: string
   default?: FieldValue
   options?: string[]
   min?: number

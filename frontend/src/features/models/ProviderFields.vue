@@ -8,6 +8,7 @@ const props = defineProps<{
   hints: Record<string, string>
   dialogId: string
 }>()
+const placeholder = (field: ProviderField) => field.placeholder ?? `请输入${field.label}`
 const initial = (field: ProviderField) => props.settings.config?.[field.name] ?? field.default
 const selected = ref<Record<string, string>>(
   Object.fromEntries(
@@ -22,14 +23,11 @@ function secretAttributes(field: ProviderField): Record<string, string> {
     name: inputName(props.provider, field),
     'data-provider-input': field.name,
     'aria-label': field.label,
-    ...(props.hints[field.name] && { 'aria-describedby': props.dialogId + '-hint-' + field.name }),
+    ...((stored || props.hints[field.name]) && {
+      'aria-describedby': props.dialogId + '-hint-' + field.name,
+    }),
     autocomplete: 'new-password',
-    placeholder:
-      stored && !props.hints[field.name]
-        ? '已设置，留空不变'
-        : field.required || stored
-          ? '请输入'
-          : '选填',
+    placeholder: placeholder(field),
     ...(field.required && !stored && { required: '' }),
     minlength: String(field.min_length ?? 0),
     maxlength: String(field.max_length ?? 16384),
@@ -57,6 +55,17 @@ function secretAttributes(field: ProviderField): Record<string, string> {
       <span class="field-with-help">
         <span class="field-label">{{ field.label }}</span>
         <span v-if="field.required" aria-hidden="true" class="provider-required">*</span>
+        <small
+          v-if="
+            field.type === 'secret' &&
+            settings.secret_names?.includes(field.name) &&
+            !hints[field.name]
+          "
+          :id="dialogId + '-hint-' + field.name"
+          class="provider-secret-saved"
+        >
+          已设置，留空不变
+        </small>
         <span
           v-if="provider.id === 'openai' && field.name === 'api_base'"
           class="help-tip"
@@ -85,13 +94,14 @@ function secretAttributes(field: ProviderField): Record<string, string> {
         :data-provider-input="field.name"
         :required="field.required"
         :options="[
-          { value: '', label: '请选择' },
+          { value: '', label: placeholder(field) },
           ...(field.options ?? []).map((value) => ({ value, label: value })),
         ]"
       />
       <input
         v-else-if="field.type === 'number'"
         type="number"
+        :placeholder="placeholder(field)"
         :name="inputName(provider, field)"
         :aria-label="field.label"
         :data-provider-input="field.name"
@@ -112,9 +122,7 @@ function secretAttributes(field: ProviderField): Record<string, string> {
         :minlength="field.min_length"
         :maxlength="field.max_length ?? 16384"
         :inputmode="provider.id === 'openai' ? 'url' : 'text'"
-        :placeholder="
-          provider.id === 'openai' ? 'https://api.example.com/v1/chat/completions' : undefined
-        "
+        :placeholder="placeholder(field)"
       />
     </template>
     <small v-if="field.description" class="ui-section-description">{{ field.description }}</small>

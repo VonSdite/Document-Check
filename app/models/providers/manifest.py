@@ -32,6 +32,7 @@ _FIELD_KEYS = {
     "type",
     "required",
     "description",
+    "placeholder",
     "options",
     "default",
     "min",
@@ -105,6 +106,8 @@ def _check_field(spec):
         or ("description" in spec and not _text(spec["description"], 1024))
     ):
         raise ManifestError("字段标签、类型或说明无效")
+    if "placeholder" in spec and not _text(spec["placeholder"]):
+        raise ManifestError("字段占位提示应为 1 到 256 个字符的非空文本")
     if kind == "secret" and "default" in spec:
         raise ManifestError("保密字段应由用户填写")
     if kind == "select":

@@ -108,7 +108,7 @@ http://127.0.0.1:31945/
 系统统一采用用户面与管理面分离的运行方式。参考 [配置样例](config.example.yaml)，复制为 `config.yaml` 后填写真实配置。
 
 - `extensions.model_providers.enabled` 填写已安装的可信扩展 ID 列表，默认 `[]`。内置 `openai` 始终可用。
-- `model_credentials.master_key` 默认留空。首次启动自动生成 `instance/model_credentials.key`，Web 和任务进程共用。也可在首次部署时提供外部密钥，优先级依次为环境变量 `DOCUMENTCHECK_MODEL_KEY`、`model_credentials.master_key`、本地密钥文件。
+- 首次启动自动生成 `instance/model_credentials.key`，Web 和任务进程共用。外部管理主密钥时，通过环境变量 `DOCUMENTCHECK_MODEL_KEY` 提供，非空时优先使用。
 - `model_credentials.allow_ip_credentials` 默认 `false`。个人凭据优先使用稳定登录身份。IP 模式下，确认各用户独享稳定 IP 后可显式开启。
 - `admin.username`、`admin.password`、`admin_url`：管理员凭据和管理入口。`admin_url` 会规范为以斜杠开头的路径。
 - `server.host`、`server.port`：监听地址和端口；可用 `HOST`、`PORT` 环境变量临时覆盖。默认地址为 `127.0.0.1`；监听所有网卡时填写 `0.0.0.0`。

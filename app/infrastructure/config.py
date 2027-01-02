@@ -78,7 +78,7 @@ def _default_config() -> dict:
     return {
         "secret_key": secrets.token_urlsafe(32),
         "extensions": {"model_providers": {"enabled": []}},
-        "model_credentials": {"master_key": "", "allow_ip_credentials": False},
+        "model_credentials": {"allow_ip_credentials": False},
         "admin": {
             "username": "admin",
             "password": "admin123",
@@ -231,7 +231,6 @@ def _normalize_config(config: dict) -> dict:
             providers.setdefault("enabled", [])
     credentials = config.setdefault("model_credentials", {})
     if isinstance(credentials, dict):
-        credentials.setdefault("master_key", "")
         credentials.setdefault("allow_ip_credentials", False)
     config.pop("providers", None)
     return config

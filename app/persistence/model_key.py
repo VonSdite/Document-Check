@@ -105,8 +105,8 @@ def load_model_key(
 
     config["MODEL_CREDENTIAL_KEY"] = ""
     logger.error(
-        "模型凭据主密钥缺失、无效或与数据库不匹配。请核对 instance/%s、"
-        "DOCUMENTCHECK_MODEL_KEY 或 model_credentials.master_key，恢复原密钥后重启服务。",
+        "模型凭据主密钥缺失、无效或与数据库不匹配。请核对 instance/%s 或"
+        " DOCUMENTCHECK_MODEL_KEY，恢复原密钥后重启服务。",
         KEY_FILENAME,
     )
     return False

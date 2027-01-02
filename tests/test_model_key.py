@@ -35,10 +35,10 @@ class ModelKeyTest(unittest.TestCase):
         self.enterContext(patch("app.infrastructure.runtime._configure_logging"))
         self.enterContext(patch("app.bootstrap.factory.configure_access_logging"))
 
-    def configure(self, key=""):
+    def configure(self, **options):
         (self.root / "config.yaml").write_text(
             yaml.safe_dump(
-                {"model_credentials": {"master_key": key, "allow_ip_credentials": True}}
+                {"model_credentials": {"allow_ip_credentials": True, **options}}
             ),
             encoding="utf-8",
             newline="\n",
@@ -72,7 +72,9 @@ class ModelKeyTest(unittest.TestCase):
         key = raw.decode().strip()
         self.assertEqual(len(base64.urlsafe_b64decode(key)), 32)
         self.assertNotEqual(key, app.secret_key)
-        self.assertNotIn(key, (self.root / "config.yaml").read_text(encoding="utf-8"))
+        config = (self.root / "config.yaml").read_text(encoding="utf-8")
+        self.assertNotIn(key, config)
+        self.assertNotIn("master_key", config)
         if os.name != "nt":
             self.assertEqual(self.file.stat().st_mode & 0o077, 0)
         with app.app_context():
@@ -131,48 +133,46 @@ class ModelKeyTest(unittest.TestCase):
         self.configure()
         self.save(create_app(self.root))
         original = self.file.read_bytes()
-        self.configure(random_key())
-        with self.assertLogs("app.persistence.model_key", "ERROR"):
-            blocked = create_app(self.root)
-        self.save(blocked, ok=False)
-        self.assertEqual(self.file.read_bytes(), original)
-        self.configure()
+        self.configure(master_key=random_key())
         self.check_stored(create_app(self.root))
+        self.check_stored(create_task_app(self.root))
+        self.assertEqual(self.file.read_bytes(), original)
 
     def test_external_key_precedence_and_wrong_or_missing_override(self):
         external = random_key()
-        self.configure(random_key())
+        self.configure()
         os.environ["DOCUMENTCHECK_MODEL_KEY"] = external
         self.save(create_app(self.root))
         self.assertFalse(self.file.exists())
-        del os.environ["DOCUMENTCHECK_MODEL_KEY"]
+        self.configure(master_key=external)
         for key in ("", "invalid", random_key()):
-            self.configure(key)
+            os.environ["DOCUMENTCHECK_MODEL_KEY"] = key
             with self.assertLogs("app.persistence.model_key", "ERROR") as logs:
                 self.save(create_app(self.root), ok=False)
             self.assertNotIn(external, str(logs.output))
             self.assertFalse(self.file.exists())
-        self.configure(external)
+        os.environ["DOCUMENTCHECK_MODEL_KEY"] = external
         self.check_stored(create_app(self.root))
         self.check_stored(create_task_app(self.root))
         self.assertFalse(self.file.exists())
 
     def test_database_without_fingerprint_checks_existing_ciphertext_first(self):
         original = random_key()
-        self.configure(original)
+        self.configure()
+        os.environ["DOCUMENTCHECK_MODEL_KEY"] = original
         app = create_app(self.root)
         self.save(app)
         with app.app_context(), get_db() as db:
             db.execute("DELETE FROM settings WHERE key=?", (KEY_FINGERPRINT,))
         for key in ("", random_key()):
-            self.configure(key)
+            os.environ["DOCUMENTCHECK_MODEL_KEY"] = key
             with self.assertLogs("app.persistence.model_key", "ERROR"):
                 blocked = create_app(self.root)
             self.assertFalse(self.file.exists())
             with blocked.app_context():
                 self.assertIsNone(get_setting(KEY_FINGERPRINT))
             self.save(blocked, ok=False)
-        self.configure(original)
+        os.environ["DOCUMENTCHECK_MODEL_KEY"] = original
         restored = create_app(self.root)
         self.check_stored(restored)
         with restored.app_context():

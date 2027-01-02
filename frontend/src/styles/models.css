@@ -345,6 +345,14 @@
   color: var(--warning);
   background: var(--warning-surface);
 }
+.provider-secret-saved {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 400;
+}
+.provider-field:has(.password-field input:not(:placeholder-shown)) .provider-secret-saved {
+  display: none;
+}
 .provider-field-hint {
   color: var(--warning);
   font-size: var(--text-xs);

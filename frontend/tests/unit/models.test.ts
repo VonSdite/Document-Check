@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ModelEditor from '@/features/models/ModelEditor.vue'
+import ProviderFields from '@/features/models/ProviderFields.vue'
 import { normalizeChatCompletionsEndpoint } from '@/features/models/provider'
 import { mergeFetched, normalizeModels } from '@/features/models/configuration'
 import { modelsApi } from '@/api/models'
@@ -134,6 +135,33 @@ describe('模型配置', () => {
     if (!savedKey) form.querySelector<HTMLInputElement>('[name=api_key]')!.value = 'example-key'
     return { form, wrapper }
   }
+  it('优先显示清单占位提示，缺省时使用字段标签，保密字段不会回填', () => {
+    const wrapper = mount(ProviderFields, {
+      props: {
+        provider: {
+          id: 'demo',
+          name: '示例',
+          capabilities: {},
+          fields: [
+            { name: 'user', type: 'text', label: '账号' },
+            { name: 'password', type: 'secret', label: '密码', placeholder: '工作区密码' },
+            { name: 'count', type: 'number', label: '次数', placeholder: '1 到 10' },
+            { name: 'zone', type: 'select', label: '区域', options: ['east'] },
+          ],
+        },
+        settings: { secret_names: ['password'] },
+        hints: {},
+        dialogId: 'test',
+      },
+    })
+    expect(wrapper.get('[name=field_user]').attributes('placeholder')).toBe('请输入账号')
+    const password = wrapper.get<HTMLInputElement>('[name=field_password]')
+    expect(password.attributes('placeholder')).toBe('工作区密码')
+    expect(password.element.value).toBe('')
+    expect(wrapper.get('[name=field_count]').attributes('placeholder')).toBe('1 到 10')
+    expect(wrapper.get('[name=field_zone] option').text()).toBe('请输入区域')
+    wrapper.unmount()
+  })
   it('沿用已存密钥时隐藏提示，仅在输入新密钥或更换地址时提示', async () => {
     const { form, wrapper } = editor(false, true)
     form.dataset.credentialNotice = '暂时无法保存凭据，请联系管理员恢复凭据服务。'
@@ -150,10 +178,12 @@ describe('模型配置', () => {
     expect(note().exists()).toBe(false)
     await address.setValue('https://other.test')
     expect(note().text()).toContain('新地址不会沿用原 API Key')
-    expect(key.attributes('placeholder')).not.toContain('留空')
+    expect(key.attributes('placeholder')).toBe('请输入API Key')
+    expect(wrapper.text()).not.toContain('留空不变')
     await address.setValue('https://example.test/v1/chat/completions')
     expect(note().exists()).toBe(false)
-    expect(key.attributes('placeholder')).toContain('留空')
+    expect(key.attributes('placeholder')).toBe('请输入API Key')
+    expect(wrapper.text()).toContain('留空不变')
     wrapper.unmount()
   })
   it('切换类型清除密码并撤销旧草稿，迟到的验证结果直接丢弃', async () => {

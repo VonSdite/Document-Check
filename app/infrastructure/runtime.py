@@ -56,8 +56,7 @@ def _create_base_app(root_dir: Path | None = None):
         MODEL_PROVIDERS_ENABLED=providers.get("enabled", [])
         if isinstance(providers, dict)
         else [],
-        MODEL_CREDENTIAL_KEY=os.environ.get("DOCUMENTCHECK_MODEL_KEY")
-        or credentials.get("master_key", ""),
+        MODEL_CREDENTIAL_KEY=os.environ.get("DOCUMENTCHECK_MODEL_KEY", ""),
         ALLOW_IP_CREDENTIALS=credentials.get("allow_ip_credentials") is True,
         ADMIN_USERNAME=local_config["admin"]["username"],
         ADMIN_PASSWORD=local_config["admin"]["password"],
