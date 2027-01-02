@@ -32,6 +32,7 @@ export const modelsApi = {
       signal,
     })
     const result = await response.json()
-    if (!response.ok || !result.ok) throw new Error(result.error || '保存失败，请重试。')
+    if (!response.ok || !result.ok)
+      throw new Error(result.hint || result.error || '保存失败，请重试。')
   },
 }

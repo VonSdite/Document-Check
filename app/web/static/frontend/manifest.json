@@ -30,7 +30,7 @@
     "name": "mount"
   },
   "src/main.ts": {
-    "file": "assets/main-DnKdnB6X.js",
+    "file": "assets/main-BzH3sA9b.js",
     "name": "main",
     "src": "src/main.ts",
     "isEntry": true,
@@ -47,7 +47,7 @@
       "src/pages/permissions.ts"
     ],
     "css": [
-      "assets/main-DsyNDZMt.css"
+      "assets/main-DwWS5dY6.css"
     ]
   },
   "src/pages/guide.ts": {
@@ -62,7 +62,7 @@
     ]
   },
   "src/pages/models.ts": {
-    "file": "assets/models-BhV8D1s6.js",
+    "file": "assets/models-I_gw9PHV.js",
     "name": "models",
     "src": "src/pages/models.ts",
     "isDynamicEntry": true,
@@ -86,7 +86,7 @@
     ]
   },
   "src/pages/reports.ts": {
-    "file": "assets/reports-Bpn_pzjI.js",
+    "file": "assets/reports-CMxpr1Vm.js",
     "name": "reports",
     "src": "src/pages/reports.ts",
     "isDynamicEntry": true,
@@ -103,7 +103,7 @@
     ]
   },
   "src/pages/settings.ts": {
-    "file": "assets/settings-BJs-6Tr6.js",
+    "file": "assets/settings-DWa9PYx6.js",
     "name": "settings",
     "src": "src/pages/settings.ts",
     "isDynamicEntry": true,
@@ -121,7 +121,7 @@
     ]
   },
   "src/pages/tasks.ts": {
-    "file": "assets/tasks-Bf9HNCB1.js",
+    "file": "assets/tasks-B4PENRMv.js",
     "name": "tasks",
     "src": "src/pages/tasks.ts",
     "isDynamicEntry": true,

@@ -388,11 +388,19 @@ class PluginTest(unittest.TestCase):
         self,
     ):
         self.app.config["MODEL_CREDENTIAL_KEY"] = ""
-        self.assertIn("master_key", self.save(ok=False)["error"])
+        failure = self.save(ok=False)
+        self.assertIn("master_key", failure["error"])
+        self.assertIn("启用凭据加密", failure["hint"])
+        page = self.client.get("/models").text
+        self.assertIn(failure["hint"], page)
+        self.assertNotIn("model_credentials.master_key", page)
+        self.assertNotIn("DOCUMENTCHECK_MODEL_KEY", page)
         self.app.config.update(
             MODEL_CREDENTIAL_KEY=self.key, ALLOW_IP_CREDENTIALS=False
         )
-        self.assertIn("allow_ip_credentials", self.save(ok=False)["error"])
+        failure = self.save(ok=False)
+        self.assertIn("allow_ip_credentials", failure["error"])
+        self.assertIn("登录账号", failure["hint"])
         self.assertEqual(self.query("SELECT * FROM user_model_providers"), [])
         self.app.config["ALLOW_IP_CREDENTIALS"] = True
         self.save()
@@ -965,7 +973,10 @@ class PluginTest(unittest.TestCase):
             self.query("SELECT api_key FROM user_model_providers")[0]["api_key"],
             PASSWORD,
         )
-        self.assertNotIn(PASSWORD, self.client.get("/models").text)
+        page = self.client.get("/models").text
+        self.assertNotIn(PASSWORD, page)
+        self.assertIn("API Key 已设置", page)
+        self.assertNotIn("暂无认证记录", page)
         self.save(
             {
                 "api_base": "https://example.test",

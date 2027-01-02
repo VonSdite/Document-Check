@@ -15,7 +15,11 @@ from app.models.errors import LLMError, LLMRequestCanceled
 from app.models.payloads import normalize_reasoning_effort
 from app.models.providers.auth import drafts
 from app.models.providers.contracts import ErrorCode, ProviderError
-from app.models.providers.credentials import persistence_issue, protect_existing_keys
+from app.models.providers.credentials import (
+    credential_hint,
+    persistence_issue,
+    protect_existing_keys,
+)
 from app.models.providers.drafts import draft_identifier, provider_draft
 from app.models.providers.registry import registry_for
 from app.models.service import (
@@ -34,6 +38,8 @@ def _error(exc):
     if isinstance(exc, LLMRequestCanceled):
         code = ErrorCode.CANCELED
     response = {"ok": False, "error": str(exc), "code": code}
+    if hint := credential_hint(str(exc)):
+        response["hint"] = hint
     if getattr(exc, "field", ""):
         response["field"] = exc.field
     return response, 400
@@ -214,7 +220,7 @@ def _model_management_response(identity: UserIdentity, redirect_endpoint: str):
         except ProviderError as exc:
             if request.accept_mimetypes.best == "application/json":
                 return _error(exc)
-            flash(str(exc), "error")
+            flash(credential_hint(str(exc)) or str(exc), "error")
         else:
             if request.accept_mimetypes.best == "application/json":
                 return {"ok": True, "message": message}
@@ -235,7 +241,7 @@ def _model_management_response(identity: UserIdentity, redirect_endpoint: str):
         providers=providers,
         provider_types=registry.public(),
         load_failures=registry.failures if redirect_endpoint == "admin_models" else {},
-        credential_notice=persistence_issue(identity.subject),
+        credential_notice=credential_hint(persistence_issue(identity.subject)),
         models_by_provider=models_by_provider,
         model_connect_timeout=MODEL_CONNECT_TIMEOUT,
         active_nav="models",

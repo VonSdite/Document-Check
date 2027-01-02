@@ -153,6 +153,62 @@ test('切换方案、跳过无效文件和清空筛选时保留有效草稿', as
   expect(await upload.evaluate((el: HTMLInputElement) => el.validationMessage)).toBe('请选择文档。')
 })
 
+test('模型标签在悬停时保持可辨，长清单仅滚动弹窗内容区', async ({ page }) => {
+  const name = '模型列表布局验证'
+  const headers = { Accept: 'application/json', 'Sec-Fetch-Site': 'same-origin' }
+  const create = await page.request.post('/models', {
+    headers,
+    form: {
+      name,
+      api_base: 'https://example.test',
+      models: ['a', 'b', 'c', 'd', 'e', 'z'.repeat(200)].join('\n'),
+    },
+  })
+  expect(create.ok()).toBe(true)
+  await page.setViewportSize({ width: 1024, height: 640 })
+  await page.goto('/models')
+  const row = page.locator('.provider-table tbody tr').filter({ hasText: name })
+  const providerId = await row.locator('[name=provider_id]').inputValue()
+  try {
+    const chips = row.locator('[data-provider-model]:visible')
+    await expect(chips).toHaveCount(5)
+    await row.hover()
+    expect(await chips.first().evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe('solid')
+    await row.getByRole('button', { name: '查看全部' }).click()
+    await expect(chips).toHaveCount(6)
+    expect(
+      await chips.last().evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1)
+    await row.getByRole('button', { name: '收起' }).click()
+    await row.getByRole('button', { name: '编辑' }).click()
+    const dialog = page.locator('.provider-modal[open]')
+    const first = dialog.locator('[data-model-row]').first()
+    await first.hover()
+    for (const control of [first.locator('[data-model-name]'), first.locator('select')]) {
+      expect(await control.evaluate((el) => getComputedStyle(el).borderColor)).not.toBe(
+        'rgba(0, 0, 0, 0)',
+      )
+    }
+    await dialog.getByRole('button', { name: /添加模型/ }).click()
+    await expect(dialog.locator('[data-model-name]').last()).toBeInViewport({ ratio: 1 })
+    await expect(dialog.getByRole('button', { name: '保存' })).toBeInViewport({ ratio: 1 })
+    await expect(dialog.getByRole('heading', { name: '编辑提供商' })).toBeInViewport({ ratio: 1 })
+    expect(
+      await dialog.locator('[data-model-editor]').evaluate((el) => el.scrollTop),
+    ).toBeGreaterThan(0)
+    expect(
+      await dialog
+        .locator('.model-editor-table-wrap')
+        .evaluate((el) => el.scrollHeight - el.clientHeight),
+    ).toBeLessThanOrEqual(1)
+  } finally {
+    await page.request.post('/models', {
+      headers,
+      form: { action: 'delete', provider_id: providerId },
+    })
+  }
+})
+
 test('管理表单支持键盘操作，确认删除默认聚焦取消并恢复焦点', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/models')

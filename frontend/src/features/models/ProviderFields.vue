@@ -5,6 +5,8 @@ import { inputName, type ProviderType, type Settings, type ProviderField } from 
 const props = defineProps<{
   provider: ProviderType
   settings: Settings
+  hints: Record<string, string>
+  dialogId: string
 }>()
 const initial = (field: ProviderField) => props.settings.config?.[field.name] ?? field.default
 const selected = ref<Record<string, string>>(
@@ -20,8 +22,14 @@ function secretAttributes(field: ProviderField): Record<string, string> {
     name: inputName(props.provider, field),
     'data-provider-input': field.name,
     'aria-label': field.label,
+    ...(props.hints[field.name] && { 'aria-describedby': props.dialogId + '-hint-' + field.name }),
     autocomplete: 'new-password',
-    placeholder: stored ? '已设置，留空沿用当前凭据' : '请输入' + field.label,
+    placeholder:
+      stored && !props.hints[field.name]
+        ? '已设置，留空不变'
+        : field.required || stored
+          ? '请输入'
+          : '选填',
     ...(field.required && !stored && { required: '' }),
     minlength: String(field.min_length ?? 0),
     maxlength: String(field.max_length ?? 16384),
@@ -32,7 +40,7 @@ function secretAttributes(field: ProviderField): Record<string, string> {
   <div
     v-for="(field, index) in provider.fields"
     :key="field.name"
-    v-memo="[field, selected[field.name]]"
+    v-memo="[field, selected[field.name], hints[field.name]]"
     class="form-field provider-field"
     :class="{ 'provider-field-wide': index % 2 === 0 && index === provider.fields.length - 1 }"
   >
@@ -58,11 +66,17 @@ function secretAttributes(field: ProviderField): Record<string, string> {
           ?
         </span>
       </span>
-      <UiSecretInput
-        v-if="field.type === 'secret'"
-        value=""
-        :attributes="secretAttributes(field)"
-      />
+      <template v-if="field.type === 'secret'">
+        <UiSecretInput value="" :attributes="secretAttributes(field)" />
+        <small
+          v-if="hints[field.name]"
+          :id="dialogId + '-hint-' + field.name"
+          class="provider-field-hint"
+          role="note"
+        >
+          {{ hints[field.name] }}
+        </small>
+      </template>
       <UiSelect
         v-else-if="field.type === 'select'"
         v-model="selected[field.name]"

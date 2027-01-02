@@ -82,7 +82,7 @@ describe('模型配置', () => {
     expect(merged.slice(0, 3)).toEqual(current)
     expect(merged[3].model_name).toBe('new')
   })
-  function editor(extraType = false) {
+  function editor(extraType = false, savedKey = false) {
     const form = document.createElement('form')
     form.className = 'provider-modal-form'
     form.dataset.fetchModelsUrl = '/models/fetch'
@@ -122,15 +122,40 @@ describe('模型配置', () => {
               ]
             : []),
         ],
-        settings: { config: { api_base: 'https://example.test' } },
+        settings: {
+          config: { api_base: 'https://example.test' },
+          secret_names: savedKey ? ['api_key'] : [],
+        },
         initial: [
           { model_name: 'model-a', reasoning_effort: 'high', force_disable_thinking: false },
         ],
       },
     })
-    form.querySelector<HTMLInputElement>('[name=api_key]')!.value = 'example-key'
+    if (!savedKey) form.querySelector<HTMLInputElement>('[name=api_key]')!.value = 'example-key'
     return { form, wrapper }
   }
+  it('沿用已存密钥时隐藏提示，仅在输入新密钥或更换地址时提示', async () => {
+    const { form, wrapper } = editor(false, true)
+    form.dataset.credentialNotice = '请联系管理员启用凭据加密。'
+    const key = wrapper.get('[name=api_key]')
+    const address = wrapper.get('[name=api_base]')
+    const note = () => wrapper.find('[role=note]')
+    expect(note().exists()).toBe(false)
+    await wrapper.get('[data-model-name]').setValue('model-b')
+    expect(note().exists()).toBe(false)
+    await key.setValue('new-value')
+    expect(note().text()).toBe(form.dataset.credentialNotice)
+    expect(key.attributes('aria-describedby')).toBe(note().attributes('id'))
+    await key.setValue('')
+    expect(note().exists()).toBe(false)
+    await address.setValue('https://other.test')
+    expect(note().text()).toContain('连接已更改')
+    expect(key.attributes('placeholder')).not.toContain('留空')
+    await address.setValue('https://example.test/v1/chat/completions')
+    expect(note().exists()).toBe(false)
+    expect(key.attributes('placeholder')).toContain('留空')
+    wrapper.unmount()
+  })
   it('切换类型清除密码并撤销旧草稿，迟到的验证结果直接丢弃', async () => {
     const pending = Promise.withResolvers<{ ok: boolean; message: string }>()
     vi.mocked(modelsApi.verify).mockReturnValueOnce(pending.promise)

@@ -1,5 +1,5 @@
 import type { ProviderConnection } from '@/api/models'
-import { completeProviderApiBase } from './provider'
+import { completeProviderApiBase, normalizeChatCompletionsEndpoint } from './provider'
 
 type FieldValue = string | number | boolean
 export interface ProviderField {
@@ -52,6 +52,38 @@ export function newDraft() {
   ).join('')
 }
 
+function publicValue(field: ProviderField, input: HTMLInputElement) {
+  if (field.type === 'boolean') return input.checked
+  if (!input.value.trim()) return undefined
+  return field.type === 'number' ? input.valueAsNumber : input.value.trim()
+}
+
+export function credentialHints(form: HTMLFormElement, type: ProviderType, settings: Settings) {
+  const input = (field: ProviderField) =>
+    form.elements.namedItem(inputName(type, field)) as HTMLInputElement
+  const moved =
+    settings.secret_names?.length &&
+    type.fields.some((field) => {
+      if (field.type === 'secret') return false
+      const current = publicValue(field, input(field)) ?? field.default
+      const saved = settings.config?.[field.name] ?? field.default
+      if (type.id === 'openai' && field.name === 'api_base') {
+        return normalizeChatCompletionsEndpoint(current) !== normalizeChatCompletionsEndpoint(saved)
+      }
+      return current !== saved
+    })
+  const hints: Record<string, string> = {}
+  for (const field of type.fields) {
+    if (field.type !== 'secret') continue
+    if (input(field).value) {
+      if (form.dataset.credentialNotice) hints[field.name] = form.dataset.credentialNotice
+    } else if (moved && settings.secret_names?.includes(field.name)) {
+      hints[field.name] = '连接已更改，请重新填写此项。'
+    }
+  }
+  return hints
+}
+
 export function connection(
   form: HTMLFormElement,
   type: ProviderType,
@@ -64,11 +96,11 @@ export function connection(
   const api_base = type.id === 'openai' ? completeProviderApiBase(form) : undefined
   for (const field of type.fields) {
     const input = control(inputName(type, field))
-    if (field.type === 'boolean') config[field.name] = input.checked
-    else if (field.type === 'secret') {
+    if (field.type === 'secret') {
       if (input.value) secrets[field.name] = input.value
-    } else if (input.value.trim()) {
-      config[field.name] = field.type === 'number' ? input.valueAsNumber : input.value.trim()
+    } else {
+      const value = publicValue(field, input)
+      if (value !== undefined) config[field.name] = value
     }
   }
   return {

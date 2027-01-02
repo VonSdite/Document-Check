@@ -38,7 +38,7 @@ const rows = ref<Row[]>([])
 const configs = computed(() => normalizeModels(rows.value))
 const {
   provider,
-  edited,
+  hints,
   generation,
   probe,
   candidates,
@@ -53,7 +53,7 @@ const {
 } = useDraft(props, configs, resetRows)
 const features = computed(() => provider.value.capabilities)
 const builtin = computed(() => provider.value.id === 'openai')
-const hasSecrets = computed(() => provider.value.fields.some((field) => field.type === 'secret'))
+const dialogId = props.form.closest('dialog')?.id ?? 'provider'
 const known = new Map<string, ModelDetail>()
 const typeChoices = props.types.map((type) => ({ value: type.id, label: type.name }))
 const availableEfforts = (row: Row) =>
@@ -188,7 +188,13 @@ function apply(selected: string[]) {
         @update:model-value="switchType"
       />
     </label>
-    <ProviderFields :key="provider.id" :provider="provider" :settings="settings" />
+    <ProviderFields
+      :key="provider.id"
+      :provider="provider"
+      :settings="settings"
+      :hints="hints"
+      :dialog-id="dialogId"
+    />
     <label v-memo="[generation]">
       <span class="field-with-help">
         <span class="field-label">读取超时（秒）</span>
@@ -227,21 +233,19 @@ function apply(selected: string[]) {
       />
     </label>
   </div>
-  <p v-if="hasSecrets && form.dataset.credentialNotice" class="provider-notice" role="note">
-    保存新凭据需要配置权限。{{ form.dataset.credentialNotice }}
-  </p>
-  <p v-if="edited && settings.secret_names?.length" class="provider-notice" role="note">
-    更换账号或连接目标后，请重新输入凭据。原任务仅能使用原绑定。
-  </p>
   <div class="model-editor-head">
-    <div>
-      <span class="field-label">模型 ID 列表</span>
-      <p v-if="features.test_model" class="ui-section-description">
-        测试会发送简短请求，可能消耗额度。
-      </p>
+    <div class="model-editor-summary">
+      <h3 data-model-summary>{{ configs.length }} 个模型</h3>
+      <span v-if="features.test_model">测试模型可能消耗额度</span>
     </div>
     <div class="model-editor-actions">
-      <UiButton v-if="features.manual_models" size="small" @click="replaceRows(configs)">
+      <UiButton
+        v-if="features.manual_models"
+        size="small"
+        variant="ghost"
+        title="合并重复配置并清除空行"
+        @click="replaceRows(configs)"
+      >
         整理
       </UiButton>
       <UiButton
@@ -261,23 +265,23 @@ function apply(selected: string[]) {
       >
         拉取模型
       </UiButton>
+      <UiButton v-if="features.manual_models" size="small" class="ui-model-add" @click="add">
+        ＋ 添加模型
+      </UiButton>
     </div>
   </div>
   <p v-if="message" class="ui-model-result" :class="{ 'is-error': error }" role="status">
     {{ message }}
   </p>
   <input type="hidden" name="model_configs" data-model-configs :value="JSON.stringify(configs)" />
-  <div class="model-editor-summary" data-model-summary>共 {{ configs.length }} 个模型</div>
   <div class="model-editor-table-wrap">
-    <table class="model-editor-table">
+    <table class="model-editor-table" aria-label="模型配置">
       <thead>
         <tr>
           <th>模型 ID</th>
           <th v-if="features.reasoning_effort" class="model-effort">思考强度</th>
-          <th v-if="features.disable_thinking" class="model-thinking">强制关闭思考</th>
-          <th class="right model-actions" :class="{ 'with-warmup': features.warmup_model }">
-            操作
-          </th>
+          <th v-if="features.disable_thinking" class="model-thinking">关闭思考</th>
+          <th class="model-actions" :class="{ 'with-warmup': features.warmup_model }">操作</th>
         </tr>
       </thead>
       <tbody data-model-rows>
@@ -327,7 +331,7 @@ function apply(selected: string[]) {
             </select>
           </td>
           <td v-if="features.disable_thinking">
-            <label class="ui-checkbox-label">
+            <label class="ui-checkbox-label" title="强制关闭思考">
               <input
                 v-model="row.force_disable_thinking"
                 type="checkbox"
@@ -336,11 +340,10 @@ function apply(selected: string[]) {
                 :disabled="!canDisable(row) && !row.force_disable_thinking"
                 @change="invalidateTest(row)"
               />
-              <span>关闭思考</span>
             </label>
           </td>
           <td>
-            <div class="task-actions">
+            <div class="model-row-actions">
               <UiButton
                 v-if="features.warmup_model"
                 size="small"
@@ -366,9 +369,6 @@ function apply(selected: string[]) {
       </tbody>
     </table>
   </div>
-  <UiButton v-if="features.manual_models" size="small" class="ui-model-add" @click="add">
-    ＋ 添加模型
-  </UiButton>
   <p v-if="saveError" class="provider-save-error" role="alert">{{ saveError }}</p>
   <p v-if="saving" class="ui-section-description" role="status">正在保存…</p>
   <ModelPicker

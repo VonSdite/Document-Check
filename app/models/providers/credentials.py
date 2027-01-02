@@ -38,6 +38,15 @@ def persistence_issue(owner: str) -> str:
     return ""
 
 
+def credential_hint(issue: str) -> str:
+    """表单使用面向填写者的简短提示，接口错误保留部署说明。"""
+    if issue == _KEY_HELP:
+        return "暂时无法保存新凭据，请联系管理员启用凭据加密。"
+    if issue == _IP_HELP:
+        return "当前 IP 身份无法保存新凭据，请使用登录账号。"
+    return ""
+
+
 def _cipher():
     key = credential_key()
     if key is None:

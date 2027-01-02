@@ -1,6 +1,13 @@
-import { computed, onBeforeUnmount, ref, shallowRef, type ComputedRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, type ComputedRef } from 'vue'
 import { modelsApi, type ModelDetail } from '@/api/models'
-import { connection, newDraft, saveForm, type ProviderType, type Settings } from './connection'
+import {
+  connection,
+  credentialHints,
+  newDraft,
+  saveForm,
+  type ProviderType,
+  type Settings,
+} from './connection'
 import type { ModelConfig } from './configuration'
 
 export type DraftChange = 'reset' | 'connection' | 'timeout'
@@ -27,7 +34,7 @@ export function useDraft(
   const typeId = ref(initialType)
   const provider = computed(() => props.types.find((value) => value.id === typeId.value)!)
   const generation = ref(0)
-  const edited = ref(false)
+  const hints = ref<Record<string, string>>({})
   const probe = shallowRef<{ action: 'verify' | 'fetch'; controller: AbortController }>()
   const candidates = ref<ModelDetail[]>([])
   const message = ref('')
@@ -47,6 +54,7 @@ export function useDraft(
     return true
   }
   function discard(change: DraftChange = 'connection') {
+    if (change === 'reset') hints.value = {}
     probe.value?.controller.abort()
     probe.value = undefined
     candidates.value = []
@@ -62,18 +70,15 @@ export function useDraft(
     if (settings.provider_type || next === typeId.value) return
     typeId.value = next
     discard('reset')
-    edited.value = false
   }
   function changed(event: Event) {
     const input = event.target as HTMLInputElement
     saveError.value = ''
     if (input.hasAttribute('data-provider-input') || input.name === 'request_timeout') {
       discard(input.name === 'request_timeout' ? 'timeout' : 'connection')
-      if (
-        input.hasAttribute('data-provider-input') &&
-        !settings.secret_names?.includes(input.dataset.providerInput!)
-      )
-        edited.value = true
+      if (input.hasAttribute('data-provider-input')) {
+        hints.value = credentialHints(form, provider.value, settings)
+      }
     }
   }
   async function startProbe(action: 'verify' | 'fetch') {
@@ -119,14 +124,19 @@ export function useDraft(
     discard('reset')
     form.reset()
     generation.value++
-    edited.value = false
+  }
+  function showSaveError(message: string) {
+    saveError.value = message
+    void nextTick(() =>
+      form.querySelector('.provider-save-error')?.scrollIntoView({ block: 'nearest' }),
+    )
   }
   async function save(event: SubmitEvent) {
     event.preventDefault()
     if (saving.value) return
     saveError.value = ''
     if (!configs.value.length) {
-      saveError.value = '至少需要填写一个模型 ID。'
+      showSaveError('至少需要填写一个模型 ID。')
       return
     }
     const data = saveForm(form, read(), JSON.stringify(configs.value))
@@ -146,7 +156,7 @@ export function useDraft(
         window.location.reload()
       }
     } catch (reason) {
-      if (!controller.signal.aborted) saveError.value = errorMessage(reason)
+      if (!controller.signal.aborted) showSaveError(errorMessage(reason))
     } finally {
       if (submitButton) submitButton.disabled = false
       if (closeButton) closeButton.disabled = false
@@ -171,7 +181,7 @@ export function useDraft(
   })
   return {
     provider,
-    edited,
+    hints,
     generation,
     probe,
     candidates,
