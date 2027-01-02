@@ -1,19 +1,37 @@
-import { postJson } from './client'
+import { postJson, request } from './client'
+import type { ModelCapabilities, ModelConfig } from '@/features/models/configuration'
+
 export interface ProviderConnection {
-  api_base: string
-  api_key: string
+  provider_type: string
+  provider_id?: string
+  revision?: number
+  draft_id: string
+  config: Record<string, string | number | boolean>
+  secrets: Record<string, string>
   request_timeout: string
+  api_base?: string
+  api_key?: string
 }
+export type ModelDetail = ModelCapabilities & { id: string; catalog_proof?: string }
+type Feedback = { ok: boolean; message?: string; elapsed_ms?: number }
 export const modelsApi = {
   discover: (url: string, body: ProviderConnection, signal?: AbortSignal) =>
-    postJson<{ fetched_models: string[] }>(url, body, signal),
-  test: (
-    url: string,
-    body: ProviderConnection & {
-      model_name: string
-      reasoning_effort: string
-      force_disable_thinking: boolean
-    },
-    signal?: AbortSignal,
-  ) => postJson<{ ok: boolean; message?: string }>(url, body, signal),
+    postJson<{ fetched_models: string[]; model_details?: ModelDetail[] }>(url, body, signal),
+  test: (url: string, body: ProviderConnection & ModelConfig, signal?: AbortSignal) =>
+    postJson<Feedback>(url, body, signal),
+  verify: (url: string, body: ProviderConnection, signal?: AbortSignal) =>
+    postJson<Feedback>(url, body, signal),
+  warmup: (url: string, body: ProviderConnection & ModelConfig, signal?: AbortSignal) =>
+    postJson<Feedback>(url, body, signal),
+  cancel: (url: string, draft_id: string) => postJson(url, { draft_id }),
+  async save(url: string, body: FormData, signal: AbortSignal) {
+    const response = await request(url, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      body,
+      signal,
+    })
+    const result = await response.json()
+    if (!response.ok || !result.ok) throw new Error(result.error || '保存失败，请重试。')
+  },
 }

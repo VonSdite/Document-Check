@@ -17,7 +17,7 @@ from app.contracts.limits import (
 from app.models.document_input import (
     compact_model_document_text,
 )
-from app.models.endpoints import normalize_chat_completions_endpoint
+from app.models.endpoints import check_endpoint, normalize_chat_completions_endpoint
 from app.models.errors import (
     LLMError,
     LLMIncompleteResponseError,
@@ -51,7 +51,7 @@ from app.models.providers.compatibility import (
     _thinking_payload_adapter,
 )
 from app.models.providers.contracts import ErrorCode, ModelRequest, ProviderError
-from app.models.providers.http import check_endpoint, request_options
+from app.models.providers.http import request_options
 from app.models.providers.openai import openai_headers
 from app.models.providers.runtime import ProviderCall, bound_call
 from app.models.providers.snapshots import request_binding
@@ -628,7 +628,7 @@ def _run_payload_with_retries(
                     },
                 )
                 sensitive = "Authorization" in headers
-                check_endpoint(endpoint, sensitive=sensitive)
+                check_endpoint(endpoint, sensitive=sensitive, public=True)
             content = _run_check_attempt(
                 endpoint=request.endpoint,
                 headers=request.headers,
@@ -847,7 +847,7 @@ def test_model_connection(
         return "模型连通性测试通过。"
     endpoint = _chat_completions_endpoint(api_base)
     cancel_event = provider_call.ctx.cancel_event if provider_call else None
-    check_endpoint(endpoint, sensitive=bool(api_key))
+    check_endpoint(endpoint, sensitive=bool(api_key), public=True)
     if provider_call:
         request = provider_call.invoke(
             "prepare_request", ModelRequest(endpoint, headers, payload, False)
@@ -896,17 +896,22 @@ def test_model_connection(
                 return "模型连通性测试通过。"
             finally:
                 close_response(response)
-    except requests.ConnectTimeout as exc:
-        raise LLMError(f"模型服务连接超时：{connect_timeout} 秒内未建立连接") from exc
-    except requests.ReadTimeout as exc:
-        raise LLMError(
-            f"模型服务测试读取超时：连续 {read_timeout} 秒未收到响应数据"
-        ) from exc
+    except requests.ConnectTimeout:
+        raise ProviderError(
+            ErrorCode.TIMEOUT, f"模型服务连接超时：{connect_timeout} 秒内未建立连接"
+        ) from None
+    except requests.ReadTimeout:
+        raise ProviderError(
+            ErrorCode.TIMEOUT,
+            f"模型服务测试读取超时：连续 {read_timeout} 秒未收到响应数据",
+        ) from None
     except requests.RequestException as exc:
-        raise LLMError(
+        raise_if_request_canceled(cancel_event, None)
+        raise ProviderError(
+            ErrorCode.NETWORK,
             "模型服务测试失败，请检查地址、网络和证书。",
             retryable=_is_retryable_request_error(exc),
-        ) from exc
+        ) from None
 
 
 def _run_check_attempt(
@@ -971,16 +976,12 @@ def _run_check_attempt(
                     raise_if_request_canceled(cancel_event, check_canceled, poll=True)
                     transfer.reading(response)
                     if stream_trace_enabled:
-                        headers = getattr(response, "headers", {}) or {}
                         logger.info(
-                            "LLM 流式定位响应建立 request_id=%s task_id=%s attempt=%s status=%s content_type=%s elapsed_ms=%s",
+                            "LLM 流式定位响应建立 request_id=%s task_id=%s attempt=%s status=%s elapsed_ms=%s",
                             request_id,
                             task_id or "-",
                             attempt,
                             getattr(response, "status_code", "-"),
-                            headers.get("content-type")
-                            or headers.get("Content-Type")
-                            or "-",
                             int((time.monotonic() - started_at) * 1000),
                         )
                     content = _read_stream_response(
@@ -1007,7 +1008,7 @@ def _run_check_attempt(
                 return content
             finally:
                 close_response(response)
-    except requests.ConnectTimeout as exc:
+    except requests.ConnectTimeout:
         raise_if_request_canceled(cancel_event, check_canceled, poll=True)
         logger.warning(
             "LLM 连接超时 request_id=%s task_id=%s attempt=%s connect_timeout=%s",
@@ -1016,8 +1017,12 @@ def _run_check_attempt(
             attempt,
             connect_timeout,
         )
-        raise LLMError(f"模型服务连接超时：{connect_timeout} 秒内未建立连接") from exc
-    except requests.ReadTimeout as exc:
+        raise ProviderError(
+            ErrorCode.TIMEOUT,
+            f"模型服务连接超时：{connect_timeout} 秒内未建立连接",
+            retryable=True,
+        ) from None
+    except requests.ReadTimeout:
         raise_if_request_canceled(cancel_event, check_canceled, poll=True)
         logger.warning(
             "LLM 读取超时 request_id=%s task_id=%s attempt=%s read_timeout=%s",
@@ -1026,9 +1031,11 @@ def _run_check_attempt(
             attempt,
             read_timeout,
         )
-        raise LLMError(
-            f"模型服务读取超时：连续 {read_timeout} 秒未收到响应数据"
-        ) from exc
+        raise ProviderError(
+            ErrorCode.TIMEOUT,
+            f"模型服务读取超时：连续 {read_timeout} 秒未收到响应数据",
+            retryable=True,
+        ) from None
     except requests.RequestException as exc:
         raise_if_request_canceled(cancel_event, check_canceled, poll=True)
         logger.warning(

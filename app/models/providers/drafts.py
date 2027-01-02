@@ -74,9 +74,11 @@ def provider_row(owner, provider_id):
 
 
 def row_config(row):
+    if row["provider_type"] == "openai":
+        return {"api_base": row["api_base"]}
     if row["provider_config_json"]:
         return _object(row["provider_config_json"])
-    return {"api_base": row["api_base"]} if row["provider_type"] == "openai" else {}
+    return {}
 
 
 def _secrets(row):
@@ -142,25 +144,31 @@ class DraftConnection:
     fingerprint: str
     existing: dict
 
-    def proof(self, model: str) -> str:
-        return _digest(["model", self.fingerprint, model])
+    def proof(self, model: str, capabilities: dict) -> str:
+        return _digest(["model", self.fingerprint, model, capabilities])
 
     def check_model(self, model: dict):
         name = model["model_name"]
         if not valid_model_id(name):
             raise ProviderError(ErrorCode.CONFIG, "请先填写有效模型 ID。")
         provider = self.call.provider
-        if not provider.supports("manual_models") and name not in self.existing:
-            proof = model.get("catalog_proof")
+        previous = self.existing.get(name)
+        caps = validate_capabilities(model.get("capabilities", previous or {}))
+        proof = model.get("catalog_proof")
+        if proof is not None:
             if not isinstance(proof, str) or not hmac.compare_digest(
-                proof.encode(), self.proof(name).encode()
+                proof.encode(), self.proof(name, caps).encode()
             ):
                 raise ProviderError(
-                    ErrorCode.UNSUPPORTED, "请从当前账号拉取的目录中选择模型。"
+                    ErrorCode.CONFIG, "模型目录已变化，请重新拉取模型。"
                 )
-        caps = validate_capabilities(
-            model.get("capabilities", self.existing.get(name, {}))
-        )
+        elif previous is not None:
+            # 编辑已存模型时，以原能力或宿主签发的新目录为准。
+            caps = validate_capabilities(previous)
+        elif not provider.supports("manual_models"):
+            raise ProviderError(
+                ErrorCode.UNSUPPORTED, "请从当前账号拉取的目录中选择模型。"
+            )
         if model.get("force_disable_thinking") and (
             not provider.supports("disable_thinking")
             or caps.get("disable_thinking") is False

@@ -151,6 +151,10 @@ def migrate_ip_owner_to_subject(
         (new_subject, source, ip_subject),
     )
     db.execute(
+        "UPDATE model_provider_drafts SET fingerprint='', verified=NULL WHERE owner_subject = ?",
+        (ip_subject,),
+    )
+    db.execute(
         "UPDATE user_model_providers SET owner_subject = ? WHERE owner_subject = ?",
         (new_subject, ip_subject),
     )

@@ -43,7 +43,7 @@ class TaskModelAccess:
         if self.failed.is_set():
             raise LLMError(
                 "本任务的模型鉴权失败，已停止后续模型请求。"
-                f"请更新 API Key 或权限，待任务结束后重试。原因：{self.message}",
+                f"请更新模型凭据或检查权限，待任务结束后重试。原因：{self.message}",
                 retryable=False,
                 status_code=self.status_code,
                 authentication_failed=True,

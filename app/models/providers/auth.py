@@ -1,4 +1,4 @@
-"""草稿只保存在应用内存，持久绑定通过文件锁协调各任务进程刷新。"""
+"""草稿认证缓存保存在进程内存，持久绑定通过文件锁协调各任务进程刷新。"""
 
 import math
 import threading
@@ -14,10 +14,10 @@ import portalocker
 from flask import current_app
 
 from app.models.errors import raise_if_request_canceled
+from app.models.providers import draft_state
 from app.models.providers.contracts import ErrorCode, ProviderError
 from app.models.providers.credentials import Binding, credential_key, dump_config
 
-_DRAFT_TTL = 300
 _DRAFT_LIMIT = 256
 
 
@@ -30,6 +30,11 @@ class AuthState:
     cancel: threading.Event = field(default_factory=threading.Event)
     verified: bool | None = None
 
+    def record(self, success: bool):
+        if isinstance(self.cancel, draft_state.DraftSignal):
+            self.cancel.record(success)
+        self.verified = success
+
     def clear(self):
         self.cancel.set()
         self.values.clear()
@@ -37,57 +42,54 @@ class AuthState:
 
 
 @dataclass(repr=False)
-class Draft:
-    fingerprint: str
-    deadline: float
-    provider_id: int | None = None
-    state: AuthState = field(default_factory=AuthState)
+class CachedDraft:
+    provider_id: int | None
+    expires_at: float
+    state: AuthState
 
 
 class DraftPool:
     def __init__(self):
-        self.items = OrderedDict()
+        self.items: OrderedDict[tuple[str, str], CachedDraft] = OrderedDict()
         self.lock = threading.Lock()
 
-    def _trim(self, now):
-        while self.items:
-            key, draft = next(iter(self.items.items()))
-            if len(self.items) <= _DRAFT_LIMIT and draft.deadline > now:
-                break
-            self.items.pop(key).state.clear()
-
     def get(self, owner, draft_id, fingerprint, provider_id):
-        now = time.monotonic()
         key = (owner, draft_id)
+        row = draft_state.reserve(owner, draft_id, provider_id, fingerprint)
         with self.lock:
-            self._trim(now)
-            draft = self.items.get(key)
-            if draft and (
-                draft.fingerprint != fingerprint or draft.state.cancel.is_set()
-            ):
-                raise ProviderError(
-                    ErrorCode.CANCELED, "连接草稿已失效，请重新打开编辑窗口。"
+            now = time.time()
+            for name, item in list(self.items.items()):
+                if item.expires_at <= now:
+                    self.items.pop(name).state.clear()
+            item = self.items.get(key)
+            if item is None or item.expires_at != row["expires_at"]:
+                if item:
+                    item.state.clear()
+                signal = draft_state.DraftSignal(
+                    owner, draft_id, fingerprint, row["expires_at"]
                 )
-            if draft is None:
-                draft = self.items[key] = Draft(
-                    fingerprint, now + _DRAFT_TTL, provider_id
-                )
-                self._trim(now)
-            return draft.state
+                state = AuthState(cancel=signal)
+                self.items[key] = CachedDraft(provider_id, signal.expires_at, state)
+                if len(self.items) > _DRAFT_LIMIT:
+                    self.items.popitem(last=False)[1].state.clear()
+            else:
+                state = item.state
+            state.verified = row["verified"]
+            return state
 
     def cancel(self, owner, draft_id):
+        draft_state.revoke(owner, draft_id)
         with self.lock:
-            now = time.monotonic()
-            key = (owner, draft_id)
-            draft = self.items.setdefault(key, Draft("", now + _DRAFT_TTL))
-            draft.state.clear()
-            self._trim(now)
+            item = self.items.pop((owner, draft_id), None)
+            if item:
+                item.state.clear()
 
     def cancel_provider(self, owner, provider_id):
+        draft_state.revoke_provider(owner, provider_id)
         with self.lock:
-            for (subject, _), draft in self.items.items():
-                if subject == owner and draft.provider_id == provider_id:
-                    draft.state.clear()
+            for key, item in list(self.items.items()):
+                if key[0] == owner and item.provider_id == provider_id:
+                    self.items.pop(key).state.clear()
 
 
 def drafts() -> DraftPool:

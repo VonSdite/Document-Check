@@ -1,11 +1,10 @@
 """账号、目录和预热使用宿主管理的连接池与传输期限。"""
 
 import json as jsonlib
-import re
-from urllib.parse import parse_qsl, urlsplit
 
 import requests
 
+from app.models.endpoints import check_endpoint
 from app.models.errors import raise_if_request_canceled
 from app.models.provider_errors import upstream_failure
 from app.models.providers.contracts import ErrorCode, HttpResponse, ProviderError
@@ -14,45 +13,6 @@ from app.models.timeouts import model_request_timeout
 from app.transport.http import record_progress, watch_transfer
 
 _MAX_BYTES = 8 * 1024 * 1024
-_SENSITIVE_QUERY = re.compile(
-    r"key|token|secret|password|credential|signature|authorization|^sig$", re.I
-)
-
-
-def check_endpoint(endpoint: str, *, sensitive: bool, public=False):
-    try:
-        if (
-            not isinstance(endpoint, str)
-            or "\\" in endpoint
-            or any(c.isspace() or ord(c) < 32 for c in endpoint)
-        ):
-            raise ValueError
-        parsed = urlsplit(endpoint)
-        if (
-            parsed.scheme not in ("http", "https")
-            or not parsed.hostname
-            or parsed.username is not None
-        ):
-            raise ValueError
-        _ = parsed.port
-        if public and (
-            parsed.fragment
-            or any(
-                _SENSITIVE_QUERY.search(k)
-                for k, _ in parse_qsl(parsed.query, keep_blank_values=True)
-            )
-        ):
-            raise ProviderError(
-                ErrorCode.CONFIG, "请在保密字段中填写凭据，服务地址仅填写公开参数。"
-            )
-    except ValueError:
-        raise ProviderError(
-            ErrorCode.CONFIG, "提供商地址必须是有效的 http:// 或 https:// URL。"
-        ) from None
-    if sensitive and parsed.scheme != "https":
-        raise ProviderError(
-            ErrorCode.CONFIG, "携带凭据的模型请求需要受信任的 HTTPS 地址。"
-        )
 
 
 def request_options(network, timeout, *, sensitive):

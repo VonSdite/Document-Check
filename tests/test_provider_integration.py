@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -25,7 +26,7 @@ from app.models.client import (
 from app.models.errors import LLMRequestCanceled
 from app.models.providers.contracts import ProviderError
 from app.models.providers.credentials import stored_credentials
-from app.models.providers.snapshots import request_binding
+from app.models.providers.snapshots import check_snapshot, request_binding
 from app.models.service import _find_enabled_model, get_enabled_models
 from app.models.session_pool import _reset_http_session_pools
 from app.persistence.connection import get_db
@@ -34,43 +35,17 @@ from app.persistence.settings import migrate_ip_owner_to_subject, set_setting
 from app.tasks.processes import TaskWorkerProcess
 from app.tasks.retries import TaskRetryError, request_task_retry
 from app.tasks.runner import TaskRunner
+from tests.fixtures.provider_demo import (
+    PASSWORD,
+    TYPES,
+    account_data,
+    copy_demo,
+    save_form,
+)
 from tests.fixtures.provider_server import demo_server
 
-FIXTURES = Path(__file__).parent / "fixtures" / "model_providers"
 OWNER = "ip:127.0.0.1"
 OTHER = "ip:192.0.2.25"
-PASSWORD = "secret-fixture-password"
-TYPES = ["demo_account", "demo_workspace"]
-
-
-def copy_demo(root, name):
-    folder = root / "extensions" / "model_providers" / name
-    shutil.copytree(
-        FIXTURES / name, folder, ignore=shutil.ignore_patterns("__pycache__")
-    )
-    return folder
-
-
-def account_data(**changes):
-    return {
-        "provider_type": "demo_account",
-        "config": {"account": "alice", "region": "east"},
-        "secrets": {"password": PASSWORD},
-        "request_timeout": 30,
-        **changes,
-    }
-
-
-def save_form(payload, models=None):
-    form = {
-        k: json.dumps(v) if isinstance(v, dict) else str(v) for k, v in payload.items()
-    }
-    return {
-        **form,
-        "is_active": "on",
-        "name": "示例提供商",
-        "model_configs": json.dumps(models or [{"model_name": "manual-model"}]),
-    }
 
 
 def write_demo_config(root, enabled, key, *, allow_ip=True):
@@ -144,6 +119,27 @@ class PluginTest(unittest.TestCase):
                 **kwargs,
             )
 
+    def test_documented_minimal_provider_loads_and_runs_streamed_requests(self):
+        guide = (
+            Path(__file__).resolve().parents[1] / "docs/model-providers.md"
+        ).read_text(encoding="utf-8")
+        example = guide.split("### 最小可运行包", 1)[1].split("### 清单与能力", 1)[0]
+        folder = self.root / "extensions/model_providers/sample"
+        folder.mkdir()
+        for kind, name in (("yaml", "plugin.yaml"), ("python", "provider.py")):
+            source = example.split(f"```{kind}\n", 1)[1].split("```", 1)[0]
+            (folder / name).write_text(source, encoding="utf-8", newline="\n")
+        self.restart(["sample"])
+        connection = {"provider_type": "sample"}
+        row = {"model_name": "compatible"}
+        result = self.client.post("/models/test", json={**connection, **row})
+        self.assertTrue(result.json["ok"], result.json)
+        self.save(connection, models=[row])
+        self.assertTrue(self.invoke(self.model()))
+        requests = self.server.requests("/v1/chat/completions")
+        self.assertEqual(len(requests), 2)
+        self.assertTrue(all(payload["stream"] for payload in requests))
+
     def test_account_draft_authorized_directory_manual_inference_and_safe_storage(self):
         data = account_data(draft_id=uuid.uuid4().hex)
         self.assertEqual(self.client.get("/models").status_code, 200)
@@ -194,6 +190,13 @@ class PluginTest(unittest.TestCase):
         self.assertEqual(len(self.server.requests("/session")), 2)
         self.assertFalse(self.client.post("/models/verify", json=data).json["ok"])
 
+    def test_short_secret_does_not_hide_unrelated_model_names(self):
+        response = self.client.post(
+            "/models/fetch", json=account_data(secrets={"password": "a"})
+        )
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertIn("vision-a", response.json["fetched_models"])
+
     def test_unsupported_and_narrowed_capabilities_and_second_manifest(self):
         data = {
             "provider_type": "demo_workspace",
@@ -218,6 +221,10 @@ class PluginTest(unittest.TestCase):
             "catalog_proof": detail["catalog_proof"],
             "capabilities": {"supports_images": True},
         }
+        tampered = {**row, "capabilities": {"supports_images": False}}
+        self.assertEqual(
+            self.save(data, models=[tampered], ok=False)["code"], "invalid_config"
+        )
         for path in ("warmup", "test"):
             result = self.client.post("/models/" + path, json={**data, **row})
             self.assertEqual(result.status_code, 200, result.json)
@@ -326,6 +333,55 @@ class PluginTest(unittest.TestCase):
         self.assertEqual(self.query("SELECT * FROM user_model_providers")[0], row)
         self.assertIn("演示检查通过", self.invoke(self.model()))
         self.assertEqual(self.server.requests("/session")[-1]["password"], PASSWORD)
+
+    def test_web_workers_share_verification_and_cancellation_without_storing_draft_tokens(
+        self,
+    ):
+        first = self.app
+        first.config["WEB_WORKERS"] = 2
+        self.app = create_app(self.root)
+        self.app.testing = True
+        self.client = self.app.test_client()
+        self.app.config["WEB_WORKERS"] = 2
+        data = account_data(draft_id=uuid.uuid4().hex)
+        result = first.test_client().post("/models/verify", json=data)
+        self.assertTrue(result.json["ok"])
+        markers = self.query("SELECT * FROM model_provider_drafts")
+        self.assertEqual(markers[0]["verified"], 1)
+        for secret in (PASSWORD, "private-token-", "alice"):
+            self.assertNotIn(secret, str(markers))
+        changed = {**data, "secrets": {"password": "changed"}}
+        self.assertEqual(
+            self.client.post("/models/fetch", json=changed).json["code"], "canceled"
+        )
+        self.save(data)
+        self.assertEqual(
+            self.query("SELECT auth_status FROM model_credentials")[0]["auth_status"],
+            "verified",
+        )
+        self.assertEqual(
+            first.test_client().post("/models/fetch", json=data).json["code"],
+            "canceled",
+        )
+        slow = account_data(
+            config={"account": "slow", "region": "east"}, draft_id=uuid.uuid4().hex
+        )
+        with ThreadPoolExecutor(1) as pool:
+            pending = pool.submit(first.test_client().post, "/models/fetch", json=slow)
+            try:
+                self.assertTrue(self.server.waiting.wait(5))
+                self.client.post("/models/cancel", json={"draft_id": slow["draft_id"]})
+                self.assertEqual(pending.result(timeout=3).json["code"], "canceled")
+            finally:
+                self.server.release.set()
+
+    def test_draft_timeout_clears_auth_state_and_verification(self):
+        data = account_data(draft_id=uuid.uuid4().hex)
+        self.assertTrue(self.client.post("/models/verify", json=data).json["ok"])
+        with self.app.app_context(), get_db() as db:
+            db.execute("UPDATE model_provider_drafts SET expires_at=0")
+        self.assertEqual(self.client.post("/models/fetch", json=data).status_code, 200)
+        self.assertEqual(len(self.server.requests("/session")), 2)
 
     def test_missing_key_ip_policy_credential_rotation_rebinding_and_owner_migration(
         self,
@@ -498,6 +554,144 @@ class PluginTest(unittest.TestCase):
             },
         )
         self.assertEqual(response.status_code, 302)
+
+    def check_upload(self, route, task_type, check, files):
+        model = self.model()
+        item = self.query("SELECT id FROM check_items WHERE code=?", (check,))[0]
+        previous = len(self.query("SELECT id FROM tasks"))
+        sent = len(self.server.requests("/chat/east"))
+        response = self.client.post(
+            route,
+            data={"model_id": model["id"], "checks": str(item["id"]), **files},
+        )
+        self.assertEqual(response.status_code, 302)
+        tasks = self.query("SELECT * FROM tasks ORDER BY id")
+        self.assertEqual(len(tasks), previous + 1)
+        task = tasks[-1]
+        self.assertEqual(task["task_type"], task_type)
+        self.assertEqual(task["provider_type"], "demo_account")
+        self.assertEqual(task["credential_id"], model["credential_id"])
+        self.assertEqual(
+            json.loads(task["model_capabilities_json"]), model["capabilities"]
+        )
+        self.assertIsNone(task["api_key"])
+        with self.app.app_context(), get_db() as db:
+            db.execute(
+                "UPDATE tasks SET status='running', claim_token='upload' WHERE id=?",
+                (task["id"],),
+            )
+        TaskRunner(self.app).run(task["id"], "upload")
+        report = self.query("SELECT * FROM tasks WHERE id=?", (task["id"],))[0]
+        self.assertEqual(report["status"], "completed", report["error"])
+        for secret in (PASSWORD, "private-token-", "private-response"):
+            self.assertNotIn(secret, str(report))
+            self.assertNotIn(secret, self.client.get(f"/tasks/{task['id']}").text)
+        calls = self.server.requests("/chat/east")[sent:]
+        self.assertTrue(calls)
+        for request in calls:
+            self.assertEqual(request["routing"], ["east"])
+            self.assertEqual(request["model"], model["model_name"])
+            self.assertTrue(request["stream"])
+            content = request["messages"][-1]["content"]
+            if route in ("/images", "/videos"):
+                self.assertTrue(any(part["type"] == "image_url" for part in content))
+            else:
+                self.assertIsInstance(content, str)
+        return report
+
+    def test_uploaded_document_comparisons_and_pdf_use_provider_and_complete(self):
+        from tests.test_routes import _pdf_with_image_bytes
+
+        self.save(
+            models=[
+                {"model_name": "vision-a", "capabilities": {"supports_images": True}}
+            ]
+        )
+        self.check_upload(
+            "/consistency",
+            "consistency_check",
+            "consistency-cross-document",
+            {
+                "master_documents": (io.BytesIO(b"Voltage 9V"), "master.txt"),
+                "related_documents": (io.BytesIO(b"Voltage 12V"), "related.txt"),
+            },
+        )
+        self.check_upload(
+            "/language-consistency",
+            "language_consistency_check",
+            "language-consistency-cross-lingual",
+            {
+                "document_a": (io.BytesIO("安装说明\n电流 10A。".encode()), "zh.txt"),
+                "document_b": (io.BytesIO(b"Installation\nCurrent 10A."), "en.txt"),
+            },
+        )
+        self.check_upload(
+            "/images",
+            "image_check",
+            "image-integrity-clarity",
+            {"document": (_pdf_with_image_bytes(), "diagram.pdf")},
+        )
+        self.assertEqual(len(self.server.requests("/session")), 1)
+
+    @unittest.skipUnless(
+        shutil.which("ffmpeg") and shutil.which("ffprobe"), "需要 FFmpeg"
+    )
+    def test_uploaded_video_extracts_frames_and_streams_via_provider(self):
+        self.save()
+        path = self.root / "sample.mp4"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:size=320x240:rate=5:d=1.2",
+                "-c:v",
+                "mpeg4",
+                "-threads",
+                "1",
+                "-pix_fmt",
+                "yuv420p",
+                "-an",
+                str(path),
+            ],
+            check=True,
+            timeout=60,
+        )
+        report = self.check_upload(
+            "/videos",
+            "video_check",
+            "video-installation-sequence",
+            {"video": (io.BytesIO(path.read_bytes()), "sample.mp4")},
+        )
+        self.assertTrue(json.loads(report["document_meta_json"])["frames"])
+
+    def test_text_only_model_cannot_be_forced_into_visual_submissions(self):
+        self.save(
+            models=[
+                {"model_name": "text-only", "capabilities": {"supports_images": False}}
+            ]
+        )
+        for route, field, filename, code in (
+            ("/images", "document", "image.pdf", "image-integrity-clarity"),
+            ("/videos", "video", "sample.mp4", "video-installation-sequence"),
+        ):
+            check = self.query("SELECT id FROM check_items WHERE code=?", (code,))[0]
+            response = self.client.post(
+                route,
+                data={
+                    "model_id": self.model()["id"],
+                    "checks": str(check["id"]),
+                    field: (io.BytesIO(b"file"), filename),
+                },
+                follow_redirects=True,
+            )
+            self.assertIn("不支持图片", response.text)
+        self.assertEqual(self.query("SELECT * FROM tasks"), [])
+        self.assertEqual(self.server.calls, [])
 
     def test_queued_worker_failure_recovery_retry_and_delete(self):
         self.save()
@@ -691,6 +885,85 @@ class PluginTest(unittest.TestCase):
             self.query("SELECT api_key FROM user_model_providers")[0]["api_key"],
             PASSWORD,
         )
+
+    def test_credentials_embedded_in_urls_are_hidden_and_excluded_from_selection(self):
+        for endpoint in (
+            f"https://alice:{PASSWORD}@example.test/v1",
+            f"https://example.test/v1?access_token={PASSWORD}",
+            f"https://example.test/v1?api%5Fkey={PASSWORD}",
+        ):
+            with self.subTest(endpoint=endpoint):
+                payload = {"provider_type": "openai", "config": {"api_base": endpoint}}
+                self.assertEqual(self.save(payload, ok=False)["code"], "invalid_config")
+                self.assertEqual(
+                    self.client.post("/models/fetch", json=payload).json["code"],
+                    "invalid_config",
+                )
+                with self.app.app_context(), get_db() as db:
+                    with self.assertRaisesRegex(ProviderError, "地址"):
+                        check_snapshot(
+                            {"provider_type": "openai", "api_base": endpoint},
+                            retry=True,
+                        )
+                    provider = db.execute(
+                        """INSERT INTO user_model_providers(owner_subject,name,api_base,created_at,updated_at)
+                        VALUES(?, '需要重新配置的服务', ?, '2026-01-01','2026-01-01')""",
+                        (OWNER, endpoint),
+                    ).lastrowid
+                    db.execute(
+                        """INSERT INTO user_model_configs(provider_id, model_name,created_at,updated_at)
+                        VALUES(?,'model','2026-01-01','2026-01-01')""",
+                        (provider,),
+                    )
+                    self.assertIsNone(_find_enabled_model(f"{provider}:0:model", OWNER))
+                    self.assertEqual(get_enabled_models(OWNER), [])
+        page = self.client.get("/models").text
+        self.assertIn("保密参数", page)
+        self.assertNotIn(PASSWORD, page)
+        self.assertFalse(self.server.calls)
+
+    def test_edit_preserves_known_capability_limits_until_directory_refresh(self):
+        data = account_data()
+        row = {
+            "model_name": "text-only",
+            "capabilities": {
+                "supports_images": False,
+                "reasoning_efforts": [],
+                "disable_thinking": False,
+            },
+        }
+        self.save(data, models=[row])
+        model = self.model()
+        edit = account_data(provider_id=model["provider_id"], secrets={})
+        unsafe = {"model_name": "text-only", "capabilities": {"supports_images": True}}
+        self.save(edit, models=[{**unsafe, "reasoning_effort": "high"}], ok=False)
+        self.assertEqual(
+            self.client.post(
+                "/models/test", json={**edit, **unsafe, "force_disable_thinking": True}
+            ).json["code"],
+            "invalid_config",
+        )
+        self.save(edit, models=[unsafe])
+        self.assertEqual(self.model()["capabilities"], row["capabilities"])
+        self.assertFalse(self.server.calls)
+
+    def test_console_shows_sanitized_load_failure_before_any_record_exists(self):
+        entry = self.root / "extensions/model_providers/demo_account/provider.py"
+        entry.write_text(
+            "raise RuntimeError('private-import-diagnostic')\n", encoding="utf-8"
+        )
+        with self.assertLogs("app.models.providers.registry", "WARNING") as logs:
+            self.restart()
+        self.assertNotIn("demo_account", self.client.get("/models").text)
+        with self.client.session_transaction() as session:
+            session["admin_logged_in"] = True
+        page = self.client.get(f"{self.app.config['ADMIN_URL']}/models")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("demo_account", page.text)
+        self.assertIn("扩展初始化失败", page.text)
+        self.assertIn("demo_workspace", page.text)
+        self.assertNotIn("private-import-diagnostic", page.text + str(logs.output))
+        self.assertFalse(self.server.calls)
 
     def test_unavailable_version_disabled_and_reinstalled_keep_original_config(self):
         self.save()

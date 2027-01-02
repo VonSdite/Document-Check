@@ -48,7 +48,13 @@ export function readTaskComposer(root: HTMLElement): TaskComposerProps {
     Array.from(select.options).map((option) => ({
       value: option.value,
       label: option.dataset.modelLabel || option.textContent?.trim() || '',
-      badge: option.dataset.thinkingDisabled === 'true' ? '关闭思考' : undefined,
+      badge:
+        [
+          option.dataset.thinkingDisabled === 'true' && '关闭思考',
+          option.dataset.textOnly === 'true' && '仅文本',
+        ]
+          .filter(Boolean)
+          .join(' · ') || undefined,
     }))
   return {
     modelsUrl: root.dataset.modelsUrl || '',

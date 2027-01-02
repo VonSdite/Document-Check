@@ -101,9 +101,12 @@ def register_models_routes(app):
             )
             return {"fetched_models": models, "fetched_count": len(models)}
         details = call.probe("fetch_models")
-        if not call.provider.supports("manual_models"):
+        if call.ctx.provider_type != "openai":
             for detail in details:
-                detail["catalog_proof"] = draft.proof(detail["id"])
+                capabilities = {
+                    key: value for key, value in detail.items() if key != "id"
+                }
+                detail["catalog_proof"] = draft.proof(detail["id"], capabilities)
         return {
             "fetched_models": [entry["id"] for entry in details],
             "fetched_count": len(details),
@@ -123,9 +126,9 @@ def register_models_routes(app):
         try:
             message = draft.call.probe("verify_account")
         except ProviderError:
-            draft.call.cache.state.verified = False
+            draft.call.cache.state.record(False)
             raise
-        draft.call.cache.state.verified = True
+        draft.call.cache.state.record(True)
         return {"ok": True, "message": message}
 
     @app.post("/models/warmup")
@@ -219,6 +222,7 @@ def _model_management_response(identity: UserIdentity, redirect_endpoint: str):
         return redirect(url_for(redirect_endpoint))
 
     providers = _load_user_model_providers(identity.subject)
+    registry = registry_for()
     models_by_provider = {
         provider["id"]: sorted(
             [dict(model, enabled=True) for model in provider["models"]],
@@ -229,7 +233,8 @@ def _model_management_response(identity: UserIdentity, redirect_endpoint: str):
     return render_template(
         "user_models.html",
         providers=providers,
-        provider_types=registry_for().public(),
+        provider_types=registry.public(),
+        load_failures=registry.failures if redirect_endpoint == "admin_models" else {},
         credential_notice=persistence_issue(identity.subject),
         models_by_provider=models_by_provider,
         model_connect_timeout=MODEL_CONNECT_TIMEOUT,

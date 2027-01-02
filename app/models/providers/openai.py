@@ -2,11 +2,7 @@
 
 from dataclasses import replace
 
-from app.models.discovery import (
-    _build_model_endpoint_candidates,
-    _extract_models_from_payload,
-)
-from app.models.endpoints import normalize_chat_completions_endpoint
+from app.models.endpoints import check_endpoint, normalize_chat_completions_endpoint
 from app.models.providers.contracts import (
     BaseProvider,
     ErrorCode,
@@ -38,9 +34,9 @@ def openai_headers(api_key: str) -> dict:
 class OpenAIProvider(BaseProvider):
     def validate_config(self, ctx: ProviderContext) -> dict:
         try:
-            return {
-                "api_base": normalize_chat_completions_endpoint(ctx.config["api_base"])
-            }
+            endpoint = normalize_chat_completions_endpoint(ctx.config["api_base"])
+            check_endpoint(endpoint, sensitive=bool(ctx.secret("api_key")), public=True)
+            return {"api_base": endpoint}
         except ValueError as exc:
             raise ProviderError(ErrorCode.CONFIG, str(exc), field="api_base") from None
 
@@ -56,6 +52,11 @@ class OpenAIProvider(BaseProvider):
         )
 
     def fetch_models(self, ctx: ProviderContext) -> list[ModelInfo]:
+        from app.models.discovery import (
+            _build_model_endpoint_candidates,
+            _extract_models_from_payload,
+        )
+
         headers = {
             "Accept": "application/json",
             **openai_headers(ctx.secret("api_key")),

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -12,7 +12,12 @@ test.beforeEach(async ({ page }) => {
 test('各业务页面加载对应组件，管理入口遵循当前权限', async ({ page }) => {
   await page.goto('/__frontend__/admin')
   await expect(page.locator('.app-sidebar')).toBeVisible()
-  await expect(page.locator('.app-brand small')).toHaveText(/^v\d+\.\d+\.\d+$/)
+  const project = (await readFile('../pyproject.toml', 'utf8'))
+    .split('[project]')[1]
+    .split('\n[')[0]
+  const version = project.match(/^version\s*=\s*"(\d+\.\d+\.\d+)"/m)?.[1]
+  expect(version).toBeTruthy()
+  await expect(page.locator('.app-brand small')).toHaveText(`v${version}`)
   await expect(page.locator('.app-nav a[title="用户权限设置"]')).toBeVisible()
   await page.goto('/__frontend__/user')
   await expect(page.locator('.app-nav')).toBeVisible()

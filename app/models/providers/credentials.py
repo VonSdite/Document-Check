@@ -11,6 +11,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from flask import current_app
 
+from app.models.endpoints import check_endpoint
 from app.models.providers.contracts import ErrorCode, ProviderError
 from app.persistence.connection import get_db, now_text
 
@@ -217,6 +218,10 @@ def protect_existing_keys():
         for row in rows:
             owner = row["owner_subject"]
             if persistence_issue(owner):
+                continue
+            try:
+                check_endpoint(row["api_base"], sensitive=False, public=True)
+            except ProviderError:
                 continue
             binding_id = save_credentials(
                 db,

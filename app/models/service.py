@@ -2,6 +2,7 @@
 
 import json
 
+from app.models.endpoints import check_endpoint
 from app.models.payloads import normalize_reasoning_effort
 from app.models.providers.auth import drafts
 from app.models.providers.contracts import ErrorCode, ProviderError
@@ -116,6 +117,11 @@ def _issue(row) -> str:
     reason = registry_for().reason(row["provider_type"], row["config_version"])
     if reason:
         return reason
+    if row["api_base"]:
+        try:
+            check_endpoint(row["api_base"], sensitive=False, public=True)
+        except ProviderError:
+            return "连接地址格式无效或包含保密参数，请在保密字段中单独配置凭据"
     if (
         row["credential_id"]
         and not row["binding_id"]
@@ -153,7 +159,7 @@ def _provider_from_row(row, models: list[dict]) -> dict:
         or (["api_key"] if row["api_key"] else []),
         "auth_status": row["auth_status"],
         "auth_updated_at": row["auth_updated_at"],
-        "api_base": row["api_base"],
+        "api_base": "" if issue else row["api_base"],
         "request_timeout": row["request_timeout"],
         "max_input_chars": row["max_input_chars"],
         "is_active": bool(row["is_active"]),
@@ -252,10 +258,10 @@ def _save_user_model_provider(
                 ),
             )
         _replace_user_model_configs(saved_id, models, now)
-    if row:
-        drafts().cancel_provider(owner_subject, saved_id)
-    elif data.get("draft_id"):
-        drafts().cancel(owner_subject, ctx.draft_id)
+        if row:
+            drafts().cancel_provider(owner_subject, saved_id)
+        elif data.get("draft_id"):
+            drafts().cancel(owner_subject, ctx.draft_id)
     return True
 
 
@@ -291,13 +297,13 @@ def _delete_user_model_provider(owner_subject: str, provider_id) -> bool:
             "DELETE FROM user_model_providers WHERE id = ? AND owner_subject = ? RETURNING id",
             (provider_id, owner_subject),
         ).fetchone()
-    if deleted:
-        drafts().cancel_provider(owner_subject, deleted["id"])
+        if deleted:
+            drafts().cancel_provider(owner_subject, deleted["id"])
     return deleted is not None
 
 
 _MODEL_FIELDS = """
-    p.id AS provider_id, p.name AS provider_name, p.provider_type, p.config_version, p.credential_id,
+    p.id AS provider_id, p.name AS provider_name, p.api_base, p.provider_type, p.config_version, p.credential_id,
     b.id AS binding_id, b.secret_names_json, c.model_name, c.capabilities_json,
     c.force_disable_thinking, c.reasoning_effort
 """
@@ -340,7 +346,7 @@ def _find_enabled_model(model_id: str, owner_subject: str) -> dict | None:
     row = (
         get_db()
         .execute(
-            f"""SELECT {_MODEL_FIELDS}, p.api_base, p.provider_config_json, p.request_timeout, p.max_input_chars
+            f"""SELECT {_MODEL_FIELDS}, p.provider_config_json, p.request_timeout, p.max_input_chars
         {_ENABLED_MODELS} AND p.id=? AND c.model_name=?
         AND (? IS NULL OR c.force_disable_thinking=?)
         ORDER BY c.sort_order, c.id LIMIT 1""",

@@ -186,6 +186,17 @@ def init_db():
         );
         CREATE INDEX IF NOT EXISTS idx_model_credentials_owner ON model_credentials(owner_subject);
 
+        CREATE TABLE IF NOT EXISTS model_provider_drafts (
+            owner_subject TEXT NOT NULL,
+            draft_id TEXT NOT NULL,
+            provider_id INTEGER,
+            fingerprint TEXT NOT NULL,
+            expires_at REAL NOT NULL,
+            verified INTEGER,
+            PRIMARY KEY (owner_subject, draft_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_model_provider_drafts_expiry ON model_provider_drafts(expires_at);
+
         CREATE TABLE IF NOT EXISTS ip_usernames (
             ip TEXT PRIMARY KEY,
             username TEXT NOT NULL,

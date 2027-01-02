@@ -13,6 +13,12 @@
   ],
   [
     "index",
+    "idx_model_provider_drafts_expiry",
+    "model_provider_drafts",
+    "CREATE INDEX idx_model_provider_drafts_expiry ON model_provider_drafts(expires_at)"
+  ],
+  [
+    "index",
     "idx_profile_items_item",
     "check_profile_items",
     "CREATE INDEX idx_profile_items_item ON check_profile_items(check_item_id)"
@@ -220,6 +226,12 @@
     "model_credentials",
     "model_credentials",
     "CREATE TABLE model_credentials (\n            id TEXT PRIMARY KEY,\n            provider_id INTEGER NOT NULL UNIQUE REFERENCES user_model_providers(id) ON DELETE CASCADE,\n            provider_type TEXT NOT NULL,\n            owner_subject TEXT NOT NULL,\n            version INTEGER NOT NULL,\n            secret_names_json TEXT NOT NULL,\n            ciphertext BLOB,\n            cache BLOB,\n            auth_generation TEXT,\n            auth_expires_at REAL,\n            auth_status TEXT,\n            auth_updated_at TEXT\n        )"
+  ],
+  [
+    "table",
+    "model_provider_drafts",
+    "model_provider_drafts",
+    "CREATE TABLE model_provider_drafts (\n            owner_subject TEXT NOT NULL,\n            draft_id TEXT NOT NULL,\n            provider_id INTEGER,\n            fingerprint TEXT NOT NULL,\n            expires_at REAL NOT NULL,\n            verified INTEGER,\n            PRIMARY KEY (owner_subject, draft_id)\n        )"
   ],
   [
     "table",

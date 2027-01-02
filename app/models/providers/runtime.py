@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import replace
 from types import MappingProxyType
 
+from app.models.endpoints import check_endpoint
 from app.models.errors import LLMRequestCanceled, raise_if_request_canceled
 from app.models.providers.auth import AuthState, ScopedCache
 from app.models.providers.contracts import (
@@ -17,7 +18,7 @@ from app.models.providers.contracts import (
     ProviderError,
 )
 from app.models.providers.credentials import Binding, stored_credentials
-from app.models.providers.http import ProviderHttp, check_endpoint
+from app.models.providers.http import ProviderHttp
 from app.models.providers.manifest import model_details
 from app.models.providers.registry import RegisteredProvider, registry_for
 
@@ -64,7 +65,11 @@ class ProviderCall:
             state or AuthState(), binding, timeout, cancel_event, check_canceled
         )
         self.http = ProviderHttp(
-            network, timeout, cancel_event, check_canceled, sensitive=bool(secrets)
+            network,
+            timeout,
+            cancel_event,
+            check_canceled,
+            sensitive=bool(secrets) or action == "verify_account",
         )
         self.http.classify = self.classify
         self.http.enabled = action != "save"
@@ -102,13 +107,20 @@ class ProviderCall:
                 event,
             )
 
-    def _safe(self, text):
+    def _safe(self, text, *, model_metadata=False):
         if not isinstance(text, str) or re.search(
             r"[\r\n\x00]|bearer\s|authorization\s*[:=]", text, re.I
         ):
             return False
-        for secret in _strings((self.secrets, self.cache.state.values)):
-            if secret in text:
+        public = set(self.ctx.config.values())
+        cached = (s for s in _strings(self.cache.state.values) if s not in public)
+        for secret in (*self.secrets.values(), *cached):
+            # 模型名可能包含与短密码相同的单个字符。
+            if (
+                secret == text
+                or (not model_metadata or len(secret) >= 4)
+                and secret in text
+            ):
                 return False
         return True
 
@@ -181,18 +193,25 @@ class ProviderCall:
             raise ProviderError(
                 ErrorCode.CONFIG, "本地校验使用公开配置，认证地址可在首次请求时解析。"
             )
+        self.http.sensitive = True
         previous = self.cache.state.generation
         try:
             result = self.cache.ensure(lambda: self.invoke("refresh_auth"), force=force)
         except ProviderError as error:
-            if self.binding and error.authentication_failed:
-                self.binding.record_auth(False)
+            if error.authentication_failed:
+                if self.binding:
+                    self.binding.record_auth(False)
+                else:
+                    self.cache.state.record(False)
             # 认证请求自身失败时直接停止。
             error.refresh = False
             error.retryable = False
             raise
-        if self.binding and self.cache.state.generation != previous:
-            self.binding.record_auth(True)
+        if self.cache.state.generation != previous:
+            if self.binding:
+                self.binding.record_auth(True)
+            else:
+                self.cache.state.record(True)
         return result
 
     def refresh_once(self, error):
@@ -214,6 +233,8 @@ class ProviderCall:
         return True
 
     def classify(self, error):
+        if error.status_code == 403:
+            return ProviderError(ErrorCode.FORBIDDEN, status_code=403)
         if not callable(getattr(self.provider.implementation, "classify_error", None)):
             return None
         result = self.invoke("classify_error", error)
@@ -221,8 +242,13 @@ class ProviderCall:
             return None
         if not isinstance(result, ProviderError):
             raise ProviderError(ErrorCode.PROTOCOL)
-        if error.status_code == 403:
-            return ProviderError(ErrorCode.FORBIDDEN, status_code=403)
+        if error.message and error.message in str(result):
+            return ProviderError(
+                result.code,
+                refresh=result.refresh,
+                retryable=result.retryable,
+                status_code=error.status_code,
+            )
         return self._public_error(result)
 
     def prepare(self, body, attempt):
@@ -252,7 +278,7 @@ class ProviderCall:
         return result
 
     def sensitive(self, request):
-        return bool(self.secrets) or any(
+        return self.http.sensitive or any(
             k.lower() not in {"content-type", "user-agent", "accept"}
             for k in request.headers
         )
@@ -269,8 +295,12 @@ class ProviderCall:
                     entries = {}
                     for model in models:
                         detail = model_details(model)
+                        if not self.provider.supports("reasoning_effort"):
+                            detail.pop("reasoning_efforts", None)
+                        if not self.provider.supports("disable_thinking"):
+                            detail.pop("disable_thinking", None)
                         if not all(
-                            self._safe(detail.get(k, ""))
+                            self._safe(detail.get(k, ""), model_metadata=True)
                             for k in ("id", "display_name")
                         ):
                             raise ProviderError(ErrorCode.PROTOCOL)

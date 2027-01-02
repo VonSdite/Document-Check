@@ -443,7 +443,7 @@ class DocumentRoundExecutionTest(unittest.TestCase):
     def test_single_round_length_stop_restores_partial_after_automatic_retries(self):
         task_id = self.create_task(rounds=1)
         get_db().execute(
-            "UPDATE tasks SET api_base='http://example.test/v1/chat/completions' WHERE id=?",
+            "UPDATE tasks SET api_base='https://example.test/v1/chat/completions' WHERE id=?",
             (task_id,),
         )
         get_db().commit()
@@ -492,7 +492,7 @@ class DocumentRoundExecutionTest(unittest.TestCase):
                 task_id = self.create_task(rounds=planned)
                 get_db().execute(
                     "UPDATE tasks SET api_base=? WHERE id=?",
-                    ("http://example.test/v1/chat/completions", task_id),
+                    ("https://example.test/v1/chat/completions", task_id),
                 )
                 get_db().commit()
                 response = FakeResponse(
@@ -513,9 +513,11 @@ class DocumentRoundExecutionTest(unittest.TestCase):
                 wait.assert_not_called()
                 result = json.loads(task["result_json"])[0]
                 self.assertIn("401", result["error"])
-                self.assertIn("invalid API key", result["error"])
+                self.assertNotIn("invalid API key", result["error"])
+                self.assertIn("凭据", result["error"])
                 self.assertIn("401", task["error"])
-                self.assertIn("invalid API key", task["error"])
+                self.assertNotIn("invalid API key", task["error"])
+                self.assertIn("凭据", task["error"])
                 if planned > 1:
                     self.assertEqual(
                         result["round_summary"],
@@ -524,7 +526,7 @@ class DocumentRoundExecutionTest(unittest.TestCase):
                     self.assertIn("401", result["round_results"][0]["error"])
                     self.assertTrue(result["round_results"][0]["authentication_failed"])
                     self.assertIn("模型鉴权失败", result["error"])
-                    self.assertIn("更新 API Key 或检查访问权限", result["error"])
+                    self.assertIn("更新凭据或检查访问权限", result["error"])
 
     def test_authentication_error_without_http_status_shows_action_and_cause(self):
         task_id = self.create_task()
@@ -538,7 +540,7 @@ class DocumentRoundExecutionTest(unittest.TestCase):
         self.assertEqual(task["status"], "failed")
         result = json.loads(task["result_json"])[0]
         self.assertIn("模型鉴权失败", result["error"])
-        self.assertIn("更新 API Key 或检查访问权限", result["error"])
+        self.assertIn("更新凭据或检查访问权限", result["error"])
         self.assertIn("第 1 轮：API KEY已过期", result["error"])
         self.assertIn("API KEY已过期", task["error"])
 
@@ -560,7 +562,7 @@ class DocumentRoundExecutionTest(unittest.TestCase):
         self.assertEqual(result["round_results"][1]["error"], "API KEY已过期")
         self.assertIn("已保留 1 轮成功结果", result["error"])
         self.assertIn("第 2 轮：API KEY已过期", result["error"])
-        self.assertIn("更新 API Key 或检查访问权限", result["error"])
+        self.assertIn("更新凭据或检查访问权限", result["error"])
         self.assertIn("API KEY已过期", task["error"])
 
         self.retry(task_id)
@@ -784,7 +786,7 @@ class DocumentRoundExecutionTest(unittest.TestCase):
         server_thread = Thread(target=server.serve_forever, daemon=True)
         server_thread.start()
         get_db().execute(
-            "UPDATE tasks SET api_base=?, request_timeout=6 WHERE id=?",
+            "UPDATE tasks SET api_base=?, api_key=NULL, request_timeout=6 WHERE id=?",
             (f"http://127.0.0.1:{server.server_port}/v1/chat/completions", task_id),
         )
         get_db().commit()

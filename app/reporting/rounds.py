@@ -923,7 +923,9 @@ def prepare_round_error(result: dict) -> None:
         reasons.setdefault(reason, []).append(str(entry["round"]))
         authentication_failed |= bool(entry.get("authentication_failed"))
     if authentication_failed:
-        retry_hint = "模型鉴权失败，请在“模型管理”中更新 API Key 或检查访问权限后重试未完成轮次。"
+        retry_hint = (
+            "模型鉴权失败，请在“模型管理”中更新凭据或检查访问权限后重试未完成轮次。"
+        )
     details = "；".join(
         f"第 {'、'.join(numbers)} 轮：{reason}" for reason, numbers in reasons.items()
     )

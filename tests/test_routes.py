@@ -352,7 +352,7 @@ class AdminSettingsRouteTest(unittest.TestCase):
                         self.assertIsNone(error_box.find_parent("details"))
                         self.assertIsNone(error_box.select_one("script"))
                         if not saved_generic_error:
-                            self.assertIn("更新 API Key 或检查访问权限", message)
+                            self.assertIn("更新凭据或检查访问权限", message)
                         self.assertIn("电压单位不一致", soup.get_text())
             with self.app.app_context():
                 self.assertEqual(

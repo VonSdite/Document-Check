@@ -154,26 +154,26 @@
 }
 
 .model-editor-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   background: var(--surface);
   color: var(--muted);
   font-size: 12px;
   text-align: left;
 }
 
-.model-editor-table th:nth-child(2),
-.model-editor-table td:nth-child(2) {
+.model-editor-table .model-effort {
   width: 132px;
   text-align: center;
 }
 
-.model-editor-table th:nth-child(3),
-.model-editor-table td:nth-child(3) {
+.model-editor-table .model-thinking {
   width: 135px;
   text-align: center;
 }
 
-.model-editor-table th:nth-child(4),
-.model-editor-table td:nth-child(4) {
+.model-editor-table .model-actions {
   width: 146px;
   padding-left: 6px;
 }
@@ -223,7 +223,7 @@
   padding: 20px;
   min-width: 0;
 }
-.provider-modal-form .form-grid > :nth-child(3) {
+.provider-modal-form .form-grid .provider-field-wide {
   grid-column: 1 / -1;
 }
 .provider-modal-form .form-grid > * {
@@ -241,4 +241,53 @@
 .model-editor-table .ui-checkbox-label {
   justify-content: center;
   white-space: nowrap;
+}
+
+.provider-connection {
+  align-items: start;
+}
+.provider-field .ui-checkbox-label {
+  min-height: var(--control);
+  margin-top: var(--space-5);
+}
+.provider-field-wide .ui-checkbox-label {
+  margin-top: 0;
+}
+.provider-connection .provider-field {
+  overflow-wrap: anywhere;
+}
+.provider-required,
+.provider-unavailable,
+.provider-save-error {
+  color: var(--danger);
+}
+.provider-notice,
+.provider-save-error {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  background: var(--danger-surface);
+  border-radius: var(--radius-control);
+  overflow-wrap: anywhere;
+}
+.provider-notice {
+  color: var(--warning);
+  background: var(--warning-surface);
+}
+.model-editor-table .model-actions.with-warmup {
+  width: 206px;
+}
+.model-editor-table .model-actions {
+  text-align: right;
+}
+.model-capabilities {
+  display: block;
+  font-weight: var(--weight-option);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  margin-top: var(--space-1);
+  overflow-wrap: anywhere;
+}
+.model-editor > .ui-model-result {
+  margin: 0;
 }

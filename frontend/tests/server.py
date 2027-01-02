@@ -1,7 +1,9 @@
 """为前端浏览器验证提供隔离的示例工作区。"""
 
 import atexit
+import base64
 import io
+import os
 import sys
 import zipfile
 from pathlib import Path
@@ -13,12 +15,15 @@ sys.path.insert(0, str(ROOT))
 
 from app.contracts.task_types import DOCUMENT_TASK_TYPE, TASK_TYPE_LABELS  # noqa: E402
 from app.identity.models import UserIdentity  # noqa: E402
+from app.models.providers.registry import Registry  # noqa: E402
 from app.persistence.connection import get_db  # noqa: E402
 from app.persistence.permissions import (  # noqa: E402
     register_subject,
     replace_subject_permissions,
 )
 from app.persistence.settings import set_ip_username  # noqa: E402
+from tests.fixtures.provider_demo import TYPES, copy_demo  # noqa: E402
+from tests.fixtures.provider_server import demo_server  # noqa: E402
 from tests.test_image_review import create_image_review_task  # noqa: E402
 from tests.test_routes import AdminSettingsRouteTest  # noqa: E402
 from tests.test_source_review import create_source_review_task  # noqa: E402
@@ -28,6 +33,11 @@ def main():
     fixture = AdminSettingsRouteTest()
     fixture.setUp()
     fixture.app.config["TEMPLATES_AUTO_RELOAD"] = True
+    fixture.app.config.update(
+        MODEL_CREDENTIAL_KEY=base64.urlsafe_b64encode(os.urandom(32)).decode(),
+        ALLOW_IP_CREDENTIALS=True,
+        NETWORK={"proxy_mode": "system", "proxy": "", "ssl_verify": True},
+    )
     fixture.app.jinja_env.auto_reload = True
     atexit.register(fixture.tearDown)
     fixture._configure_provider(api_key="example-frontend-key")
@@ -255,7 +265,18 @@ def main():
         session.clear()
         return redirect("/")
 
-    fixture.app.run(host="127.0.0.1", port=8768, debug=False, use_reloader=False)
+    root = fixture.app.config["ROOT_DIR"]
+    for kind in TYPES:
+        copy_demo(root, kind)
+
+    @fixture.app.route("/__frontend__/providers", methods=["POST", "DELETE"])
+    def providers():
+        enabled = TYPES if request.method == "POST" else []
+        fixture.app.extensions["model_providers"] = Registry(root, enabled)
+        return {"ok": True}
+
+    with demo_server(root / "https"):
+        fixture.app.run(host="127.0.0.1", port=8768, debug=False, use_reloader=False)
 
 
 if __name__ == "__main__":

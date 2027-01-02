@@ -1,4 +1,6 @@
+import base64
 import json
+import os
 import threading
 import time
 import unittest
@@ -7,9 +9,13 @@ from unittest.mock import patch
 
 from app.documents.skill_packages import load_skill_package
 from app.models.client import LLMError
+from app.models.providers.registry import Registry
+from app.models.service import get_enabled_models
 from app.persistence.connection import get_db
 from app.tasks.rule_analysis import parse_report
 from tests import test_routes as fixtures
+from tests.fixtures.provider_demo import PASSWORD, account_data, copy_demo, save_form
+from tests.fixtures.provider_server import demo_server
 from tests.test_skill_packages import upload
 
 
@@ -91,6 +97,40 @@ class RuleAnalysisTest(unittest.TestCase):
                     (json.dumps([item]), self.task),
                 )
         return skill
+
+    def test_extension_analysis_uses_current_owner_binding_and_safe_history(self):
+        root = self.app.config["ROOT_DIR"]
+        server = self.enterContext(demo_server(root / "tls"))
+        copy_demo(root, "demo_account")
+        self.app.extensions["model_providers"] = Registry(root, ["demo_account"])
+        self.app.config.update(
+            MODEL_CREDENTIAL_KEY=base64.urlsafe_b64encode(os.urandom(32)).decode(),
+            ALLOW_IP_CREDENTIALS=True,
+            NETWORK={"proxy_mode": "system", "ssl_verify": True},
+        )
+        response = self.client.post(
+            "/admin/models",
+            data=save_form(account_data()),
+            headers={"Accept": "application/json"},
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        with self.app.app_context():
+            self.model = next(
+                option["id"]
+                for option in get_enabled_models("ip:127.0.0.1")
+                if option["model_name"] == "manual-model"
+            )
+        report = {"summary": "规则分析完成", "changes": []}
+        server.responses["manual-model"] = json.dumps(report)
+        detail = self.wait(self.start(self.preview()))
+        self.assertEqual(detail["status"], "completed", detail)
+        self.assertEqual(detail["report"]["summary"], report["summary"])
+        self.assertEqual(len(server.requests("/session")), 1)
+        sent = server.requests("/chat/east")[0]
+        self.assertEqual(sent["routing"], ["east"])
+        self.assertTrue(sent["stream"])
+        for secret in (PASSWORD, "private-token-", "private-response"):
+            self.assertNotIn(secret, str(detail))
 
     def test_skill_uses_actual_files_and_only_selected_review_text(self):
         skill = self.skill()

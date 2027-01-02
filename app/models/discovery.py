@@ -3,7 +3,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from app.models.providers.http import check_endpoint
+from app.models.endpoints import check_endpoint
 from app.models.timeouts import model_request_timeout
 from app.transport.http import configure_session, watch_transfer
 

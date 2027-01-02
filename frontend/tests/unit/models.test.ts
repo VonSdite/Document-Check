@@ -5,7 +5,14 @@ import { normalizeChatCompletionsEndpoint } from '@/features/models/provider'
 import { mergeFetched, normalizeModels } from '@/features/models/configuration'
 import { modelsApi } from '@/api/models'
 
-vi.mock('@/api/models', () => ({ modelsApi: { discover: vi.fn(), test: vi.fn() } }))
+vi.mock('@/api/models', () => ({
+  modelsApi: {
+    discover: vi.fn(),
+    test: vi.fn(),
+    verify: vi.fn(),
+    cancel: vi.fn().mockResolvedValue({}),
+  },
+}))
 HTMLDialogElement.prototype.showModal = function () {
   this.open = true
 }
@@ -65,25 +72,107 @@ describe('模型配置', () => {
     ])
     expect(result[1].reasoning_effort).toBe('high')
   })
-  function editor() {
+  it('扩展按 ID 增量加入，保留未勾选项、手动项与思考设置', () => {
+    const current = normalizeModels([
+      { model_name: 'a', reasoning_effort: 'high' },
+      { model_name: 'a', force_disable_thinking: true },
+      { model_name: 'manual' },
+    ])
+    const merged = mergeFetched(current, ['a', 'new'], ['new'], true)
+    expect(merged.slice(0, 3)).toEqual(current)
+    expect(merged[3].model_name).toBe('new')
+  })
+  function editor(extraType = false) {
     const form = document.createElement('form')
     form.className = 'provider-modal-form'
     form.dataset.fetchModelsUrl = '/models/fetch'
     form.dataset.testModelUrl = '/models/test'
-    form.innerHTML =
-      '<input name="api_base" value="https://example.test"><input name="api_key" value="example-key"><input name="request_timeout" value="600"><div id="editor"></div>'
+    form.dataset.verifyUrl = '/models/verify'
+    form.dataset.cancelUrl = '/models/cancel'
+    form.innerHTML = '<div id="editor"></div>'
     document.body.append(form)
     const wrapper = mount(ModelEditor, {
       attachTo: form.querySelector('#editor')!,
       props: {
         form,
+        types: [
+          {
+            id: 'openai',
+            name: 'OpenAI 兼容',
+            fields: [
+              { name: 'api_base', label: 'API 地址', type: 'text', required: true },
+              { name: 'api_key', label: 'API Key', type: 'secret' },
+            ],
+            capabilities: {
+              fetch_models: true,
+              manual_models: true,
+              test_model: true,
+              reasoning_effort: true,
+              disable_thinking: true,
+            },
+          },
+          ...(extraType
+            ? [
+                {
+                  id: 'sample',
+                  name: '测试账号',
+                  fields: [{ name: 'password', label: '密码', type: 'secret' as const }],
+                  capabilities: { verify_account: true, manual_models: true },
+                },
+              ]
+            : []),
+        ],
+        settings: { config: { api_base: 'https://example.test' } },
         initial: [
           { model_name: 'model-a', reasoning_effort: 'high', force_disable_thinking: false },
         ],
       },
     })
+    form.querySelector<HTMLInputElement>('[name=api_key]')!.value = 'example-key'
     return { form, wrapper }
   }
+  it('切换类型清除密码并撤销旧草稿，迟到的验证结果直接丢弃', async () => {
+    const pending = Promise.withResolvers<{ ok: boolean; message: string }>()
+    vi.mocked(modelsApi.verify).mockReturnValueOnce(pending.promise)
+    const { wrapper } = editor(true)
+    const type = wrapper.get('[name=provider_type]')
+    await type.setValue('sample')
+    await wrapper.get('[name=field_password]').setValue('test-only')
+    await wrapper
+      .findAll('button')
+      .find((node) => node.text() === '验证账号')!
+      .trigger('click')
+    const [, body, signal] = vi.mocked(modelsApi.verify).mock.calls[0]
+    expect(body.secrets).toEqual({ password: 'test-only' })
+    await type.setValue('openai')
+    expect(signal?.aborted).toBe(true)
+    expect(modelsApi.cancel).toHaveBeenCalledWith('/models/cancel', body.draft_id)
+    expect((wrapper.get('[name=api_key]').element as HTMLInputElement).value).toBe('')
+    pending.resolve({ ok: true, message: '旧账号通过' })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('旧账号通过')
+    wrapper.unmount()
+  })
+  it('目录收窄思考选项后允许用户将原设置改为不设置', async () => {
+    vi.mocked(modelsApi.discover).mockResolvedValueOnce({
+      fetched_models: ['model-a'],
+      model_details: [{ id: 'model-a', reasoning_efforts: [] }],
+    })
+    const { wrapper } = editor()
+    await wrapper.get('[data-fetch-models]').trigger('click')
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((node) => node.text() === '加入当前清单')!
+      .trigger('click')
+    const select = wrapper.get('[data-model-reasoning-effort]')
+    expect(select.text()).toContain('high（不支持）')
+    expect(select.attributes('disabled')).toBeUndefined()
+    await select.setValue('')
+    expect(select.attributes('disabled')).toBeDefined()
+    expect(select.text()).not.toContain('high')
+    wrapper.unmount()
+  })
   it('旧的拉取结束时保留新请求的加载状态', async () => {
     const old = Promise.withResolvers<{ fetched_models: string[] }>()
     const next = Promise.withResolvers<{ fetched_models: string[] }>()
@@ -161,7 +250,7 @@ describe('模型配置', () => {
       '/models/fetch',
       expect.objectContaining({
         api_base: 'https://example.test/v1/chat/completions',
-        api_key: 'example-key',
+        secrets: { api_key: 'example-key' },
       }),
       expect.any(AbortSignal),
     )

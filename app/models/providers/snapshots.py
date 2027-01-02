@@ -1,7 +1,7 @@
 """执行时按任务原主体、类型与绑定读取当前凭据。"""
 
 from app.contracts.records import json_object, row_value
-from app.models.endpoints import normalize_chat_completions_endpoint
+from app.models.endpoints import check_endpoint, normalize_chat_completions_endpoint
 from app.models.providers.contracts import ErrorCode, ProviderError
 from app.models.providers.credentials import stored_credentials
 from app.models.providers.registry import registry_for
@@ -21,6 +21,8 @@ def check_snapshot(row, *, retry=False):
     kind = row_value(row, "provider_type", "openai")
     version = row_value(row, "config_version", 1)
     registry_for().get(kind, version)
+    if kind == "openai" and row_value(row, "api_base"):
+        check_endpoint(row["api_base"], sensitive=False, public=True)
     binding = row_value(row, "credential_id")
     if binding:
         stored_credentials(row["owner_subject"], row["provider_id"], kind, binding)
