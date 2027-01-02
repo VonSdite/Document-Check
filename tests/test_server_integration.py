@@ -156,7 +156,17 @@ class ServerIntegrationTest(unittest.TestCase):
                     check_id, model_id = self._seed_local_check(root)
                     if lose_scheduler:
                         state_path = root / "instance/task-supervisor.json"
-                        original = json.loads(state_path.read_text(encoding="utf-8"))
+
+                        def read_scheduler():
+                            try:
+                                return json.loads(
+                                    state_path.read_text(encoding="utf-8")
+                                )
+                            except (FileNotFoundError, PermissionError):
+                                # Windows 原子替换心跳文件时短暂拒绝读句柄。
+                                return None
+
+                        original = self._wait_until(read_scheduler, timeout=10)
                         scheduler = psutil.Process(original["pid"])
                         self.assertEqual(scheduler.ppid(), process.pid)
                         scheduler.kill()
@@ -173,9 +183,9 @@ class ServerIntegrationTest(unittest.TestCase):
                     if lose_scheduler:
 
                         def replaced():
-                            if not state_path.is_file():
+                            state = read_scheduler()
+                            if state is None:
                                 return False
-                            state = json.loads(state_path.read_text(encoding="utf-8"))
                             return (
                                 state["pid"] != original["pid"]
                                 and state["status"] == "running"

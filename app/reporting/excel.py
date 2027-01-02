@@ -3,7 +3,7 @@ import logging
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE, Cell
-from openpyxl.styles import Alignment
+from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
@@ -18,9 +18,6 @@ from app.contracts.task_types import (
 from app.reporting.constants import (
     REPORT_ACCEPTANCE_LABEL,
     REPORT_ACCEPTANCE_STATUSES,
-    REPORT_EXPORT_EDITABLE_FILL,
-    REPORT_EXPORT_HEADER_FILL,
-    REPORT_EXPORT_HEADER_FONT,
     REPORT_EXPORT_ITEM_ID_HEADER,
     REPORT_EXPORT_RESULT_CODE_HEADER,
     REPORT_EXPORT_SHEET_NAME,
@@ -52,6 +49,10 @@ from app.reporting.service import (
 )
 
 logger = logging.getLogger(__name__)
+
+REPORT_EXPORT_HEADER_FILL = PatternFill("solid", fgColor="EAF0F8")
+REPORT_EXPORT_HEADER_FONT = Font(bold=True)
+REPORT_EXPORT_EDITABLE_FILL = PatternFill("solid", fgColor="FFF4CC")
 
 
 def build_report_workbook(task):

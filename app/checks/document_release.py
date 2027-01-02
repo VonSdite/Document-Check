@@ -5,8 +5,6 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import date
 
-from bs4 import BeautifulSoup
-
 from app.checks.revision_history import readable_release_text, revision_history_sections
 from app.checks.term_locations import DocumentLocationIndex
 from app.checks.text_content import mask_pdf_link_annotations
@@ -128,6 +126,8 @@ def _located_lines(text: str, start: int, end: int) -> list[HistoryLine]:
     ):
         table_start, table_end = start + table.start(), start + table.end()
         append_text(offset, table_start)
+        from bs4 import BeautifulSoup
+
         table_tag = BeautifulSoup(table.group(), "html.parser").find("table")
         confidence = str(table_tag.get("data-confidence", "high")).lower()
         for row in re.finditer(r"<tr\b[^>]*>.*?</tr>", table.group(), re.I | re.S):

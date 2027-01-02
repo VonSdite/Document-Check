@@ -4,9 +4,6 @@ import csv
 import re
 from pathlib import Path
 
-import xlrd
-from openpyxl import load_workbook
-
 
 def term_file_candidates(
     filenames,
@@ -27,6 +24,8 @@ def term_file_candidates(
 def read_term_rules(path: Path, rules_from_rows, dedupe, label: str):
     suffix = path.suffix.lower()
     if suffix in {".xlsx", ".xlsm"}:
+        from openpyxl import load_workbook
+
         workbook = load_workbook(path, read_only=True, data_only=True)
         try:
             return dedupe(
@@ -39,6 +38,8 @@ def read_term_rules(path: Path, rules_from_rows, dedupe, label: str):
         finally:
             workbook.close()
     if suffix == ".xls":
+        import xlrd
+
         workbook = xlrd.open_workbook(str(path), on_demand=True)
         try:
             return dedupe(

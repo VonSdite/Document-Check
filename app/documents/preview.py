@@ -2,12 +2,12 @@
 
 from pathlib import Path
 
-import fitz
-
 from app.documents.extraction.common import DocumentReadError
 
 
 def render_pdf_preview(path: Path, page_number: int) -> bytes:
+    import fitz
+
     try:
         with fitz.open(path) as document:
             if page_number < 1 or page_number > document.page_count:

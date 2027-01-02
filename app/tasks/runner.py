@@ -12,7 +12,6 @@ from app.contracts.task_types import (
 )
 from app.documents.extraction.common import DocumentReadError
 from app.documents.images import image_items_from_meta
-from app.models.client import run_check
 from app.models.errors import LLMError
 from app.models.providers.registry import registry_for
 from app.models.providers.snapshots import check_snapshot
@@ -26,9 +25,7 @@ from app.tasks.activity import (
     task_activities,
 )
 from app.tasks.runtime.common import _merge_check_results
-from app.tasks.runtime.document_checks import CheckExecution, DocumentChecks
 from app.tasks.runtime.document_inputs import DocumentInputs, document_inputs
-from app.tasks.runtime.image_checks import _run_image_check_items_concurrently
 from app.tasks.runtime.preprocessing import _prepare_task_inputs
 from app.tasks.runtime.snapshots import TaskSnapshots
 from app.tasks.runtime.state import (
@@ -43,7 +40,6 @@ from app.tasks.runtime.state import (
     _start_task_cancel_watcher,
     _task_claim_token,
 )
-from app.tasks.runtime.video_checks import run_video_checks
 from app.tasks.selection import (
     _check_items_for_retry,
     _stored_retry_check_codes,
@@ -54,6 +50,13 @@ logger = logging.getLogger(__name__)
 
 
 DEFAULT_CHECK_ITEM_CONCURRENCY = 1
+
+
+def run_check(**params):
+    """预处理完成后按需加载文本推理客户端。"""
+    from app.models.client import run_check as send
+
+    return send(**params)
 
 
 class TaskRunner:
@@ -173,6 +176,10 @@ class TaskRunner:
                         )
                     if not check_items:
                         raise RuntimeError("没有可执行的图片检查项")
+                    from app.tasks.runtime.image_checks import (
+                        _run_image_check_items_concurrently,
+                    )
+
                     retry_results = _run_image_check_items_concurrently(
                         self.app,
                         task,
@@ -194,6 +201,8 @@ class TaskRunner:
                         raise RuntimeError("未能从视频中抽取到可检查画面")
                     if not check_items:
                         raise RuntimeError("没有可执行的视频检查项")
+                    from app.tasks.runtime.video_checks import run_video_checks
+
                     retry_results = run_video_checks(
                         self.app,
                         task,
@@ -427,6 +436,8 @@ def _run_check_items_concurrently(
         inputs = document_inputs(
             task_type, document_text, document_meta, catalog.values()
         )
+    from app.tasks.runtime.document_checks import CheckExecution, DocumentChecks
+
     checks = DocumentChecks(
         app,
         task,

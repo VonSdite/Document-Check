@@ -1,7 +1,5 @@
 import re
 
-from openpyxl.styles import Font, PatternFill
-
 REPORT_ITEM_TYPES = {
     "issue": "问题",
     "suggestion": "建议",
@@ -125,9 +123,6 @@ REPORT_EXPORT_RESULT_CODE_HEADER = "检查项编码（请勿修改）"
 REPORT_EXPORT_ITEM_ID_HEADER = "条目标识（请勿修改）"
 REPORT_IMPORT_MAX_BYTES = 10 * 1024 * 1024
 REPORT_IMPORT_MAX_ROWS = 5000
-REPORT_EXPORT_HEADER_FILL = PatternFill("solid", fgColor="EAF0F8")
-REPORT_EXPORT_HEADER_FONT = Font(bold=True)
-REPORT_EXPORT_EDITABLE_FILL = PatternFill("solid", fgColor="FFF4CC")
 REPORT_TOTAL_EXPORT_ROWS = (
     ("问题", "issue"),
     ("建议", "suggestion"),

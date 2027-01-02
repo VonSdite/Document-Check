@@ -1,17 +1,6 @@
 from pathlib import Path
 
 from app.documents.extraction.common import DocumentReadError, check_extraction_canceled
-from app.documents.extraction.docx import _extract_docx
-from app.documents.extraction.markup import (
-    _extract_html,
-    _extract_markdown_hyperlinks,
-    _read_text,
-)
-from app.documents.extraction.pdf import _extract_pdf
-from app.documents.extraction.spreadsheets import (
-    _extract_openpyxl_workbook,
-    _extract_xls,
-)
 
 ALLOWED_EXTENSIONS = {"docx", "pdf", "txt", "md", "html", "xlsx", "xlsm", "xls"}
 
@@ -44,10 +33,14 @@ def extract_document(
     hyperlinks = []
     try:
         if file_type == "docx":
+            from app.documents.extraction.docx import _extract_docx
+
             return _extract_docx(
                 path, hyperlinks, cancel_event=cancel_event
             ), hyperlinks
         if file_type == "pdf":
+            from app.documents.extraction.pdf import _extract_pdf
+
             return (
                 _extract_pdf(
                     path,
@@ -57,19 +50,29 @@ def extract_document(
                 ),
                 hyperlinks,
             )
-        if file_type == "txt":
-            return _read_text(path), hyperlinks
-        if file_type == "md":
+        if file_type in {"txt", "md"}:
+            from app.documents.extraction.markup import (
+                _extract_markdown_hyperlinks,
+                _read_text,
+            )
+
             text = _read_text(path)
-            _extract_markdown_hyperlinks(text, hyperlinks)
+            if file_type == "md":
+                _extract_markdown_hyperlinks(text, hyperlinks)
             return text, hyperlinks
         if file_type == "html":
+            from app.documents.extraction.markup import _extract_html
+
             return _extract_html(path, hyperlinks), hyperlinks
         if file_type in {"xlsx", "xlsm"}:
+            from app.documents.extraction.spreadsheets import _extract_openpyxl_workbook
+
             return _extract_openpyxl_workbook(
                 path, hyperlinks, cancel_event=cancel_event
             ), hyperlinks
         if file_type == "xls":
+            from app.documents.extraction.spreadsheets import _extract_xls
+
             return _extract_xls(path, hyperlinks, cancel_event=cancel_event), hyperlinks
     except DocumentReadError:
         raise

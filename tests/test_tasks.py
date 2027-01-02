@@ -746,7 +746,7 @@ class TaskExecutionTest(unittest.TestCase):
             patch("app.tasks.runner._prepare_task_inputs", return_value=("文本", {})),
             patch("app.tasks.runner.image_items_from_meta", return_value=[{}]),
             patch(
-                "app.tasks.runner._run_image_check_items_concurrently",
+                "app.tasks.runtime.image_checks._run_image_check_items_concurrently",
                 return_value=[
                     {
                         "code": "only",

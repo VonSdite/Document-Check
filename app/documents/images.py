@@ -9,9 +9,6 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
-from bs4 import BeautifulSoup
-from pypdf import PdfReader
-
 from app.documents.extraction.common import DocumentReadError, check_extraction_canceled
 
 SUPPORTED_IMAGE_TYPES = {"png", "jpg", "jpeg", "webp", "gif", "bmp"}
@@ -703,6 +700,8 @@ def _xlsx_anchor_position(
 def _extract_pdf_images(
     path: Path, output_dir: Path, source_name: str, *, cancel_event=None
 ) -> list[dict]:
+    from pypdf import PdfReader
+
     reader = PdfReader(str(path))
     records = []
     unique = {}
@@ -802,6 +801,8 @@ def _extract_html_images(
     path: Path, output_dir: Path, source_name: str, *, cancel_event=None
 ) -> list[dict]:
     html = path.read_text(encoding="utf-8", errors="replace")
+    from bs4 import BeautifulSoup
+
     soup = BeautifulSoup(html, "html.parser")
     records = []
     sequence = 0

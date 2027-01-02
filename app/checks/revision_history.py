@@ -3,8 +3,6 @@
 import re
 from dataclasses import dataclass
 
-from bs4 import BeautifulSoup
-
 _PAGE = re.compile(r"\[第\d+页\]")
 _TITLE = re.compile(
     r"(?:修订记录|修改记录|变更记录|修订历史|版本历史|版本修订记录|"
@@ -53,6 +51,8 @@ def readable_release_text(text: str) -> str:
     """保留表格行和单元格边界，读取发布字段的可见文字。"""
     if not re.search(r"<(?:table|p|h[1-6])\b", text, re.I):
         return text
+    from bs4 import BeautifulSoup
+
     soup = BeautifulSoup(text, "html.parser")
     for row in soup.find_all("tr"):
         cells = row.find_all(["td", "th"], recursive=False)
