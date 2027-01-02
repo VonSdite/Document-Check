@@ -8,6 +8,7 @@ import { modelsApi } from '@/api/models'
 
 vi.mock('@/api/models', () => ({
   modelsApi: {
+    reveal: vi.fn(),
     discover: vi.fn(),
     test: vi.fn(),
     verify: vi.fn(),
@@ -90,7 +91,10 @@ describe('模型配置', () => {
     form.dataset.testModelUrl = '/models/test'
     form.dataset.verifyUrl = '/models/verify'
     form.dataset.cancelUrl = '/models/cancel'
+    form.dataset.revealUrl = '/models/reveal'
     form.innerHTML = '<div id="editor"></div>'
+    if (savedKey)
+      form.insertAdjacentHTML('afterbegin', '<input type="hidden" name="provider_id" value="3">')
     document.body.append(form)
     const wrapper = mount(ModelEditor, {
       attachTo: form.querySelector('#editor')!,
@@ -125,6 +129,7 @@ describe('模型配置', () => {
         ],
         settings: {
           config: { api_base: 'https://example.test' },
+          revision: savedKey ? 2 : undefined,
           secret_names: savedKey ? ['api_key'] : [],
         },
         initial: [
@@ -138,6 +143,7 @@ describe('模型配置', () => {
   it('优先显示清单占位提示，缺省时使用字段标签，保密字段不会回填', () => {
     const wrapper = mount(ProviderFields, {
       props: {
+        form: document.createElement('form'),
         provider: {
           id: 'demo',
           name: '示例',
@@ -183,7 +189,43 @@ describe('模型配置', () => {
     await address.setValue('https://example.test/v1/chat/completions')
     expect(note().exists()).toBe(false)
     expect(key.attributes('placeholder')).toBe('请输入API Key')
-    expect(wrapper.text()).toContain('留空不变')
+    expect(wrapper.text()).not.toContain('已设置')
+    wrapper.unmount()
+  })
+  it('仅在点击时查看保存的 Key，预览不参与表单提交，切换地址后立即收起', async () => {
+    vi.mocked(modelsApi.reveal).mockResolvedValueOnce({ value: 'stored-key' })
+    const { form, wrapper } = editor(false, true)
+    expect(modelsApi.reveal).not.toHaveBeenCalled()
+    await wrapper.get('.password-toggle').trigger('click')
+    await flushPromises()
+    expect(modelsApi.reveal).toHaveBeenCalledWith(
+      '/models/reveal',
+      { provider_id: '3', revision: 2, field: 'api_key' },
+      expect.any(AbortSignal),
+    )
+    expect(wrapper.get<HTMLInputElement>('input[readonly]').element.value).toBe('stored-key')
+    expect(new FormData(form).get('api_key')).toBe('')
+    await wrapper.get('[name=api_base]').setValue('https://new.test')
+    expect(wrapper.find('input[readonly]').exists()).toBe(false)
+    expect(wrapper.get('[role=note]').text()).toContain('新地址不会沿用')
+    wrapper.unmount()
+  })
+  it('输入新密钥时撤销查看，迟到的明文不会替换输入', async () => {
+    const pending = Promise.withResolvers<{ value: string }>()
+    vi.mocked(modelsApi.reveal).mockReturnValueOnce(pending.promise)
+    const { wrapper } = editor(false, true)
+    const button = wrapper.get('.password-toggle')
+    await button.trigger('click')
+    const key = wrapper.get<HTMLInputElement>('[name=api_key]')
+    await key.setValue('replacement')
+    expect(vi.mocked(modelsApi.reveal).mock.calls[0][2].aborted).toBe(true)
+    pending.resolve({ value: 'old-key' })
+    await flushPromises()
+    expect(wrapper.find('input[readonly]').exists()).toBe(false)
+    await button.trigger('click')
+    expect(key.element.type).toBe('text')
+    expect(key.element.value).toBe('replacement')
+    expect(modelsApi.reveal).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
   it('切换类型清除密码并撤销旧草稿，迟到的验证结果直接丢弃', async () => {

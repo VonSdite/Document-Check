@@ -26,7 +26,7 @@ app/web/
 
 `TaskComposer` 从服务端原生表单读取上传字段、模型、方案目录、检查项、检查轮数和提交令牌，并保留挂载前的文件与选择。五类任务的用户端和管理端共用表单及列表组件，管理列表按权限补充归属信息和操作入口。
 
-`ModelEditor` 在打开提供商弹窗时挂载。`ProviderFields` 按清单渲染五种字段，`ModelPicker` 按真实 ID 搜索和选择，`configuration.ts` 处理模型去重、能力说明和增量合并。`connection.ts` 将公开配置与新凭据分开发送。`draft.ts` 关联验证、拉取、预热和测试，切换类型、修改连接和关闭时撤销草稿。行内请求使用稳定行标识和输入快照。表单保存失败时保留输入，密码框始终以空值初始化。扩展接入只需部署并启用符合 [v1 契约](model-providers.md) 的包。
+`ModelEditor` 在打开提供商弹窗时挂载。`ProviderFields` 按清单渲染五种字段，`ModelPicker` 按真实 ID 搜索和选择，`configuration.ts` 处理模型去重、能力说明和增量合并。`connection.ts` 将公开配置与新凭据分开发送。`draft.ts` 关联验证、拉取、预热和测试，切换类型、修改连接和关闭时撤销草稿。行内请求使用稳定行标识和输入快照。表单保存失败时保留输入，密码框以空值初始化。点击眼睛时按需读取单个已保存字段，明文在无表单名称的只读框中显示。收起、关闭弹窗或切换连接时清除预览并取消读取。扩展接入只需部署并启用符合 [v1 契约](model-providers.md) 的包。
 
 `UserDomainEditor` 与 `UserDomainBulkEditor` 共用 `UserDomainDialog` 编辑领域标签，复用公共弹窗和同源请求。`UserDomainSelection` 管理本页多选与全选；筛选器和各行编辑器共享领域目录与保存结果，批量更新后可继续单人编辑。标签保存与权限自动保存分别提交，保存失败保留选择和草稿。
 

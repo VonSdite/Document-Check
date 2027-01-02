@@ -12,11 +12,15 @@ from app.models.endpoints import normalize_chat_completions_endpoint
 from app.models.payloads import normalize_reasoning_effort
 from app.models.providers.auth import AuthState, drafts
 from app.models.providers.contracts import ErrorCode, ProviderError
-from app.models.providers.credentials import dump_config, stored_credentials
+from app.models.providers.credentials import (
+    dump_config,
+    persistence_issue,
+    stored_credentials,
+)
 from app.models.providers.manifest import valid_model_id, validate_capabilities
 from app.models.providers.registry import registry_for
 from app.models.providers.runtime import ProviderCall
-from app.persistence.connection import get_db
+from app.persistence.connection import get_db, savepoint
 
 PROVIDER_TIMEOUT_DEFAULT = 600
 PROVIDER_INPUT_LIMIT_DEFAULT = 500000
@@ -90,6 +94,25 @@ def _secrets(row):
     if row["provider_type"] == "openai":
         return {"api_key": row["api_key"]} if row["api_key"] else {}
     raise ProviderError(ErrorCode.BINDING)
+
+
+def reveal_secret(owner: str, data: dict) -> str:
+    if not isinstance(data, dict):
+        raise ProviderError(ErrorCode.CONFIG, "请求数据格式不正确。")
+    if persistence_issue(owner):
+        raise ProviderError(ErrorCode.CONFIG, "当前无法查看凭据。")
+    with savepoint(get_db()):
+        row = provider_row(owner, data.get("provider_id"))
+        if row is None or str(data.get("revision")) != str(row["revision"]):
+            raise ProviderError(ErrorCode.CONFIG, "请刷新页面后重试。")
+        provider = registry_for().get(row["provider_type"], row["config_version"])
+        field = data.get("field")
+        if not isinstance(field, str) or field not in provider.manifest.secret_names:
+            raise ProviderError(ErrorCode.CONFIG, "凭据字段无效。")
+        value = _secrets(row).get(field)
+        if not value:
+            raise ProviderError(ErrorCode.CONFIG, "该字段没有可查看的凭据。")
+        return value
 
 
 def _connection(data, row, provider):

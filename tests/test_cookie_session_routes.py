@@ -198,6 +198,26 @@ class CookieSessionRoutesTest(unittest.TestCase):
         self.assertEqual(query["redirect"], ["/?status=failed&page=2&keyword=a%26b"])
         self.assertEqual(parts.fragment, "signin")
 
+    def test_reveal_secret_requires_current_owner_session(self):
+        model = self.fixture._configure_provider("cookie_session:user-a")
+        body = {"provider_id": model.split(":")[0], "revision": 1, "field": "api_key"}
+
+        def reveal():
+            return self.client.post(
+                "/models/reveal", json=body, headers={"X-Requested-With": "fetch"}
+            )
+
+        self.assertEqual(reveal().json, {"ok": True, "value": "provider-secret"})
+        self.resolve.return_value = (
+            {"user_id": "user-b", "username": "李四", "avatar": ""},
+            None,
+        )
+        peer = reveal()
+        self.assertEqual(peer.status_code, 400)
+        self.assertNotIn("provider-secret", peer.text)
+        self.resolve.return_value = (None, CookieSessionExpired("401"))
+        self.assertEqual(reveal().status_code, 401)
+
     def test_fetch_receives_401_and_returns_to_page_instead_of_action(self):
         self.resolve.return_value = (None, CookieSessionExpired("401"))
         response = self.client.post(

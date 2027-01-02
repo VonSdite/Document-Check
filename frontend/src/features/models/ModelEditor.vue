@@ -190,6 +190,7 @@ function apply(selected: string[]) {
     </label>
     <ProviderFields
       :key="provider.id"
+      :form="form"
       :provider="provider"
       :settings="settings"
       :hints="hints"

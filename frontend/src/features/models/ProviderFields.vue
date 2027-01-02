@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { modelsApi } from '@/api/models'
 import { UiSelect, UiSecretInput } from '@/components/ui'
 import { inputName, type ProviderType, type Settings, type ProviderField } from './connection'
 const props = defineProps<{
+  form: HTMLFormElement
   provider: ProviderType
   settings: Settings
   hints: Record<string, string>
@@ -17,13 +19,28 @@ const selected = ref<Record<string, string>>(
       .map((field) => [field.name, String(initial(field) ?? '')]),
   ),
 )
+function savedSecret(field: ProviderField) {
+  const { settings, form, hints } = props
+  const { revision } = settings
+  if (revision === undefined || !settings.secret_names?.includes(field.name) || hints[field.name])
+    return
+  const provider_id = (form.elements.namedItem('provider_id') as HTMLInputElement).value
+  return async (signal: AbortSignal) => {
+    const result = await modelsApi.reveal(
+      form.dataset.revealUrl!,
+      { provider_id, revision, field: field.name },
+      signal,
+    )
+    return result.value
+  }
+}
 function secretAttributes(field: ProviderField): Record<string, string> {
   const stored = props.settings.secret_names?.includes(field.name)
   return {
     name: inputName(props.provider, field),
     'data-provider-input': field.name,
     'aria-label': field.label,
-    ...((stored || props.hints[field.name]) && {
+    ...(props.hints[field.name] && {
       'aria-describedby': props.dialogId + '-hint-' + field.name,
     }),
     autocomplete: 'new-password',
@@ -55,17 +72,6 @@ function secretAttributes(field: ProviderField): Record<string, string> {
       <span class="field-with-help">
         <span class="field-label">{{ field.label }}</span>
         <span v-if="field.required" aria-hidden="true" class="provider-required">*</span>
-        <small
-          v-if="
-            field.type === 'secret' &&
-            settings.secret_names?.includes(field.name) &&
-            !hints[field.name]
-          "
-          :id="dialogId + '-hint-' + field.name"
-          class="provider-secret-saved"
-        >
-          已设置，留空不变
-        </small>
         <span
           v-if="provider.id === 'openai' && field.name === 'api_base'"
           class="help-tip"
@@ -76,7 +82,11 @@ function secretAttributes(field: ProviderField): Record<string, string> {
         </span>
       </span>
       <template v-if="field.type === 'secret'">
-        <UiSecretInput value="" :attributes="secretAttributes(field)" />
+        <UiSecretInput
+          value=""
+          :attributes="secretAttributes(field)"
+          :load-saved="savedSecret(field)"
+        />
         <small
           v-if="hints[field.name]"
           :id="dialogId + '-hint-' + field.name"

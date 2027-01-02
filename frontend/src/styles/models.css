@@ -345,13 +345,17 @@
   color: var(--warning);
   background: var(--warning-surface);
 }
-.provider-secret-saved {
-  color: var(--muted);
-  font-size: var(--text-xs);
-  font-weight: 400;
+.password-field:has(.has-saved-secret:placeholder-shown:not(:focus))::before {
+  content: '••••••••';
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--text);
 }
-.provider-field:has(.password-field input:not(:placeholder-shown)) .provider-secret-saved {
-  display: none;
+.has-saved-secret:not(:focus)::placeholder {
+  color: transparent;
 }
 .provider-field-hint {
   color: var(--warning);

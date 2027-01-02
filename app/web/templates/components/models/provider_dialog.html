@@ -8,6 +8,7 @@
     <form method="post" class="stack-form provider-modal-form"
           data-fetch-models-url="{{ url_for('user_fetch_models') }}"
           data-test-model-url="{{ url_for('user_test_model') }}"
+          data-reveal-url="{{ url_for('user_reveal_model_secret') }}"
           data-verify-url="{{ url_for('user_verify_model_provider') }}"
           data-warmup-url="{{ url_for('user_warmup_model') }}"
           data-cancel-url="{{ url_for('user_cancel_model_draft') }}"

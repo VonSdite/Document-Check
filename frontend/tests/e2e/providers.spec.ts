@@ -54,6 +54,28 @@ async function checkWidth(page: Page, dialog: Locator, id: string) {
   }
 }
 
+test('内置 API Key 按需查看，收起和关闭弹窗都清除明文', async ({ page }) => {
+  await page.goto('/models')
+  const provider = page.locator('.provider-table tbody tr').filter({ hasText: '示例模型服务' })
+  await expect(provider).not.toContainText('已设置')
+  const open = provider.getByRole('button', { name: '编辑' })
+  await open.click()
+  const edit = page.locator('.provider-modal[open]')
+  const key = edit.getByLabel('API Key', { exact: true })
+  const show = edit.getByRole('button', { name: '显示密码' })
+  await expect(key).toHaveValue('')
+  await show.click()
+  await expect(key).toHaveValue('example-frontend-key')
+  await edit.getByRole('button', { name: '隐藏密码' }).click()
+  await expect(key).toHaveValue('')
+  await show.click()
+  await expect(key).toHaveValue('example-frontend-key')
+  await edit.getByRole('button', { name: '取消', exact: true }).click()
+  await open.click()
+  await expect(key).toHaveValue('')
+  await expect(key).toHaveAttribute('type', 'password')
+})
+
 test('账号扩展按当前草稿认证、搜索、增量拉取、测试和保存，两个管理入口共享配置', async ({
   page,
 }) => {
@@ -127,12 +149,16 @@ test('账号扩展按当前草稿认证、搜索、增量拉取、测试和保�
     'placeholder',
     '请输入密码',
   )
-  await expect(edit.getByText('已设置，留空不变')).toBeVisible()
+  await expect(edit).not.toContainText('已设置')
+  await edit.getByRole('button', { name: '显示密码' }).click()
+  await expect(edit.getByLabel('密码', { exact: true })).toHaveValue(pass)
+  const verify = page.waitForRequest('**/models/verify')
   await edit.getByRole('button', { name: '验证账号' }).click()
+  expect((await verify).postDataJSON().secrets).toEqual({})
   await expect(edit.getByRole('status')).toContainText('验证通过')
   await edit.getByLabel('账号', { exact: true }).fill('other')
   await expect(edit.getByRole('note')).toContainText('请重新填写密码')
-  await expect(edit.getByText('已设置，留空不变')).toHaveCount(0)
+  await expect(edit.getByLabel('密码', { exact: true })).toHaveValue('')
   await edit.getByRole('button', { name: '验证账号' }).click()
   await expect(edit.getByRole('status')).toContainText('请填写密码')
   await edit.getByLabel('密码', { exact: true }).fill('discard-me')
@@ -293,7 +319,7 @@ test('限流和本地校验失败保留输入，修正后可跳过验证直接�
   await dialog.getByRole('button', { name: '保存' }).click()
   const saved = page.locator('.provider-table tbody tr').filter({ hasText: name })
   await expect(saved).toContainText('manual-after-error')
-  await expect(saved).toContainText('暂无认证记录')
+  await expect(saved).not.toContainText(/已设置|暂无认证记录|最近认证/)
   await saved.getByRole('button', { name: '删除' }).click()
   await page.locator('[data-confirm-ok]').click()
   await expect(saved).toHaveCount(0)

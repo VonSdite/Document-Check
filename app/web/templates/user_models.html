@@ -60,8 +60,6 @@
             {% endif %}
             {% if provider.auth_status %}
             <div class="subline">最近认证{{ "通过" if provider.auth_status == "verified" else "失败" }} · {{ provider.auth_updated_at }}</div>
-            {% elif provider.secret_names %}
-            <div class="subline">{{ "API Key 已设置" if provider.provider_type == "openai" else "凭据已设置 · 暂无认证记录" }}</div>
             {% endif %}
             {% endif %}
           </td>

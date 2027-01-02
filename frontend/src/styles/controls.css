@@ -97,26 +97,15 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
-.password-icon {
-  width: 19px;
-  height: 19px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.password-icon-off {
-  display: none;
-}
-
-.password-field.is-visible .password-icon-eye {
-  display: none;
-}
-
-.password-field.is-visible .password-icon-off {
-  display: block;
+.password-field.is-visible .password-toggle::after {
+  content: '';
+  position: absolute;
+  width: 21px;
+  height: 2px;
+  border-radius: 1px;
+  transform: rotate(45deg);
+  background: currentColor;
+  box-shadow: 0 1px var(--surface);
 }
 
 label {

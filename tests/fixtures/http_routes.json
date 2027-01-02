@@ -465,6 +465,14 @@
     ]
   ],
   [
+    "/models/reveal",
+    "user_reveal_model_secret",
+    [
+      "OPTIONS",
+      "POST"
+    ]
+  ],
+  [
     "/models/test",
     "user_test_model",
     [

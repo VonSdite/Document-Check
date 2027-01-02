@@ -20,7 +20,7 @@ from app.models.providers.credentials import (
     persistence_issue,
     protect_existing_keys,
 )
-from app.models.providers.drafts import draft_identifier, provider_draft
+from app.models.providers.drafts import draft_identifier, provider_draft, reveal_secret
 from app.models.providers.registry import registry_for
 from app.models.service import (
     _delete_user_model_provider,
@@ -88,6 +88,18 @@ def register_models_routes(app):
     @app.route("/models", methods=["GET", "POST"])
     def user_models():
         return _model_management_response(_current_user_identity(), "user_models")
+
+    @app.post("/models/reveal")
+    def user_reveal_model_secret():
+        if request.headers.get("X-Requested-With") != "fetch":
+            return {"ok": False, "error": "请从模型管理页面查看凭据。"}, 403
+        try:
+            value = reveal_secret(
+                _current_user_identity().subject, request.get_json(silent=True)
+            )
+        except ProviderError as exc:
+            return _error(exc)
+        return {"ok": True, "value": value}
 
     @app.post("/models/fetch")
     @limit_probes

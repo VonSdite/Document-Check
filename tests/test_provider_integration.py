@@ -188,6 +188,41 @@ class PluginTest(unittest.TestCase):
         self.assertEqual(len(self.server.requests("/session")), 2)
         self.assertFalse(self.client.post("/models/verify", json=data).json["ok"])
 
+    def test_reveal_only_current_owners_saved_secret(self):
+        self.save()
+        row = self.query("SELECT id, revision FROM user_model_providers")[0]
+        url = "/models/reveal"
+        headers = {"X-Requested-With": "fetch"}
+        body = {
+            "provider_id": row["id"],
+            "revision": row["revision"],
+            "field": "password",
+        }
+        result = self.client.post(url, headers=headers, json=body)
+        self.assertEqual(result.json, {"ok": True, "value": PASSWORD})
+        self.assertTrue(result.cache_control.no_store)
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.assertEqual(self.client.post(url, json=body).status_code, 403)
+        for change, extra in (
+            ({"field": "account"}, {}),
+            ({"field": "token"}, {}),
+            ({"field": ["password"]}, {}),
+            ({"revision": None}, {}),
+            ({"revision": row["revision"] + 1}, {}),
+            ({}, {"environ_overrides": {"REMOTE_ADDR": OTHER.removeprefix("ip:")}}),
+            ({}, {"headers": {**headers, "Origin": "https://other.invalid"}}),
+        ):
+            result = self.client.post(
+                url, json={**body, **change}, **({"headers": headers} | extra)
+            )
+            self.assertIn(result.status_code, (400, 403))
+            self.assertNotIn(PASSWORD, result.text)
+        self.app.config["ALLOW_IP_CREDENTIALS"] = False
+        result = self.client.post(url, headers=headers, json=body)
+        self.assertEqual(result.status_code, 400)
+        self.assertNotIn(PASSWORD, result.text)
+        self.assertFalse(self.server.calls)
+
     def test_short_secret_does_not_hide_unrelated_model_names(self):
         response = self.client.post(
             "/models/fetch", json=account_data(secrets={"password": "a"})
@@ -917,6 +952,17 @@ class PluginTest(unittest.TestCase):
         )
         self.assertNotIn(PASSWORD, self.client.get("/models").text)
         self.assertEqual(len(self.query("SELECT * FROM model_credentials")), 1)
+        row = self.query("SELECT id, revision FROM user_model_providers")[0]
+        result = self.client.post(
+            "/models/reveal",
+            headers={"X-Requested-With": "fetch"},
+            json={
+                "provider_id": row["id"],
+                "revision": row["revision"],
+                "field": "api_key",
+            },
+        )
+        self.assertEqual(result.json, {"ok": True, "value": PASSWORD})
         edit = {
             "provider_type": "openai",
             "provider_id": 1,
@@ -972,7 +1018,7 @@ class PluginTest(unittest.TestCase):
         )
         page = self.client.get("/models").text
         self.assertNotIn(PASSWORD, page)
-        self.assertIn("API Key 已设置", page)
+        self.assertNotIn("API Key 已设置", page)
         self.assertNotIn("暂无认证记录", page)
         self.save(
             {
