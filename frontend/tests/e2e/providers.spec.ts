@@ -174,6 +174,39 @@ test('目录专用扩展按清单约束字段和预热操作，停用时提示�
   await expect(saved).toHaveCount(0)
 })
 
+test('模型页先绑定确认弹窗再启用删除，取消后保留原记录', async ({ page }) => {
+  const script = '**/static/frontend/assets/main-*.js'
+  let release!: () => void
+  const ready = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route(script, async (route) => {
+    await ready
+    await route.continue()
+  })
+  const row = page.locator('.provider-table tbody tr').filter({ hasText: '示例模型服务' })
+  const remove = row.getByRole('button', { name: '删除' })
+  const posts: string[] = []
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/models')
+      posts.push(request.url())
+  })
+  try {
+    await Promise.all([page.waitForRequest(script), page.goto('/models', { waitUntil: 'commit' })])
+    await expect(page.getByRole('button', { name: '添加提供商' })).toBeDisabled()
+    await expect(row.getByRole('button', { name: '编辑' })).toBeDisabled()
+    await expect(remove).toBeDisabled()
+  } finally {
+    release()
+  }
+  await remove.click()
+  await expect(page.locator('.confirm-popover')).toContainText('凭据和认证缓存')
+  await page.locator('[data-confirm-cancel]').click()
+  await expect(page.locator('.confirm-popover')).toHaveCount(0)
+  await expect(row).toBeVisible()
+  expect(posts).toEqual([])
+})
+
 test('空目录、拉取失败和模型无权限时保留手工项，换类型会撤销旧请求', async ({ page }) => {
   const dialog = await create(page, 'demo_account', '临时草稿')
   const account = dialog.getByLabel('账号', { exact: true })

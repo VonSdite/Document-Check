@@ -10,7 +10,7 @@
   <div>
     <h1>模型管理</h1>
   </div>
-  <button class="primary-button" type="button" data-modal-open="provider-modal-new">添加提供商</button>
+  <button class="primary-button" type="button" data-modal-open="provider-modal-new" data-provider-action disabled>添加提供商</button>
 </section>
 
 {% if load_failures %}
@@ -90,6 +90,8 @@
                   aria-controls="provider-model-list-{{ provider.id }}"
                   aria-expanded="false"
                   data-provider-model-toggle
+                  data-provider-action
+                  disabled
                   data-overflow-count="{{ provider_models|length - 5 }}"
                 >查看全部</button>
               </div>
@@ -104,11 +106,11 @@
           <td><span class="status-pill {{ 'status-completed' if provider.is_active and not provider.unavailable else 'status-canceled' }}">{{ "不可用" if provider.unavailable else "启用" if provider.is_active else "停用" }}</span></td>
           <td class="right">
             <div class="task-actions">
-              {% if not provider.unavailable %}<button class="small-button" type="button" data-modal-open="provider-modal-{{ provider.id }}">编辑</button>{% endif %}
+              {% if not provider.unavailable %}<button class="small-button" type="button" data-modal-open="provider-modal-{{ provider.id }}" data-provider-action disabled>编辑</button>{% endif %}
               <form method="post">
                 <input type="hidden" name="action" value="delete">
                 <input type="hidden" name="provider_id" value="{{ provider.id }}">
-                <button class="small-button danger" type="submit" data-confirm-click="确认删除该模型提供商？相关模型会一并删除。">删除</button>
+                <button class="small-button danger" type="submit" data-provider-action disabled data-confirm-click="确认删除该模型提供商？相关模型、凭据和认证缓存会一并删除。">删除</button>
               </form>
             </div>
           </td>

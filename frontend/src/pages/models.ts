@@ -19,3 +19,7 @@ document.querySelectorAll<HTMLElement>('[data-model-editor]').forEach((root) => 
   if (!dialog || dialog.open) mount()
   else dialog.addEventListener('document-check:before-open', mount, { once: true })
 })
+
+document.querySelectorAll<HTMLButtonElement>('[data-provider-action]').forEach((button) => {
+  button.disabled = false
+})
