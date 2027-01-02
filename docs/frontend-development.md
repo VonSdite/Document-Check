@@ -24,7 +24,9 @@ app/web/
 
 页面引用业务组件和基础控件，业务请求统一经过 `api/client.ts`。接口地址由服务端生成，支持应用路径前缀。侧栏版本由 Flask 读取根目录 `pyproject.toml` 中的 `project.version`，每个 Web 进程缓存一次。升版后重启服务即可显示新版本。导航从服务端按权限输出的链接读取，前端保留其地址、标题和当前页面状态；服务端对每次操作继续执行授权校验。
 
-`TaskComposer` 从服务端原生表单读取上传字段、模型、方案目录、检查项、检查轮数和提交令牌，并保留挂载前的文件与选择。五类任务的用户端和管理端共用表单及列表组件，管理列表按权限补充归属信息和操作入口。`ModelEditor` 使用稳定行标识，通过隐藏字段提交模型配置，拉取与测试结果关联当前连接草稿。
+`TaskComposer` 从服务端原生表单读取上传字段、模型、方案目录、检查项、检查轮数和提交令牌，并保留挂载前的文件与选择。五类任务的用户端和管理端共用表单及列表组件，管理列表按权限补充归属信息和操作入口。
+
+`ModelEditor` 在打开提供商弹窗时挂载。`ProviderFields` 按清单渲染五种字段，`ModelPicker` 按真实 ID 搜索和选择，`configuration.ts` 处理模型去重、能力说明和增量合并。`connection.ts` 将公开配置与新凭据分开发送。`draft.ts` 关联验证、拉取、预热和测试，切换类型、修改连接和关闭时撤销草稿。行内请求使用稳定行标识和输入快照。表单保存失败时保留输入，密码框始终以空值初始化。扩展接入只需部署并启用符合 [v1 契约](model-providers.md) 的包。
 
 `UserDomainEditor` 与 `UserDomainBulkEditor` 共用 `UserDomainDialog` 编辑领域标签，复用公共弹窗和同源请求。`UserDomainSelection` 管理本页多选与全选；筛选器和各行编辑器共享领域目录与保存结果，批量更新后可继续单人编辑。标签保存与权限自动保存分别提交，保存失败保留选择和草稿。
 
@@ -76,7 +78,7 @@ node --test tests/*.js
 uv run python -m unittest tests.test_routes tests.test_user_domains tests.test_permissions tests.test_cookie_session_routes tests.test_config tests.test_architecture tests.test_frontend
 ```
 
-浏览器验证使用本机 Chrome 和 `frontend/tests/server.py` 提供的隔离工作区，示例模型请求由测试拦截。测试服务监听 `127.0.0.1:8768`，端口用于测试配置；实际工具的监听地址与端口由本地 `config.yaml` 控制。截图与 trace 默认按运行标识分开保存到根目录的 `tmp/frontend-test-results/`。使用 `DOCUMENTCHECK_TEST_DIR` 可指定 `tmp/` 内的任务子目录。组件测试覆盖文件合并、模型配置边界、草稿关联、请求取消、同源限制及用户资料版本；浏览器测试覆盖任务提交、筛选保留草稿、模型保存、报告标注、规则分页、权限、主题、侧栏导航与 HTML 报告离线使用。
+浏览器验证使用本机 Chrome 和 `frontend/tests/server.py` 提供的隔离工作区，内置模型测试按场景拦截请求，扩展测试通过本机 HTTPS 模拟服务验证认证、目录和流式响应。测试服务监听 `127.0.0.1:8768`，端口用于测试配置；实际工具的监听地址与端口由本地 `config.yaml` 控制。截图与 trace 默认按运行标识分开保存到根目录的 `tmp/frontend-test-results/`。使用 `DOCUMENTCHECK_TEST_DIR` 可指定 `tmp/` 内的任务子目录。组件测试覆盖文件合并、模型配置边界、草稿关联、请求取消、同源限制及用户资料版本；浏览器测试覆盖任务提交、筛选保留草稿、模型保存、报告标注、规则分页、权限、主题、侧栏导航与 HTML 报告离线使用。
 
 ## 任务创建与记录
 
