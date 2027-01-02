@@ -138,6 +138,12 @@ document.addEventListener('keydown', (event) => {
   }
 })
 
+function enableCheckItemControls(root) {
+  root.querySelectorAll('[data-prompt-tab], [data-check-item-toggle]').forEach((button) => {
+    button.disabled = false
+  })
+}
+
 function addItem(form, table, data) {
   const template = document.createElement('template')
   template.innerHTML = String(data.html || '').trim()
@@ -145,6 +151,7 @@ function addItem(form, table, data) {
   if (!table.tBodies[0] || !template.content.querySelector('[data-check-item-row]') || !detail) {
     throw new Error('检查项已创建，但列表更新失败，请刷新页面查看。')
   }
+  enableCheckItemControls(template.content)
   table.tBodies[0].prepend(template.content)
   detail.querySelectorAll('[data-check-method]').forEach((select) => syncCheckMethod(select.form))
   form.reset()
@@ -226,3 +233,5 @@ document.addEventListener('click', (event) => {
   toggle.setAttribute('aria-expanded', String(open))
   detail.hidden = !open
 })
+
+enableCheckItemControls(document)

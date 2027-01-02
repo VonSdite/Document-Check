@@ -194,3 +194,34 @@ test('排序保存冲突保留未提交的提示词，按钮和快捷键移动�
   await expect(detail.locator('form')).not.toHaveAttribute('aria-busy')
   await expect(prompt).toHaveValue('正在输入的草稿')
 })
+
+test('设置页加载完交互脚本后才允许切换标签和展开检查项', async ({ page }) => {
+  await page.goto('/__frontend__/admin')
+  const script = '**/static/frontend/assets/settings-*.js'
+  let release!: () => void
+  const ready = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route(script, async (route) => {
+    await ready
+    await route.continue()
+  })
+  const tab = page.locator('[data-prompt-tab=image_check]')
+  const panel = page.locator('[data-prompt-panel=image_check]')
+  const toggle = panel.locator('[data-check-item-toggle]').first()
+  try {
+    await Promise.all([
+      page.waitForRequest(script),
+      page.goto('/admin/settings', { waitUntil: 'domcontentloaded' }),
+    ])
+    await expect(tab).toBeDisabled()
+    await expect(toggle).toBeDisabled()
+  } finally {
+    release()
+  }
+  await tab.click()
+  await expect(panel).toBeVisible()
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(panel.locator('[data-check-item-detail]').first()).toBeVisible()
+})

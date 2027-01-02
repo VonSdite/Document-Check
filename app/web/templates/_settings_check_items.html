@@ -17,6 +17,7 @@
       aria-controls="prompt-panel-{{ group.task_type }}"
       tabindex="{{ '0' if loop.first else '-1' }}"
       data-prompt-tab="{{ group.task_type }}"
+      disabled
     >{{ group.tab_title }}</button>
     {% endfor %}
   </div>
