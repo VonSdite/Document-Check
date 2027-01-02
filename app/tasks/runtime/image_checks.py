@@ -6,6 +6,7 @@ from app.contracts.records import row_value
 from app.infrastructure.network import outbound_network_config
 from app.models.document_input import validate_model_input
 from app.models.prompt_templates import MULTIMODAL_OUTPUT_CONTRACT_MULTI_CHECK
+from app.models.providers.snapshots import request_binding
 from app.persistence.connection import get_db
 from app.tasks.activity import (
     finish_check_activity,
@@ -245,8 +246,7 @@ def _run_image_check_items_concurrently(
                     error_label=target_label,
                     preserve_structured=True,
                     run_kwargs={
-                        "api_base": task["api_base"],
-                        "api_key": task["api_key"],
+                        **request_binding(task),
                         "proxy_mode": network["proxy_mode"],
                         "proxy": network["proxy"],
                         "ssl_verify": network["ssl_verify"],

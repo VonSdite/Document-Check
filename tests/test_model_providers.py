@@ -1,3 +1,5 @@
+import base64
+import os
 import sqlite3
 import unittest
 from unittest.mock import patch
@@ -15,6 +17,10 @@ class ModelProviderTest(unittest.TestCase):
     def setUp(self):
         self.case = fixtures.AdminSettingsRouteTest()
         self.case.setUp()
+        self.case.app.config.update(
+            MODEL_CREDENTIAL_KEY=base64.urlsafe_b64encode(os.urandom(32)).decode(),
+            ALLOW_IP_CREDENTIALS=True,
+        )
         self.addCleanup(self.case.tearDown)
         self.case.app.teardown_appcontext(close_db)
         self.owner = "ip:127.0.0.1"
@@ -72,5 +78,6 @@ class ModelProviderTest(unittest.TestCase):
         finally:
             get_db().set_trace_callback(None)
         self.assertEqual(selected["model_name"], "new:model")
-        self.assertEqual(selected["api_key"], "fixture")
+        self.assertNotIn("api_key", selected)
+        self.assertTrue(selected["credential_id"])
         self.assertIsNone(_find_enabled_model(options[0]["id"], "ip:192.0.2.4"))

@@ -6,6 +6,8 @@ from dataclasses import dataclass
 
 from app.contracts.records import json_records
 from app.contracts.task_types import IMAGE_TASK_TYPE, VIDEO_TASK_TYPE
+from app.models.providers.contracts import ProviderError
+from app.models.providers.snapshots import check_snapshot
 from app.persistence.connection import get_db, now_text
 from app.tasks.activity import RETRYABLE_PHASES, load_activity, save_activity
 from app.tasks.files import TaskFilesBusy, task_file_guard
@@ -75,7 +77,8 @@ def _retry_transaction(task_id, error_type):
         with task_file_guard(task_id), get_db() as db:
             task = db.execute(
                 "SELECT status, task_type, claim_token, checks_snapshot_json, result_json, "
-                "retry_check_codes_json, provider_id, owner_subject, source_files_cleaned_at "
+                "retry_check_codes_json, provider_id, owner_subject, source_files_cleaned_at, "
+                "provider_type, config_version, provider_config_json, credential_id, api_base "
                 "FROM tasks WHERE id = ?",
                 (task_id,),
             ).fetchone()
@@ -114,17 +117,16 @@ def _retry_transaction(task_id, error_type):
 def _queue_retry(db, task_id, task, codes, summary, error_type):
     if task["provider_id"] is None or not task["owner_subject"]:
         raise error_type("原任务的模型提供商信息不完整，无法重试。")
-    provider = db.execute(
-        "SELECT api_key FROM user_model_providers WHERE id=? AND owner_subject=?",
-        (task["provider_id"], task["owner_subject"]),
-    ).fetchone()
-    if provider is None:
-        raise error_type("原任务使用的模型提供商已不存在，无法重试。")
+    try:
+        legacy = check_snapshot(task, retry=True)
+    except ProviderError as exc:
+        raise error_type(str(exc)) from None
+    binding = legacy["credential_id"] if legacy else task["credential_id"]
     db.execute(
         "UPDATE tasks SET status='queued', progress=0, cancel_requested=0, "
-        "retry_check_codes_json=?, api_key=?, claim_token=NULL, lease_expires_at=NULL, "
+        "retry_check_codes_json=?, api_key=NULL, credential_id=?, claim_token=NULL, lease_expires_at=NULL, "
         "summary=?, error=NULL, updated_at=?, started_at=NULL, finished_at=NULL WHERE id=?",
-        (json.dumps(codes), provider["api_key"], summary, now_text(), task_id),
+        (json.dumps(codes), binding, summary, now_text(), task_id),
     )
     db.execute("DELETE FROM task_live_results WHERE task_id=?", (task_id,))
 

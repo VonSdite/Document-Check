@@ -45,7 +45,7 @@ class OpenAIProvider(BaseProvider):
             raise ProviderError(ErrorCode.CONFIG, str(exc), field="api_base") from None
 
     def resolve_endpoint(self, ctx: ProviderContext) -> str:
-        return ctx.config["api_base"]
+        return self.validate_config(ctx)["api_base"]
 
     def prepare_request(
         self, ctx: ProviderContext, request: ModelRequest

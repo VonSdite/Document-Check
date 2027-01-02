@@ -90,7 +90,7 @@ class LLMRetryPolicyTest(unittest.TestCase):
                         )
                     self.assertFalse(caught.exception.retryable)
                     self.assertIn("不会自动重试", str(caught.exception))
-                    self.assertIn(message, str(caught.exception))
+                    self.assertNotIn("原始错误", str(caught.exception))
                     self.assertEqual(len(self.session.calls), 1)
                     self.assertTrue(response.closed)
                     self.assertNotIn("retrying", phases)
@@ -359,7 +359,7 @@ class LLMRetryPolicyTest(unittest.TestCase):
             ),
             FakeResponse(status_code=400, text='{"error":{"message":"invalid model"}}'),
         ]
-        with self.assertRaisesRegex(llm.LLMError, "invalid model"):
+        with self.assertRaisesRegex(llm.LLMError, "模型不存在"):
             self.run_check(model_name="deepseek-v4-flash")
         self.assertEqual(len(self.session.calls), 3)
         first, second, third = [kwargs["json"] for _, kwargs in self.session.calls]

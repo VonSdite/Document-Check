@@ -12,10 +12,8 @@ from app.models.errors import (
 )
 from app.models.provider_errors import (
     _extract_service_error,
-    _is_authentication_error,
-    _is_retryable_service_error,
     _raise_for_http_error,
-    _short_text,
+    upstream_failure,
 )
 from app.transport.http import (
     force_utf8_response,
@@ -70,6 +68,7 @@ def _read_stream_response(
     attempt: Optional[int] = None,
     stream_trace_enabled: bool = False,
     thinking_disabled: bool = False,
+    classify=None,
     cancel_event: threading.Event | None = None,
     check_canceled: Optional[Callable[[], None]] = None,
     on_activity: Optional[Callable[[str, int | None], None]] = None,
@@ -77,7 +76,9 @@ def _read_stream_response(
 ) -> str:
     raise_if_request_canceled(cancel_event, check_canceled, poll=True)
     force_utf8_response(response)
-    _raise_for_http_error(response, request_id=request_id, task_id=task_id)
+    _raise_for_http_error(
+        response, request_id=request_id, task_id=task_id, classify=classify
+    )
     if stream_trace_enabled:
         logger.info(
             "LLM 流式定位开始读取 request_id=%s task_id=%s attempt=%s",
@@ -94,6 +95,7 @@ def _read_stream_response(
         attempt=attempt,
         stream_trace_enabled=stream_trace_enabled,
         thinking_disabled=thinking_disabled,
+        classify=classify,
         cancel_event=cancel_event,
         check_canceled=check_canceled,
         on_activity=on_activity,
@@ -110,6 +112,7 @@ def _read_stream_lines(
     attempt: Optional[int] = None,
     stream_trace_enabled: bool = False,
     thinking_disabled: bool = False,
+    classify=None,
     cancel_event: threading.Event | None = None,
     check_canceled: Optional[Callable[[], None]] = None,
     on_activity: Optional[Callable[[str, int | None], None]] = None,
@@ -151,33 +154,18 @@ def _read_stream_lines(
 
         try:
             data = json.loads(line)
-        except (ValueError, RecursionError) as exc:
+        except (ValueError, RecursionError):
             logger.warning(
-                "LLM 流式帧不是 JSON request_id=%s task_id=%s frame=%s",
+                "LLM 流式帧格式异常 request_id=%s task_id=%s",
                 request_id,
                 task_id or "-",
-                _short_text(line, 1000),
             )
-            raise _StreamParseError(
-                f"模型服务返回了非 JSON 流式分片：{_short_text(line)}"
-            ) from exc
+            raise _StreamParseError("模型服务返回了非 JSON 流式分片。") from None
 
-        service_error = _extract_service_error(data)
-        if service_error:
-            logger.warning(
-                "LLM 流式帧返回错误 request_id=%s task_id=%s error=%s raw=%s",
-                request_id,
-                task_id or "-",
-                service_error,
-                _short_text(line, 1000),
-            )
-            raise LLMError(
-                f"模型服务返回错误：{service_error}",
-                retryable=_is_retryable_service_error(data, service_error),
-                authentication_failed=_is_authentication_error(data, service_error),
-            )
+        if _extract_service_error(data):
+            raise upstream_failure(None, data, classify=classify)
 
-        delta, reasoning = diagnostics.observe(data, raw=line)
+        delta, reasoning = diagnostics.observe(data)
         if delta or reasoning:
             record_progress()
         if on_output and reasoning:
@@ -215,13 +203,12 @@ def _read_stream_lines(
             )
         if stream_trace_enabled:
             logger.info(
-                "LLM 流式定位收到响应chunk request_id=%s task_id=%s attempt=%s frame=%s %s raw=%s",
+                "LLM 流式定位收到响应chunk request_id=%s task_id=%s attempt=%s frame=%s %s",
                 request_id,
                 task_id or "-",
                 attempt or "-",
                 diagnostics.frames,
                 _chat_frame_trace(data),
-                _short_text(line, 600),
             )
         if not delta:
             continue
@@ -268,10 +255,9 @@ def _read_stream_lines(
     )
     if not content:
         logger.warning(
-            "LLM 流式响应没有 assistant content request_id=%s task_id=%s samples=%s",
+            "LLM 流式响应没有 assistant content request_id=%s task_id=%s",
             request_id,
             task_id or "-",
-            diagnostics.samples,
         )
         error_type = (
             _ReasoningOnlyResponseError
@@ -373,25 +359,18 @@ class _OpenAIChatDiagnostics:
         self.finish_reasons = set()
         self.full_message = False
         self.usage = None
-        self.response_id = ""
-        self.response_model = ""
-        self.samples = []
 
-    def observe(self, data: dict, *, raw: str) -> tuple[str, str]:
+    def observe(self, data: dict) -> tuple[str, str]:
         self.frames += 1
-        if len(self.samples) < 3:
-            self.samples.append(_short_text(raw, 1000))
         if not isinstance(data, dict):
             return "", ""
-
-        if data.get("id"):
-            self.response_id = str(data["id"])
-        if data.get("model"):
-            self.response_model = str(data["model"])
         if isinstance(data.get("usage"), dict):
-            self.usage = _short_text(
-                json.dumps(data["usage"], ensure_ascii=False), 1000
-            )
+            self.usage = {
+                key: value
+                for key, value in data["usage"].items()
+                if key in {"prompt_tokens", "completion_tokens", "total_tokens"}
+                and type(value) is int
+            }
 
         choices = data.get("choices")
         if choices is None or choices == []:
@@ -402,7 +381,7 @@ class _OpenAIChatDiagnostics:
         choice = choices[0]
         reason = choice.get("finish_reason")
         if reason:
-            self.finish_reasons.add(str(reason))
+            self.finish_reasons.add(_finish_reason(reason))
         if isinstance(choice.get("message"), dict):
             self.full_message = True
         content = reasoning = ""
@@ -432,7 +411,7 @@ class _OpenAIChatDiagnostics:
             f"reasoning_chars={self.reasoning_chars} reasoning_fields={','.join(sorted(self.reasoning_fields)) or '-'} "
             f"tool_call_chunks={self.tool_call_chunks} "
             f"finish_reasons={','.join(sorted(self.finish_reasons)) or '-'} "
-            f"usage={self.usage or '-'} response_id={self.response_id or '-'} response_model={self.response_model or '-'}"
+            f"usage={self.usage or '-'}"
         )
 
 
@@ -459,13 +438,21 @@ def _extract_reasoning(message: dict) -> tuple[str, str]:
     return "", ""
 
 
+def _finish_reason(value):
+    return (
+        value
+        if value in ("stop", "length", "content_filter", "tool_calls", "function_call")
+        else "other"
+    )
+
+
 def _chat_frame_trace(data: dict) -> str:
     if not isinstance(data, dict):
         return f"type={type(data).__name__}"
 
     parts = []
     if data.get("object"):
-        parts.append(f"object={_short_text(data['object'], 80)}")
+        parts.append("object=1")
 
     choices = data.get("choices")
     if isinstance(choices, list):
@@ -480,13 +467,13 @@ def _chat_frame_trace(data: dict) -> str:
                 continue
             finish_reason = choice.get("finish_reason")
             if finish_reason:
-                finish_reasons.add(str(finish_reason))
+                finish_reasons.add(_finish_reason(finish_reason))
             for message in (choice.get("delta"), choice.get("message")):
                 if not isinstance(message, dict):
                     continue
                 role = message.get("role")
-                if role:
-                    roles.add(str(role))
+                if role in ("assistant", "tool"):
+                    roles.add(role)
                 content = message.get("content")
                 if isinstance(content, str):
                     content_chars += len(content)

@@ -7,6 +7,12 @@
   ],
   [
     "index",
+    "idx_model_credentials_owner",
+    "model_credentials",
+    "CREATE INDEX idx_model_credentials_owner ON model_credentials(owner_subject)"
+  ],
+  [
+    "index",
     "idx_profile_items_item",
     "check_profile_items",
     "CREATE INDEX idx_profile_items_item ON check_profile_items(check_item_id)"
@@ -211,6 +217,12 @@
   ],
   [
     "table",
+    "model_credentials",
+    "model_credentials",
+    "CREATE TABLE model_credentials (\n            id TEXT PRIMARY KEY,\n            provider_id INTEGER NOT NULL UNIQUE REFERENCES user_model_providers(id) ON DELETE CASCADE,\n            provider_type TEXT NOT NULL,\n            owner_subject TEXT NOT NULL,\n            version INTEGER NOT NULL,\n            secret_names_json TEXT NOT NULL,\n            ciphertext BLOB,\n            cache BLOB,\n            auth_generation TEXT,\n            auth_expires_at REAL,\n            auth_status TEXT,\n            auth_updated_at TEXT\n        )"
+  ],
+  [
+    "table",
     "product_domains",
     "product_domains",
     "CREATE TABLE product_domains (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            name TEXT NOT NULL,\n            name_key TEXT NOT NULL UNIQUE,\n            created_at TEXT NOT NULL\n        )"
@@ -279,7 +291,7 @@
     "table",
     "tasks",
     "tasks",
-    "CREATE TABLE tasks (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            task_type TEXT NOT NULL DEFAULT 'document_check',\n            ip TEXT NOT NULL,\n            username_snapshot TEXT,\n            owner_subject TEXT,\n            owner_name_snapshot TEXT,\n            owner_source TEXT,\n            submission_token TEXT,\n            original_filename TEXT NOT NULL,\n            stored_filename TEXT NOT NULL,\n            file_type TEXT NOT NULL,\n            file_size INTEGER NOT NULL,\n            document_text TEXT,\n            document_meta_json TEXT,\n            checks_json TEXT NOT NULL,\n            checks_snapshot_json TEXT,\n            retry_check_codes_json TEXT,\n            provider_id INTEGER,\n            provider_name TEXT,\n            model_name TEXT NOT NULL,\n            api_base TEXT NOT NULL,\n            api_key TEXT,\n            request_timeout INTEGER NOT NULL DEFAULT 600,\n            max_input_chars INTEGER NOT NULL DEFAULT 80000,\n            force_disable_thinking INTEGER NOT NULL DEFAULT 0,\n            reasoning_effort TEXT,\n            status TEXT NOT NULL DEFAULT 'queued',\n            progress INTEGER NOT NULL DEFAULT 0,\n            cancel_requested INTEGER NOT NULL DEFAULT 0,\n            claim_token TEXT,\n            lease_expires_at TEXT,\n            result_json TEXT,\n            summary TEXT,\n            error TEXT,\n            created_at TEXT NOT NULL,\n            updated_at TEXT NOT NULL,\n            started_at TEXT,\n            finished_at TEXT,\n            source_files_cleaned_at TEXT\n        , check_profile_id TEXT NOT NULL DEFAULT 'default', check_profile_snapshot_json TEXT)"
+    "CREATE TABLE tasks (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            task_type TEXT NOT NULL DEFAULT 'document_check',\n            ip TEXT NOT NULL,\n            username_snapshot TEXT,\n            owner_subject TEXT,\n            owner_name_snapshot TEXT,\n            owner_source TEXT,\n            submission_token TEXT,\n            original_filename TEXT NOT NULL,\n            stored_filename TEXT NOT NULL,\n            file_type TEXT NOT NULL,\n            file_size INTEGER NOT NULL,\n            document_text TEXT,\n            document_meta_json TEXT,\n            checks_json TEXT NOT NULL,\n            checks_snapshot_json TEXT,\n            retry_check_codes_json TEXT,\n            provider_id INTEGER,\n            provider_name TEXT,\n            model_name TEXT NOT NULL,\n            api_base TEXT NOT NULL,\n            api_key TEXT,\n            request_timeout INTEGER NOT NULL DEFAULT 600,\n            max_input_chars INTEGER NOT NULL DEFAULT 80000,\n            force_disable_thinking INTEGER NOT NULL DEFAULT 0,\n            reasoning_effort TEXT,\n            status TEXT NOT NULL DEFAULT 'queued',\n            progress INTEGER NOT NULL DEFAULT 0,\n            cancel_requested INTEGER NOT NULL DEFAULT 0,\n            claim_token TEXT,\n            lease_expires_at TEXT,\n            result_json TEXT,\n            summary TEXT,\n            error TEXT,\n            created_at TEXT NOT NULL,\n            updated_at TEXT NOT NULL,\n            started_at TEXT,\n            finished_at TEXT,\n            source_files_cleaned_at TEXT\n        , check_profile_id TEXT NOT NULL DEFAULT 'default', check_profile_snapshot_json TEXT, provider_type TEXT NOT NULL DEFAULT 'openai', provider_config_json TEXT, config_version INTEGER NOT NULL DEFAULT 1, credential_id TEXT, model_capabilities_json TEXT)"
   ],
   [
     "table",
@@ -291,13 +303,13 @@
     "table",
     "user_model_configs",
     "user_model_configs",
-    "CREATE TABLE user_model_configs (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            provider_id INTEGER NOT NULL,\n            model_name TEXT NOT NULL,\n            force_disable_thinking INTEGER NOT NULL DEFAULT 0,\n            reasoning_effort TEXT,\n            sort_order INTEGER NOT NULL DEFAULT 0,\n            created_at TEXT NOT NULL,\n            updated_at TEXT NOT NULL,\n            FOREIGN KEY(provider_id) REFERENCES user_model_providers(id) ON DELETE CASCADE,\n            UNIQUE(provider_id, model_name, force_disable_thinking)\n        )"
+    "CREATE TABLE user_model_configs (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            provider_id INTEGER NOT NULL,\n            model_name TEXT NOT NULL,\n            force_disable_thinking INTEGER NOT NULL DEFAULT 0,\n            reasoning_effort TEXT,\n            sort_order INTEGER NOT NULL DEFAULT 0,\n            created_at TEXT NOT NULL,\n            updated_at TEXT NOT NULL, capabilities_json TEXT,\n            FOREIGN KEY(provider_id) REFERENCES user_model_providers(id) ON DELETE CASCADE,\n            UNIQUE(provider_id, model_name, force_disable_thinking)\n        )"
   ],
   [
     "table",
     "user_model_providers",
     "user_model_providers",
-    "CREATE TABLE user_model_providers (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            owner_subject TEXT NOT NULL,\n            name TEXT NOT NULL,\n            api_base TEXT NOT NULL,\n            api_key TEXT,\n            request_timeout INTEGER NOT NULL DEFAULT 600,\n            max_input_chars INTEGER NOT NULL DEFAULT 500000,\n            is_active INTEGER NOT NULL DEFAULT 1,\n            created_at TEXT NOT NULL,\n            updated_at TEXT NOT NULL\n        )"
+    "CREATE TABLE user_model_providers (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            owner_subject TEXT NOT NULL,\n            name TEXT NOT NULL,\n            api_base TEXT NOT NULL,\n            api_key TEXT,\n            request_timeout INTEGER NOT NULL DEFAULT 600,\n            max_input_chars INTEGER NOT NULL DEFAULT 500000,\n            is_active INTEGER NOT NULL DEFAULT 1,\n            created_at TEXT NOT NULL,\n            updated_at TEXT NOT NULL\n        , provider_type TEXT NOT NULL DEFAULT 'openai', provider_config_json TEXT, config_version INTEGER NOT NULL DEFAULT 1, credential_id TEXT, revision INTEGER NOT NULL DEFAULT 1)"
   ],
   [
     "table",

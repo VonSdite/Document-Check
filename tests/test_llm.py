@@ -201,7 +201,8 @@ class LLMResponseParsingTest(unittest.TestCase):
                 document_text="文档",
             )
         self.assertEqual(caught.exception.partial_content, "部分正文")
-        self.assertIn("unavailable", str(caught.exception))
+        self.assertIn("服务暂时不可用", str(caught.exception))
+        self.assertNotIn("unavailable", str(caught.exception))
         self.assertEqual(len(session.calls), 3)
 
     def test_glm_53_reasoning_only_retry_disables_thinking_and_reports_activity(self):
@@ -307,7 +308,9 @@ class LLMResponseParsingTest(unittest.TestCase):
         ):
             with self.subTest(timeout=supplied_timeout):
                 llm._reset_http_session_pools()
-                session = FakeSession([FakeResponse(data={"choices": []})])
+                session = FakeSession(
+                    [FakeResponse(data={"choices": [{"message": {"content": "OK"}}]})]
+                )
                 timeout_kwargs = (
                     {}
                     if supplied_timeout is None
@@ -354,7 +357,7 @@ class LLMResponseParsingTest(unittest.TestCase):
 
         with patch.object(llm.requests, "Session", return_value=fake_session):
             result = llm.test_model_connection(
-                api_base="http://example.test/v1/chat/completions",
+                api_base="https://example.test/v1/chat/completions",
                 api_key="key",
                 model_name="test-model",
             )
@@ -374,7 +377,7 @@ class LLMResponseParsingTest(unittest.TestCase):
 
         with patch.object(llm.requests, "Session", return_value=fake_session):
             result = llm.test_model_connection(
-                api_base="http://example.test/v1/chat/completions",
+                api_base="https://example.test/v1/chat/completions",
                 api_key="key",
                 model_name="test-model",
                 reasoning_effort="high",
@@ -405,7 +408,7 @@ class LLMResponseParsingTest(unittest.TestCase):
             llm.requests, "Session", return_value=fake_session
         ) as session_factory:
             first = llm.run_check(
-                api_base="http://example.test/v1/chat/completions",
+                api_base="https://example.test/v1/chat/completions",
                 api_key="key",
                 model_name="test-model",
                 check_name="规范性",
@@ -413,7 +416,7 @@ class LLMResponseParsingTest(unittest.TestCase):
                 document_text="文档一",
             )
             second = llm.run_check(
-                api_base="http://example.test/v1/chat/completions",
+                api_base="https://example.test/v1/chat/completions",
                 api_key="key",
                 model_name="test-model",
                 check_name="规范性",
@@ -442,7 +445,7 @@ class LLMResponseParsingTest(unittest.TestCase):
 
         with patch.object(llm.requests, "Session", return_value=fake_session):
             llm.run_check(
-                api_base="http://example.test/v1/chat/completions",
+                api_base="https://example.test/v1/chat/completions",
                 api_key="key",
                 model_name="test-model",
                 reasoning_effort="high",
@@ -517,7 +520,7 @@ class LLMResponseParsingTest(unittest.TestCase):
 
         with patch.object(llm.requests, "Session", return_value=fake_session):
             llm.run_check(
-                api_base="http://example.test/v1/chat/completions",
+                api_base="https://example.test/v1/chat/completions",
                 api_key="key",
                 model_name="test-model",
                 check_name="规范性",
@@ -544,7 +547,7 @@ class LLMResponseParsingTest(unittest.TestCase):
 
         with patch.object(llm.requests, "Session", return_value=fake_session):
             llm.run_check(
-                api_base="http://example.test/v1/chat/completions",
+                api_base="https://example.test/v1/chat/completions",
                 api_key="key",
                 model_name="test-model",
                 check_name="规范性",
@@ -584,7 +587,7 @@ class LLMResponseParsingTest(unittest.TestCase):
 
         with patch.object(llm.requests, "Session", return_value=fake_session):
             llm.run_check(
-                api_base="http://example.test/v1/chat/completions",
+                api_base="https://example.test/v1/chat/completions",
                 api_key="key",
                 model_name="test-model",
                 check_name="规范性",
@@ -730,7 +733,7 @@ class LLMResponseParsingTest(unittest.TestCase):
 
         with patch.object(llm.requests, "Session", return_value=fake_session):
             result = llm.run_check(
-                api_base="http://example.test/v1/chat/completions",
+                api_base="https://example.test/v1/chat/completions",
                 api_key="key",
                 model_name="test-model",
                 check_name="规范性",
@@ -832,7 +835,7 @@ class LLMResponseParsingTest(unittest.TestCase):
         with patch.object(llm.requests, "Session", return_value=fake_session):
             with self.assertRaises(llm.LLMRequestCanceled):
                 llm.run_check(
-                    api_base="http://example.test/v1/chat/completions",
+                    api_base="https://example.test/v1/chat/completions",
                     api_key="key",
                     model_name="test-model",
                     check_name="规范性",
@@ -860,7 +863,7 @@ class LLMResponseParsingTest(unittest.TestCase):
             self.assertRaises(llm.LLMRequestCanceled),
         ):
             llm.run_check(
-                api_base="http://example.test/v1/chat/completions",
+                api_base="https://example.test/v1/chat/completions",
                 api_key="key",
                 model_name="test-model",
                 check_name="规范性",
@@ -989,7 +992,7 @@ class LLMResponseParsingTest(unittest.TestCase):
             ]
         )
 
-        with self.assertRaisesRegex(llm.LLMError, "model not found"):
+        with self.assertRaisesRegex(llm.LLMError, "模型不存在"):
             streaming._read_stream_response(response, None)
 
     def test_raises_service_error_from_success_false_json(self):
@@ -1026,7 +1029,7 @@ class LLMResponseParsingTest(unittest.TestCase):
             status_code=400, text='{"error":{"message":"invalid model"}}'
         )
 
-        with self.assertRaisesRegex(llm.LLMError, "模型服务返回 400：invalid model"):
+        with self.assertRaisesRegex(llm.LLMError, "模型服务返回 400：模型不存在"):
             streaming._read_stream_response(response, None)
 
     def test_retries_stream_when_stream_has_no_content(self):
@@ -1053,7 +1056,7 @@ class LLMResponseParsingTest(unittest.TestCase):
             patch.object(llm.time, "sleep") as sleep,
         ):
             result = llm.run_check(
-                api_base="http://example.test/v1/chat/completions",
+                api_base="https://example.test/v1/chat/completions",
                 api_key="key",
                 model_name="test-model",
                 check_name="规范性",
@@ -1075,8 +1078,8 @@ class LLMResponseParsingTest(unittest.TestCase):
         )
         self.assertTrue(fake_session.calls[0][1]["stream"])
         self.assertTrue(fake_session.calls[1][1]["stream"])
-        self.assertFalse(fake_session.calls[0][1]["verify"])
-        self.assertFalse(fake_session.calls[1][1]["verify"])
+        self.assertTrue(fake_session.calls[0][1]["verify"])
+        self.assertTrue(fake_session.calls[1][1]["verify"])
         sleep.assert_called_once_with(2)
 
     def test_stops_repeated_stream_without_retry(self):
@@ -1095,7 +1098,7 @@ class LLMResponseParsingTest(unittest.TestCase):
         with patch.object(llm.requests, "Session", return_value=fake_session):
             with self.assertRaisesRegex(llm.LLMError, "疑似重复输出"):
                 llm.run_check(
-                    api_base="http://example.test/v1/chat/completions",
+                    api_base="https://example.test/v1/chat/completions",
                     api_key="key",
                     model_name="test-model",
                     check_name="规范性",
@@ -1126,7 +1129,7 @@ class LLMResponseParsingTest(unittest.TestCase):
         ):
             with self.assertRaisesRegex(llm.LLMError, "超过字符上限"):
                 llm.run_check(
-                    api_base="http://example.test/v1/chat/completions",
+                    api_base="https://example.test/v1/chat/completions",
                     api_key="key",
                     model_name="test-model",
                     check_name="规范性",
@@ -1288,7 +1291,7 @@ class LLMResponseParsingTest(unittest.TestCase):
             patch.object(llm.time, "sleep"),
         ):
             result = llm.run_check(
-                api_base="http://example.test/v1/chat/completions",
+                api_base="https://example.test/v1/chat/completions",
                 api_key="key",
                 model_name="test-model",
                 check_name="规范性",
@@ -1715,7 +1718,7 @@ class LLMResponseParsingTest(unittest.TestCase):
             patch.object(llm.time, "sleep") as sleep,
         ):
             result = llm.run_check(
-                api_base="http://example.test/v1/chat/completions",
+                api_base="https://example.test/v1/chat/completions",
                 api_key="key",
                 model_name="test-model",
                 check_name="规范性",
@@ -1748,7 +1751,7 @@ class LLMResponseParsingTest(unittest.TestCase):
             self.assertLogs("app.models", level="INFO") as logs,
         ):
             result = llm.run_check(
-                api_base="http://example.test/v1/chat/completions",
+                api_base="https://example.test/v1/chat/completions",
                 api_key="key",
                 model_name="test-model",
                 check_name="规范性",
@@ -1792,7 +1795,7 @@ class LLMResponseParsingTest(unittest.TestCase):
             patch.object(llm.time, "sleep") as sleep,
         ):
             result = llm.run_check(
-                api_base="http://example.test/v1/chat/completions",
+                api_base="https://example.test/v1/chat/completions",
                 api_key="key",
                 model_name="test-model",
                 check_name="规范性",

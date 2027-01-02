@@ -1327,7 +1327,8 @@ class AdminSettingsRouteTest(unittest.TestCase):
         self.assertEqual(task["provider_name"], "测试提供商")
         self.assertEqual(task["model_name"], "model-a")
         self.assertEqual(task["api_base"], "https://example.test/v1/chat/completions")
-        self.assertEqual(task["api_key"], "provider-secret")
+        self.assertIsNone(task["api_key"])
+        self.assertEqual(task["provider_type"], "openai")
         self.assertEqual(task["request_timeout"], 30)
         self.assertEqual(task["max_input_chars"], 80000)
         self.assertEqual(task["reasoning_effort"], expected_reasoning_effort)
@@ -7740,7 +7741,7 @@ class AdminSettingsRouteTest(unittest.TestCase):
         self.assertEqual(json.loads(task["retry_check_codes_json"]), ["check-b"])
         self.assertEqual(json.loads(task["checks_snapshot_json"]), check_snapshot)
         self.assertEqual(json.loads(task["result_json"]), original_results)
-        self.assertEqual(task["api_key"], "current-secret")
+        self.assertIsNone(task["api_key"])
         self.assertEqual(task["provider_name"], "原提供商快照")
         self.assertEqual(task["model_name"], "snapshot-model")
         self.assertEqual(task["api_base"], "https://snapshot.test/v1/chat/completions")
@@ -7947,7 +7948,7 @@ class AdminSettingsRouteTest(unittest.TestCase):
                 .fetchone()
             )
         self.assertEqual(task["status"], "queued")
-        self.assertEqual(task["api_key"], "")
+        self.assertIsNone(task["api_key"])
         self.assertIsNone(task["result_json"])
         self.assertEqual(
             json.loads(task["retry_check_codes_json"]),

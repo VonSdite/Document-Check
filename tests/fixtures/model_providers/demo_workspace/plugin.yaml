@@ -1,0 +1,15 @@
+id: demo_workspace
+name: 示例工作区
+version: "2.1.0"
+api_version: 1
+config_version: 2
+entrypoint: "provider:Provider"
+capabilities:
+  fetch_models: true
+  manual_models: false
+  test_model: true
+  warmup_model: true
+fields:
+  - {name: workspace, type: text, required: true, label: 工作区, default: sandbox}
+  - {name: priority, type: number, label: 优先级, min: 1, max: 9, default: 3, required: true}
+  - {name: compact, type: boolean, label: 紧凑输出, default: true}

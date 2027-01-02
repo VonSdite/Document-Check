@@ -15,6 +15,7 @@ from app.documents.images import image_items_from_meta
 from app.models.client import run_check
 from app.models.errors import LLMError
 from app.models.providers.registry import registry_for
+from app.models.providers.snapshots import check_snapshot
 from app.persistence.connection import get_db, now_text
 from app.persistence.settings import get_bool_setting, get_int_setting
 from app.tasks.activity import (
@@ -104,6 +105,7 @@ class TaskRunner:
                 if cancel_event.is_set():
                     _mark_canceled(db, task_id, claim_token)
                     return
+                check_snapshot(task)
                 task_type = task["task_type"] or DOCUMENT_TASK_TYPE
                 retry_check_codes = _stored_retry_check_codes(task)
                 original_results = (

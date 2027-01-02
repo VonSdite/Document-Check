@@ -1,3 +1,6 @@
+"""用户与管理入口共用提供商表单、探测预算和归属校验。"""
+
+import time
 from functools import wraps
 from threading import BoundedSemaphore
 
@@ -8,33 +11,40 @@ from app.infrastructure.config import DEFAULT_WEB_THREADS
 from app.infrastructure.network import outbound_network_config
 from app.models.client import test_model_connection
 from app.models.discovery import ModelDiscoveryError, fetch_models
-from app.models.errors import LLMError
+from app.models.errors import LLMError, LLMRequestCanceled
 from app.models.payloads import normalize_reasoning_effort
+from app.models.providers.auth import drafts
+from app.models.providers.contracts import ErrorCode, ProviderError
+from app.models.providers.credentials import persistence_issue, protect_existing_keys
+from app.models.providers.drafts import draft_identifier, provider_draft
 from app.models.providers.registry import registry_for
 from app.models.service import (
-    PROVIDER_INPUT_LIMIT_DEFAULT,
-    PROVIDER_TIMEOUT_DEFAULT,
     _delete_user_model_provider,
     _load_user_model_providers,
-    _normalize_provider_input,
-    _parse_model_configs,
-    _provider_connection_data,
-    _provider_model_options,
     _save_user_model_provider,
 )
 from app.models.timeouts import MODEL_CONNECT_TIMEOUT
-from app.web.auth import (
-    _current_user_identity,
-    admin_required,
-)
+from app.web.auth import _current_user_identity, admin_required
 from app.web.common import _form_bool
 from app.web.constants import MODEL_TEST_TIMEOUT_MAX
 
 
+def _error(exc):
+    code = getattr(exc, "code", ErrorCode.PROTOCOL)
+    if isinstance(exc, LLMRequestCanceled):
+        code = ErrorCode.CANCELED
+    response = {"ok": False, "error": str(exc), "code": code}
+    if getattr(exc, "field", ""):
+        response["field"] = exc.field
+    return response, 400
+
+
 def register_models_routes(app):
     registry_for(app)
+    with app.app_context():
+        protect_existing_keys()
     admin_prefix = app.config["ADMIN_URL"]
-    # 连接测试和拉取列表共享额度，为任务页面和取消请求保留处理线程。
+    # 探测共用额度，为任务页面和取消请求保留处理线程。
     probe_slots = BoundedSemaphore(
         max(1, app.config.get("WEB_THREADS", DEFAULT_WEB_THREADS) - 1)
     )
@@ -42,14 +52,28 @@ def register_models_routes(app):
     def limit_probes(view):
         @wraps(view)
         def limited():
+            identity = _current_user_identity()
             if not probe_slots.acquire(blocking=False):
                 return (
-                    {"ok": False, "error": "模型连接测试繁忙，请稍后重试。"},
+                    {
+                        "ok": False,
+                        "error": "模型连接测试繁忙，请稍后重试。",
+                        "code": ErrorCode.RATE_LIMIT,
+                    },
                     429,
                     {"Retry-After": "2"},
                 )
+            started = time.monotonic()
             try:
-                return view()
+                data = request.get_json(silent=True)
+                if not isinstance(data, dict):
+                    raise ProviderError(ErrorCode.CONFIG, "请求数据格式不正确。")
+                result = view(identity.subject, data)
+                if "provider_type" in data or "draft_id" in data:
+                    result["elapsed_ms"] = int((time.monotonic() - started) * 1000)
+                return result
+            except (ModelDiscoveryError, LLMError) as exc:
+                return _error(exc)
             finally:
                 probe_slots.release()
 
@@ -61,61 +85,86 @@ def register_models_routes(app):
 
     @app.post("/models/fetch")
     @limit_probes
-    def user_fetch_models():
-        _current_user_identity()
-        data = request.get_json(silent=True) or {}
-        if not isinstance(data, dict):
-            return {"error": "请求数据格式不正确。"}, 400
-        provider_data = _provider_connection_data(data, "模型拉取")
-        if isinstance(provider_data, str):
-            return {"error": provider_data}, 400
+    def user_fetch_models(owner, data):
         network = outbound_network_config()
-        try:
+        draft = provider_draft(
+            owner, data, "fetch_models", network=network, timeout_limit=60
+        )
+        call = draft.call
+        call.provider.require("fetch_models")
+        if _legacy(data):
             models = fetch_models(
-                api_base=provider_data["api_base"],
-                api_key=provider_data["api_key"],
-                proxy_mode=network["proxy_mode"],
-                proxy=network["proxy"],
-                ssl_verify=network["ssl_verify"],
-                request_timeout=provider_data["request_timeout"],
+                api_base=call.endpoint(),
+                api_key=call.ctx.secret("api_key"),
+                request_timeout=draft.request_timeout,
+                **network,
             )
-        except ModelDiscoveryError as exc:
-            return {"error": str(exc)}, 400
-        return {"fetched_models": models, "fetched_count": len(models)}
+            return {"fetched_models": models, "fetched_count": len(models)}
+        details = call.probe("fetch_models")
+        if not call.provider.supports("manual_models"):
+            for detail in details:
+                detail["catalog_proof"] = draft.proof(detail["id"])
+        return {
+            "fetched_models": [entry["id"] for entry in details],
+            "fetched_count": len(details),
+            "model_details": details,
+        }
+
+    @app.post("/models/verify")
+    @limit_probes
+    def user_verify_model_provider(owner, data):
+        draft = provider_draft(
+            owner,
+            data,
+            "verify_account",
+            network=outbound_network_config(),
+            timeout_limit=MODEL_TEST_TIMEOUT_MAX,
+        )
+        try:
+            message = draft.call.probe("verify_account")
+        except ProviderError:
+            draft.call.cache.state.verified = False
+            raise
+        draft.call.cache.state.verified = True
+        return {"ok": True, "message": message}
+
+    @app.post("/models/warmup")
+    @limit_probes
+    def user_warmup_model(owner, data):
+        draft = _model_probe(owner, data, "warmup_model", outbound_network_config())
+        return {"ok": True, "message": draft.call.probe("warmup_model")}
 
     @app.post("/models/test")
     @limit_probes
-    def user_test_model():
-        _current_user_identity()
-        data = request.get_json(silent=True) or {}
-        if not isinstance(data, dict):
-            return {"ok": False, "error": "请求数据格式不正确。"}, 400
-        provider_data = _provider_connection_data(data, "模型测试")
-        if isinstance(provider_data, str):
-            return {"ok": False, "error": provider_data}, 400
-        model_name = str(data.get("model_name") or "").strip()
-        if not model_name:
-            return {"ok": False, "error": "请先填写模型 ID。"}, 400
+    def user_test_model(owner, data):
         network = outbound_network_config()
-        try:
-            message = test_model_connection(
-                api_base=provider_data["api_base"],
-                api_key=provider_data["api_key"],
-                proxy_mode=network["proxy_mode"],
-                proxy=network["proxy"],
-                ssl_verify=network["ssl_verify"],
-                request_timeout=min(
-                    provider_data["request_timeout"], MODEL_TEST_TIMEOUT_MAX
-                ),
-                model_name=model_name,
-                reasoning_effort=normalize_reasoning_effort(
-                    data.get("reasoning_effort")
-                ),
-                force_disable_thinking=_form_bool(data.get("force_disable_thinking")),
-            )
-        except LLMError as exc:
-            return {"ok": False, "error": str(exc)}, 400
+        draft = _model_probe(owner, data, "test_model", network)
+        call = draft.call
+        builtin = call.ctx.provider_type == "openai"
+        message = test_model_connection(
+            api_base=call.endpoint() if builtin else "",
+            api_key=call.ctx.secret("api_key") if builtin else "",
+            **network,
+            request_timeout=min(draft.request_timeout, MODEL_TEST_TIMEOUT_MAX),
+            model_name=call.ctx.model_id,
+            reasoning_effort=normalize_reasoning_effort(data.get("reasoning_effort")),
+            force_disable_thinking=_form_bool(data.get("force_disable_thinking")),
+            **({} if _legacy(data) else {"provider_call": call}),
+        )
         return {"ok": True, "message": message}
+
+    @app.post("/models/cancel")
+    def user_cancel_model_draft():
+        owner = _current_user_identity().subject
+        data = request.get_json(silent=True)
+        try:
+            draft_id = draft_identifier(
+                data.get("draft_id") if isinstance(data, dict) else None
+            )
+        except ProviderError as exc:
+            return _error(exc)
+        drafts().cancel(owner, draft_id)
+        return {"ok": True}
 
     @app.route(f"{admin_prefix}/models", methods=["GET", "POST"])
     @admin_required
@@ -123,32 +172,56 @@ def register_models_routes(app):
         return _model_management_response(_current_user_identity(), "admin_models")
 
 
+def _legacy(data):
+    return (
+        not {"provider_type", "provider_id", "config", "secrets", "draft_id"}
+        & data.keys()
+    )
+
+
+def _model_probe(owner, data, action, network):
+    draft = provider_draft(
+        owner, data, action, network=network, timeout_limit=MODEL_TEST_TIMEOUT_MAX
+    )
+    call = draft.call
+    call.provider.require(action)
+    call.capabilities = draft.check_model(
+        {
+            **data,
+            "model_name": call.ctx.model_id,
+            "force_disable_thinking": _form_bool(data.get("force_disable_thinking")),
+        }
+    )
+    return draft
+
+
 def _model_management_response(identity: UserIdentity, redirect_endpoint: str):
     if request.method == "POST":
-        action = request.form.get("action", "save")
-        provider_id = request.form.get("provider_id")
-        if action == "delete":
-            if _delete_user_model_provider(identity.subject, provider_id):
-                flash("模型提供商已删除。", "success")
+        form = request.form.to_dict()
+        provider_id = form.get("provider_id")
+        try:
+            if form.get("action") == "delete":
+                saved = _delete_user_model_provider(identity.subject, provider_id)
+                message = "模型提供商已删除。"
             else:
-                flash("模型提供商不存在。", "error")
-            return redirect(url_for(redirect_endpoint))
-
-        provider_data = _provider_form_data()
-        if isinstance(provider_data, str):
-            flash(provider_data, "error")
-            return redirect(url_for(redirect_endpoint))
-
-        if _save_user_model_provider(identity.subject, provider_id, provider_data):
-            flash("模型提供商已保存。", "success")
+                saved = _save_user_model_provider(identity.subject, provider_id, form)
+                message = "模型提供商已保存。"
+            if not saved:
+                raise ProviderError(ErrorCode.CONFIG, "模型提供商不存在。")
+        except ProviderError as exc:
+            if request.accept_mimetypes.best == "application/json":
+                return _error(exc)
+            flash(str(exc), "error")
         else:
-            flash("模型提供商不存在。", "error")
+            if request.accept_mimetypes.best == "application/json":
+                return {"ok": True, "message": message}
+            flash(message, "success")
         return redirect(url_for(redirect_endpoint))
 
     providers = _load_user_model_providers(identity.subject)
     models_by_provider = {
         provider["id"]: sorted(
-            _provider_model_options(provider),
+            [dict(model, enabled=True) for model in provider["models"]],
             key=lambda model: (model["model_name"], model["force_disable_thinking"]),
         )
         for provider in providers
@@ -156,29 +229,9 @@ def _model_management_response(identity: UserIdentity, redirect_endpoint: str):
     return render_template(
         "user_models.html",
         providers=providers,
+        provider_types=registry_for().public(),
+        credential_notice=persistence_issue(identity.subject),
         models_by_provider=models_by_provider,
         model_connect_timeout=MODEL_CONNECT_TIMEOUT,
         active_nav="models",
-    )
-
-
-def _provider_form_data() -> dict | str:
-    return _normalize_provider_input(
-        {
-            "name": request.form.get("name", ""),
-            "api_base": request.form.get("api_base", ""),
-            "api_key": request.form.get("api_key", ""),
-            "request_timeout": request.form.get(
-                "request_timeout", str(PROVIDER_TIMEOUT_DEFAULT)
-            ),
-            "max_input_chars": request.form.get(
-                "max_input_chars", str(PROVIDER_INPUT_LIMIT_DEFAULT)
-            ),
-            "is_active": request.form.get("is_active") == "on",
-            "models": _parse_model_configs(
-                request.form.get("model_configs", ""),
-                request.form.get("models", ""),
-            ),
-        },
-        require_models=True,
     )

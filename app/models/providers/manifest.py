@@ -151,7 +151,9 @@ class Manifest:
             key: getattr(self, key) for key in ("id", "name", "fields", "capabilities")
         }
 
-    def validate(self, config: dict, secrets: dict) -> tuple[dict, dict]:
+    def validate(
+        self, config: dict, secrets: dict, *, require_secrets=True
+    ) -> tuple[dict, dict]:
         public, private = {}, {}
         if not isinstance(config, dict) or not isinstance(secrets, dict):
             raise ProviderError(ErrorCode.CONFIG, "配置和凭据需分别使用对象。")
@@ -163,7 +165,7 @@ class Manifest:
             if isinstance(value, str) and spec["type"] == "text":
                 value = value.strip()
             if value is None or value == "":
-                if spec["required"]:
+                if spec["required"] and (not sensitive or require_secrets):
                     raise ProviderError(
                         ErrorCode.CONFIG, f"请填写{spec['label']}。", field=name
                     )

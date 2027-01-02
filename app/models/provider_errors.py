@@ -10,6 +10,12 @@ import requests
 from app.models.errors import (
     LLMError,
 )
+from app.models.providers.contracts import (
+    MESSAGES,
+    ErrorCode,
+    ProviderError,
+    UpstreamError,
+)
 
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
@@ -74,41 +80,112 @@ def _is_output_token_limit_unsupported_error(error: Exception) -> bool:
     return any(marker in text for marker in unsupported_markers)
 
 
+def upstream_failure(
+    status: int | None, data, raw: str = "", classify=None
+) -> ProviderError:
+    detail = _extract_service_error(data) or _extract_http_error_detail(raw) or raw
+    obj = data if isinstance(data, dict) else {}
+    source = obj["error"] if isinstance(obj.get("error"), dict) else obj
+    code = str(
+        source.get("code") or source.get("errorCode") or source.get("type") or ""
+    )
+    if classify:
+        specific = classify(UpstreamError(status, code, detail, data))
+        if specific is not None:
+            return specific
+    text = f"{code} {detail}".lower()
+    compact = re.sub(r"[\s_-]+", "", text)
+    retryable = (
+        status is None
+        or status in (408, 409, 425, 429)
+        or status >= 500
+        and status not in (501, 505, 511)
+    ) and _is_retryable_service_error(data, detail)
+    category = ErrorCode.PROTOCOL
+    message = ""
+    if status == 403 or any(
+        x in compact
+        for x in (
+            "forbidden",
+            "permissiondenied",
+            "permissionerror",
+            "accessdenied",
+            "权限不足",
+            "无权限",
+        )
+    ):
+        category = ErrorCode.FORBIDDEN
+    elif any(
+        x in compact
+        for x in ("tokenexpired", "expiredtoken", "accesstokenexpired", "令牌已过期")
+    ):
+        category = ErrorCode.EXPIRED
+    elif status == 401 or _is_authentication_error(data, detail):
+        category = ErrorCode.INVALID
+    elif status == 404 or any(
+        x in compact
+        for x in (
+            "modelnotfound",
+            "invalidmodel",
+            "unknownmodel",
+            "modeldoesnotexist",
+            "模型不存在",
+        )
+    ):
+        category = ErrorCode.NOT_FOUND
+        retryable = False
+    elif retryable and _is_provider_capacity_error(status, detail):
+        category = ErrorCode.RATE_LIMIT
+        message = "模型服务繁忙或触发限流，请稍后重试，或在系统设置中降低系统同时执行任务数、单用户同时执行任务数、单任务检查项并发数。"
+    elif status in (408, 504) or "超时" in detail:
+        category = ErrorCode.TIMEOUT
+        message = "模型调用超时，请稍后重试。"
+    elif _is_image_input_unsupported_error(LLMError(detail)):
+        message = "当前模型不支持图片输入。"
+    elif _is_json_response_format_unsupported_error(LLMError(detail)):
+        message = "模型服务不支持 response_format 参数。"
+    elif _is_output_token_limit_unsupported_error(LLMError(detail)):
+        message = "模型服务不支持 max_completion_tokens 参数。"
+    elif status and status >= 500 or "unavailable" in text:
+        message = "模型服务暂时不可用，请稍后重试。"
+    elif (
+        "quota" in text or "balance" in text or "余额不足" in text or "配额不足" in text
+    ):
+        message = "当前账号额度不足，请核对用量。"
+    elif "context" in text or "input too long" in text:
+        message = "模型上下文长度受限，请缩短输入或更换模型。"
+    prefix = f"模型服务返回 {status}：" if status else ""
+    return ProviderError(
+        category,
+        prefix + (message or MESSAGES[category]),
+        retryable=retryable,
+        status_code=status,
+        refresh=category == ErrorCode.EXPIRED,
+    )
+
+
 def _raise_for_http_error(
-    response, *, request_id: str = "-", task_id: Optional[int] = None
+    response, *, request_id: str = "-", task_id: Optional[int] = None, classify=None
 ):
-    if response.status_code >= 400:
-        try:
-            raw_body = response.text
-        except requests.RequestException:
-            raw_body = "错误响应正文读取失败"
-        body = _short_text(raw_body, 1500)
-        logger.warning(
-            "LLM HTTP 错误 request_id=%s task_id=%s status=%s body=%s",
-            request_id,
-            task_id or "-",
-            response.status_code,
-            body,
-        )
-        try:
-            data = json.loads(raw_body)
-        except (TypeError, ValueError):
-            data = None
-        retryable = (
-            response.status_code in (408, 409, 425, 429)
-            or (
-                response.status_code >= 500
-                and response.status_code not in (501, 505, 511)
-            )
-        ) and _is_retryable_service_error(
-            data, _extract_http_error_detail(raw_body) or body
-        )
-        raise LLMError(
-            _http_error_message(response.status_code, body, retryable=retryable),
-            retryable=retryable,
-            status_code=response.status_code,
-            authentication_failed=_is_authentication_error(data, raw_body),
-        )
+    if response.status_code < 300:
+        return
+    try:
+        raw = response.text
+    except requests.RequestException:
+        raw = ""
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError, RecursionError):
+        data = None
+    failure = upstream_failure(response.status_code, data, raw, classify)
+    logger.warning(
+        "LLM HTTP 错误 request_id=%s task_id=%s status=%s code=%s",
+        request_id,
+        task_id or "-",
+        response.status_code,
+        failure.code,
+    )
+    raise failure
 
 
 def _is_image_input_unsupported_error(error: LLMError) -> bool:
@@ -304,20 +381,10 @@ def _is_retryable_service_error(data, detail: str) -> bool:
     return not any(marker in text for marker in permanent_markers)
 
 
-def _http_error_message(status_code: int, body: str, *, retryable: bool = True) -> str:
-    detail = _extract_http_error_detail(body) or body
-    if retryable and _is_provider_capacity_error(status_code, detail):
-        return (
-            f"模型服务繁忙或触发限流（HTTP {status_code}）：{_short_text(detail, 500)}。"
-            "请稍后重试，或在系统设置中降低系统同时执行任务数、单用户同时执行任务数、单任务检查项并发数。"
-        )
-    return f"模型服务返回 {status_code}：{detail}"
-
-
 def _extract_http_error_detail(body: str) -> str:
     try:
         data = json.loads(body)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return ""
     service_error = _extract_service_error(data)
     if service_error:

@@ -1,0 +1,17 @@
+id: demo_account
+name: 示例账号服务
+version: "1.0.0"
+api_version: 1
+config_version: 1
+entrypoint: "provider:Provider"
+capabilities:
+  verify_account: true
+  fetch_models: true
+  manual_models: true
+  test_model: true
+  reasoning_effort: true
+  disable_thinking: true
+fields:
+  - {name: account, label: 账号, type: text, required: true, max_length: 64}
+  - {name: password, label: 密码, type: secret, required: true}
+  - {name: region, label: 区域, type: select, options: [east, west], required: true, default: east, description: 选择账号所在的模拟区域。}

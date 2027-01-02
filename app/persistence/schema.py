@@ -170,6 +170,22 @@ def init_db():
             UNIQUE(provider_id, model_name, force_disable_thinking)
         );
 
+        CREATE TABLE IF NOT EXISTS model_credentials (
+            id TEXT PRIMARY KEY,
+            provider_id INTEGER NOT NULL UNIQUE REFERENCES user_model_providers(id) ON DELETE CASCADE,
+            provider_type TEXT NOT NULL,
+            owner_subject TEXT NOT NULL,
+            version INTEGER NOT NULL,
+            secret_names_json TEXT NOT NULL,
+            ciphertext BLOB,
+            cache BLOB,
+            auth_generation TEXT,
+            auth_expires_at REAL,
+            auth_status TEXT,
+            auth_updated_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_model_credentials_owner ON model_credentials(owner_subject);
+
         CREATE TABLE IF NOT EXISTS ip_usernames (
             ip TEXT PRIMARY KEY,
             username TEXT NOT NULL,
@@ -367,6 +383,14 @@ def init_db():
     _ensure_column(db, "tasks", "force_disable_thinking", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(db, "tasks", "reasoning_effort", "TEXT")
     _ensure_column(db, "user_model_configs", "reasoning_effort", "TEXT")
+    for table in ("tasks", "user_model_providers"):
+        _ensure_column(db, table, "provider_type", "TEXT NOT NULL DEFAULT 'openai'")
+        _ensure_column(db, table, "provider_config_json", "TEXT")
+        _ensure_column(db, table, "config_version", "INTEGER NOT NULL DEFAULT 1")
+        _ensure_column(db, table, "credential_id", "TEXT")
+    _ensure_column(db, "user_model_providers", "revision", "INTEGER NOT NULL DEFAULT 1")
+    _ensure_column(db, "user_model_configs", "capabilities_json", "TEXT")
+    _ensure_column(db, "tasks", "model_capabilities_json", "TEXT")
     _ensure_column(db, "tasks", "owner_subject", "TEXT")
     _ensure_column(db, "tasks", "owner_name_snapshot", "TEXT")
     _ensure_column(db, "tasks", "owner_source", "TEXT")

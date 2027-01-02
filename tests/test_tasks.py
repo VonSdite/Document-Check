@@ -3779,7 +3779,7 @@ class TaskExecutionTest(unittest.TestCase):
             (VIDEO_TASK_TYPE, "frames"),
         ):
             with self.subTest(task_type=task_type):
-                task_id = self._insert_running_document_task(checks)
+                task_id = self._insert_running_document_task(checks, api_key=None)
                 get_db().execute(
                     "UPDATE tasks SET task_type=?, document_meta_json=?, "
                     "claim_token='media-test', lease_expires_at='2099-01-01 00:00:00' WHERE id=?",

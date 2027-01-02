@@ -3,6 +3,7 @@ from urllib.parse import urlparse
 
 import requests
 
+from app.models.providers.http import check_endpoint
 from app.models.timeouts import model_request_timeout
 from app.transport.http import configure_session, watch_transfer
 
@@ -20,6 +21,7 @@ def fetch_models(
     ssl_verify: bool = False,
     request_timeout: int = 30,
 ) -> list[str]:
+    check_endpoint(api_base, sensitive=bool(api_key), public=True)
     headers = {"Accept": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
@@ -32,7 +34,7 @@ def fetch_models(
         request_kwargs = {
             "headers": headers,
             "timeout": model_request_timeout(read_timeout),
-            "verify": ssl_verify,
+            "verify": True if api_key else ssl_verify,
             "allow_redirects": False,
         }
         if proxy_mode == "custom":
@@ -45,17 +47,19 @@ def fetch_models(
             try:
                 with watch_transfer(read_timeout):
                     response = session.get(url, **request_kwargs)
-                if response.status_code >= 400:
-                    errors.append(f"{url} 返回 {response.status_code}")
+                if response.status_code >= 300:
+                    errors.append(f"模型目录返回 {response.status_code}")
+                    if response.status_code in (401, 403, 429):
+                        break
                     continue
                 models = _extract_models_from_payload(response.json())
                 if models:
                     return models
-                errors.append(f"{url} 未返回模型")
-            except requests.RequestException as exc:
-                errors.append(f"{url} 请求失败：{exc}")
-            except ValueError as exc:
-                errors.append(f"{url} 返回的 JSON 无法解析：{exc}")
+                errors.append("模型目录为空")
+            except requests.RequestException:
+                errors.append("目录请求失败，请检查网络和证书")
+            except ValueError:
+                errors.append("模型目录格式异常")
             finally:
                 if response is not None:
                     response.close()

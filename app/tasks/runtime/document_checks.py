@@ -29,6 +29,7 @@ from app.contracts.records import row_value
 from app.contracts.task_types import DOCUMENT_TASK_TYPE
 from app.infrastructure.network import outbound_network_config
 from app.models.errors import LLMError, LLMIncompleteResponseError
+from app.models.providers.snapshots import request_binding
 from app.persistence.connection import get_db
 from app.reporting.items import _result_report_items
 from app.tasks.activity import (
@@ -359,8 +360,7 @@ class CheckExecution:
         checks.inputs.validate([self.item], task["max_input_chars"])
         network = outbound_network_config()
         kwargs = {
-            "api_base": task["api_base"],
-            "api_key": task["api_key"],
+            **request_binding(task),
             "proxy_mode": network["proxy_mode"],
             "proxy": network["proxy"],
             "ssl_verify": network["ssl_verify"],

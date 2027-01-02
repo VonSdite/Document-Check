@@ -256,7 +256,7 @@ class RuleAnalysisTest(unittest.TestCase):
         with HTTPServer(("127.0.0.1", 0), Model) as server:
             with self.app.app_context(), get_db() as db:
                 db.execute(
-                    "UPDATE user_model_providers SET api_base=?",
+                    "UPDATE user_model_providers SET api_base=?, api_key=NULL",
                     (f"http://127.0.0.1:{server.server_port}/v1",),
                 )
             worker = threading.Thread(target=server.serve_forever, daemon=True)

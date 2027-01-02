@@ -144,14 +144,16 @@ _TASK_INSERT = """
         submission_token, original_filename, stored_filename, file_type, file_size,
         document_meta_json, checks_json, checks_snapshot_json, check_profile_id,
         check_profile_snapshot_json, provider_id, provider_name, model_name, api_base,
-        api_key, request_timeout, max_input_chars, force_disable_thinking, reasoning_effort,
+        provider_type, config_version, provider_config_json, credential_id, model_capabilities_json,
+        request_timeout, max_input_chars, force_disable_thinking, reasoning_effort,
         status, progress, created_at, updated_at
     ) VALUES (
         :task_type, :ip, :owner_name, :owner_subject, :owner_name, :owner_source,
         :submission_token, :original_filename, :stored_filename, :file_type, :file_size,
         :document_meta_json, :checks_json, :checks_snapshot_json, :check_profile_id,
         :check_profile_snapshot_json, :provider_id, :provider_name, :model_name, :api_base,
-        :api_key, :request_timeout, :max_input_chars, :force_disable_thinking, :reasoning_effort,
+        :provider_type, :config_version, :provider_config_json, :credential_id, :model_capabilities_json,
+        :request_timeout, :max_input_chars, :force_disable_thinking, :reasoning_effort,
         'queued', 0, :created_at, :created_at
     )
 """
@@ -181,6 +183,12 @@ def _submission_snapshot(identity, submission, task_type, label, messages):
     if model is None:
         messages.append(("请选择可用模型。", "error"))
         return None
+    if (
+        task_type in {IMAGE_TASK_TYPE, VIDEO_TASK_TYPE}
+        and model["capabilities"].get("supports_images") is False
+    ):
+        messages.append(("此模型不支持图片输入，请选择支持图片识别的模型。", "error"))
+        return None
     profile = check_profile_snapshot(checks)
     return {
         "task_type": task_type,
@@ -197,7 +205,13 @@ def _submission_snapshot(identity, submission, task_type, label, messages):
         "provider_name": model["provider_name"],
         "model_name": model["model_name"],
         "api_base": model["api_base"],
-        "api_key": model["api_key"],
+        "provider_type": model["provider_type"],
+        "config_version": model["config_version"],
+        "credential_id": model["credential_id"],
+        "provider_config_json": model["provider_config_json"],
+        "model_capabilities_json": json.dumps(
+            model["capabilities"], ensure_ascii=False
+        ),
         "request_timeout": model["request_timeout"],
         "max_input_chars": model["max_input_chars"],
         "force_disable_thinking": int(model["force_disable_thinking"]),

@@ -449,6 +449,14 @@
     ]
   ],
   [
+    "/models/cancel",
+    "user_cancel_model_draft",
+    [
+      "OPTIONS",
+      "POST"
+    ]
+  ],
+  [
     "/models/fetch",
     "user_fetch_models",
     [
@@ -459,6 +467,22 @@
   [
     "/models/test",
     "user_test_model",
+    [
+      "OPTIONS",
+      "POST"
+    ]
+  ],
+  [
+    "/models/verify",
+    "user_verify_model_provider",
+    [
+      "OPTIONS",
+      "POST"
+    ]
+  ],
+  [
+    "/models/warmup",
+    "user_warmup_model",
     [
       "OPTIONS",
       "POST"

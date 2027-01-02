@@ -5,6 +5,7 @@ import threading
 import time
 import uuid
 from typing import Callable, Optional
+from urllib.parse import urlsplit
 
 import requests
 
@@ -37,20 +38,23 @@ from app.models.prompt_templates import (
 )
 from app.models.provider_errors import (
     _extract_service_error,
-    _is_authentication_error,
     _is_image_input_unsupported_error,
     _is_json_response_format_unsupported_error,
     _is_output_token_limit_unsupported_error,
     _is_retryable_request_error,
-    _is_retryable_service_error,
     _raise_for_http_error,
-    _short_text,
+    upstream_failure,
 )
 from app.models.providers.compatibility import (
     _THINKING_DISABLE_ADAPTERS,
     _apply_json_object_response_format,
     _thinking_payload_adapter,
 )
+from app.models.providers.contracts import ErrorCode, ModelRequest, ProviderError
+from app.models.providers.http import check_endpoint, request_options
+from app.models.providers.openai import openai_headers
+from app.models.providers.runtime import ProviderCall, bound_call
+from app.models.providers.snapshots import request_binding
 from app.models.session_pool import (
     _reset_http_session_pools as _reset_http_session_pools,
 )
@@ -87,15 +91,22 @@ def _wait_before_retry(
     raise_if_request_canceled(cancel_event, check_canceled, poll=True)
 
 
+def _builtin(snapshot):
+    return snapshot is None or snapshot["provider_type"] == "openai"
+
+
 def run_rule_analysis(
     *, model: dict, network: dict, instructions: str, content: str
 ) -> str:
     """复用推理客户端，使用独立的规则分析输出格式。"""
-    api_base = model["api_base"]
+    connection = request_binding(model)
+    api_base = connection["api_base"]
+    provider_snapshot = connection.get("provider_snapshot")
     name = model["model_name"]
-    headers = {"Content-Type": "application/json"}
-    if model["api_key"]:
-        headers["Authorization"] = f"Bearer {model['api_key']}"
+    headers = {
+        "Content-Type": "application/json",
+        **openai_headers(connection["api_key"]),
+    }
     payload = {
         "model": name,
         "messages": [
@@ -106,11 +117,16 @@ def run_rule_analysis(
         "max_completion_tokens": _MAX_COMPLETION_TOKENS,
     }
     _apply_reasoning_effort(payload, model.get("reasoning_effort"))
-    _apply_json_object_response_format(payload, api_base=api_base, model_name=name)
+    if _builtin(provider_snapshot):
+        _apply_json_object_response_format(payload, api_base=api_base, model_name=name)
     if model["force_disable_thinking"]:
         _disable_thinking_in_payload(payload, api_base=api_base, model_name=name)
     return _run_payload_with_retries(
-        endpoint=_chat_completions_endpoint(api_base),
+        endpoint=_chat_completions_endpoint(api_base)
+        if _builtin(provider_snapshot)
+        else api_base,
+        provider_snapshot=provider_snapshot,
+        action="rule_analysis",
         headers=headers,
         payload=payload,
         proxy_mode=network["proxy_mode"],
@@ -129,6 +145,7 @@ def run_check(
     *,
     api_base: str,
     api_key: Optional[str],
+    provider_snapshot: dict | None = None,
     proxy_mode: str = "direct",
     proxy: Optional[str] = None,
     ssl_verify: bool = False,
@@ -153,11 +170,12 @@ def run_check(
     raise_if_request_canceled(cancel_event, check_canceled, poll=True)
     document_text = compact_model_document_text(document_text)
     request_id = uuid.uuid4().hex[:12]
-    endpoint = _chat_completions_endpoint(api_base)
-
-    headers = {"Content-Type": "application/json"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
+    endpoint = (
+        _chat_completions_endpoint(api_base)
+        if _builtin(provider_snapshot)
+        else api_base
+    )
+    headers = {"Content-Type": "application/json", **openai_headers(api_key)}
 
     issue_limit = _normalized_issue_output_limit(issue_output_limit)
     output_token_limit = (
@@ -188,9 +206,10 @@ def run_check(
     _apply_reasoning_effort(payload, reasoning_effort)
     if output_token_limit is not None:
         payload["max_completion_tokens"] = output_token_limit
-    _apply_json_object_response_format(
-        payload, api_base=api_base, model_name=model_name
-    )
+    if _builtin(provider_snapshot):
+        _apply_json_object_response_format(
+            payload, api_base=api_base, model_name=model_name
+        )
     if force_disable_thinking:
         _disable_thinking_in_payload(payload, api_base=api_base, model_name=model_name)
 
@@ -198,7 +217,7 @@ def run_check(
         "LLM 请求开始 request_id=%s task_id=%s endpoint=%s model=%s check=%s proxy_mode=%s ssl_verify=%s connect_timeout=%s read_timeout=%s force_disable_thinking=%s max_completion_tokens=%s stream_char_limit=%s prompt_chars=%s document_chars=%s",
         request_id,
         task_id or "-",
-        endpoint,
+        urlsplit(endpoint).hostname,
         model_name,
         check_name,
         proxy_mode,
@@ -213,6 +232,7 @@ def run_check(
 
     return _run_payload_with_retries(
         endpoint=endpoint,
+        provider_snapshot=provider_snapshot,
         headers=headers,
         payload=payload,
         proxy_mode=proxy_mode,
@@ -235,6 +255,7 @@ def run_image_check(
     *,
     api_base: str,
     api_key: Optional[str],
+    provider_snapshot: dict | None = None,
     proxy_mode: str = "direct",
     proxy: Optional[str] = None,
     ssl_verify: bool = False,
@@ -259,11 +280,12 @@ def run_image_check(
 ) -> str:
     raise_if_request_canceled(cancel_event, check_canceled, poll=True)
     request_id = uuid.uuid4().hex[:12]
-    endpoint = _chat_completions_endpoint(api_base)
-
-    headers = {"Content-Type": "application/json"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
+    endpoint = (
+        _chat_completions_endpoint(api_base)
+        if _builtin(provider_snapshot)
+        else api_base
+    )
+    headers = {"Content-Type": "application/json", **openai_headers(api_key)}
 
     image_data_url = str(image_data_url or "").strip()
     if not image_data_url.startswith("data:image/"):
@@ -303,9 +325,10 @@ def run_image_check(
         "max_completion_tokens": _MAX_COMPLETION_TOKENS,
     }
     _apply_reasoning_effort(payload, reasoning_effort)
-    _apply_json_object_response_format(
-        payload, api_base=api_base, model_name=model_name
-    )
+    if _builtin(provider_snapshot):
+        _apply_json_object_response_format(
+            payload, api_base=api_base, model_name=model_name
+        )
     if force_disable_thinking:
         _disable_thinking_in_payload(payload, api_base=api_base, model_name=model_name)
 
@@ -313,7 +336,7 @@ def run_image_check(
         "LLM 图片请求开始 request_id=%s task_id=%s endpoint=%s model=%s check=%s image=%s position=%s proxy_mode=%s ssl_verify=%s connect_timeout=%s read_timeout=%s force_disable_thinking=%s max_completion_tokens=%s stream_char_limit=%s prompt_chars=%s data_url_chars=%s",
         request_id,
         task_id or "-",
-        endpoint,
+        urlsplit(endpoint).hostname,
         model_name,
         check_name,
         image_name,
@@ -330,6 +353,7 @@ def run_image_check(
 
     return _run_payload_with_retries(
         endpoint=endpoint,
+        provider_snapshot=provider_snapshot,
         headers=headers,
         payload=payload,
         proxy_mode=proxy_mode,
@@ -353,6 +377,7 @@ def run_multimodal_document_check(
     *,
     api_base: str,
     api_key: Optional[str],
+    provider_snapshot: dict | None = None,
     proxy_mode: str = "direct",
     proxy: Optional[str] = None,
     ssl_verify: bool = False,
@@ -380,11 +405,12 @@ def run_multimodal_document_check(
     raise_if_request_canceled(cancel_event, check_canceled, poll=True)
     document_text = compact_model_document_text(document_text)
     request_id = uuid.uuid4().hex[:12]
-    endpoint = _chat_completions_endpoint(api_base)
-
-    headers = {"Content-Type": "application/json"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
+    endpoint = (
+        _chat_completions_endpoint(api_base)
+        if _builtin(provider_snapshot)
+        else api_base
+    )
+    headers = {"Content-Type": "application/json", **openai_headers(api_key)}
 
     if not image_items:
         raise LLMError("未提供可发送给多模态模型的图片。", retryable=False)
@@ -446,9 +472,10 @@ def run_multimodal_document_check(
         "max_completion_tokens": _MAX_COMPLETION_TOKENS,
     }
     _apply_reasoning_effort(payload, reasoning_effort)
-    _apply_json_object_response_format(
-        payload, api_base=api_base, model_name=model_name
-    )
+    if _builtin(provider_snapshot):
+        _apply_json_object_response_format(
+            payload, api_base=api_base, model_name=model_name
+        )
     if force_disable_thinking:
         _disable_thinking_in_payload(payload, api_base=api_base, model_name=model_name)
 
@@ -457,7 +484,7 @@ def run_multimodal_document_check(
         "LLM 图文联合请求开始 request_id=%s task_id=%s endpoint=%s model=%s check=%s batch=%s/%s images=%s proxy_mode=%s ssl_verify=%s connect_timeout=%s read_timeout=%s force_disable_thinking=%s max_completion_tokens=%s stream_char_limit=%s prompt_chars=%s document_chars=%s data_url_chars=%s",
         request_id,
         task_id or "-",
-        endpoint,
+        urlsplit(endpoint).hostname,
         model_name,
         check_name,
         batch_index,
@@ -476,6 +503,7 @@ def run_multimodal_document_check(
 
     return _run_payload_with_retries(
         endpoint=endpoint,
+        provider_snapshot=provider_snapshot,
         headers=headers,
         payload=payload,
         proxy_mode=proxy_mode,
@@ -514,7 +542,31 @@ def _run_payload_with_retries(
     on_activity: Optional[Callable[[str, int | None], None]] = None,
     on_output: Optional[Callable[[dict], None]] = None,
     image_input: bool = False,
+    provider_snapshot: dict | None = None,
+    provider_call: ProviderCall | None = None,
+    action: str = "inference",
 ) -> str:
+    if provider_snapshot is not None:
+        provider_call = bound_call(
+            provider_snapshot,
+            network={
+                "proxy_mode": proxy_mode,
+                "proxy": proxy,
+                "ssl_verify": ssl_verify,
+            },
+            timeout=request_timeout,
+            action=action,
+            model_id=payload["model"],
+            cancel_event=cancel_event,
+            check_canceled=check_canceled,
+        )
+    if (
+        image_input
+        and provider_call
+        and provider_call.capabilities.get("supports_images") is False
+    ):
+        raise ProviderError(ErrorCode.CONFIG, "当前模型不支持图片输入，请更换模型。")
+    output_seen = False
     last_error = None
     last_incomplete_response = None
     active_payload = dict(payload)
@@ -542,13 +594,19 @@ def _run_payload_with_retries(
             on_content(content)
 
         def on_attempt_delta(delta: str):
-            attempt_parts.append(delta)
-            emit_attempt_content()
+            nonlocal output_seen
+            output_seen = True
+            if on_content:
+                attempt_parts.append(delta)
+                emit_attempt_content()
 
         stream_id = uuid.uuid4().hex
         stream_attempt = attempt
 
         def emit_output(event):
+            nonlocal output_seen
+            if event.get("text"):
+                output_seen = True
             if on_output:
                 on_output(dict(event, stream=stream_id, attempt=stream_attempt))
 
@@ -556,15 +614,31 @@ def _run_payload_with_retries(
             if on_activity:
                 on_activity("waiting", attempt)
             emit_output({"kind": "start"})
+            if provider_call:
+                request = provider_call.prepare(active_payload, attempt)
+                sensitive = provider_call.sensitive(request)
+            else:
+                request = ModelRequest(
+                    endpoint,
+                    headers,
+                    {
+                        **active_payload,
+                        "stream": True,
+                        "stream_options": {"include_usage": True},
+                    },
+                )
+                sensitive = "Authorization" in headers
+                check_endpoint(endpoint, sensitive=sensitive)
             content = _run_check_attempt(
-                endpoint=endpoint,
-                headers=headers,
-                payload=active_payload,
+                endpoint=request.endpoint,
+                headers=request.headers,
+                payload=request.body,
+                classify=provider_call.classify if provider_call else None,
                 proxy_mode=proxy_mode,
                 proxy=proxy,
-                ssl_verify=ssl_verify,
+                ssl_verify=True if sensitive else ssl_verify,
                 request_timeout=request_timeout,
-                on_delta=on_attempt_delta if on_content else None,
+                on_delta=on_attempt_delta,
                 request_id=request_id,
                 task_id=task_id,
                 attempt=attempt,
@@ -572,7 +646,7 @@ def _run_payload_with_retries(
                 cancel_event=cancel_event,
                 check_canceled=check_canceled,
                 on_activity=on_activity,
-                on_output=emit_output if on_output else None,
+                on_output=emit_output,
             )
             if on_content and not attempt_parts and content:
                 on_content(content)
@@ -592,19 +666,31 @@ def _run_payload_with_retries(
             if isinstance(exc, (LLMRequestCanceled, _StreamOutputLimitError)):
                 raise
             if (
+                provider_call
+                and not output_seen
+                and attempt <= _MAX_RETRIES
+                and provider_call.refresh_once(exc)
+            ):
+                attempt += 1
+                if on_activity:
+                    on_activity("retrying", attempt)
+                continue
+            if provider_call and provider_call.binding and exc.authentication_failed:
+                provider_call.binding.record_auth(False)
+            if (
                 image_input
                 and not exc.authentication_failed
                 and _is_image_input_unsupported_error(exc)
             ):
                 raise LLMError(
                     "模型选择不匹配：当前模型不支持图片输入，无法执行图片或视频检查。"
-                    "任务已终止，不会自动重试。请更换支持图片识别的模型后重新提交。"
-                    f"原始错误：{_short_text(str(exc), 500)}",
+                    "任务已终止，不会自动重试。请更换支持图片识别的模型后重新提交。",
                     retryable=False,
                     status_code=exc.status_code,
                 ) from exc
             if (
-                not response_format_fallback_used
+                attempt <= _MAX_RETRIES
+                and not response_format_fallback_used
                 and not exc.authentication_failed
                 and exc.status_code in (None, 400, 422)
                 and "response_format" in active_payload
@@ -613,6 +699,7 @@ def _run_payload_with_retries(
                 active_payload = dict(active_payload)
                 active_payload.pop("response_format", None)
                 response_format_fallback_used = True
+                attempt += 1
                 logger.warning(
                     "LLM JSON 输出模式不被模型服务支持，已降级为提示词约束 JSON request_id=%s task_id=%s attempt=%s error=%s",
                     request_id,
@@ -622,7 +709,8 @@ def _run_payload_with_retries(
                 )
                 continue
             if (
-                not output_token_fallback_used
+                attempt <= _MAX_RETRIES
+                and not output_token_fallback_used
                 and not exc.authentication_failed
                 and exc.status_code in (None, 400, 422)
                 and "max_completion_tokens" in active_payload
@@ -632,6 +720,7 @@ def _run_payload_with_retries(
                 fallback_token_limit = active_payload.pop("max_completion_tokens")
                 active_payload["max_tokens"] = fallback_token_limit
                 output_token_fallback_used = True
+                attempt += 1
                 logger.warning(
                     "LLM 服务不支持 max_completion_tokens，已降级为 max_tokens request_id=%s task_id=%s attempt=%s error=%s",
                     request_id,
@@ -653,7 +742,7 @@ def _run_payload_with_retries(
                     exc, LLMIncompleteResponseError
                 ):
                     raise LLMIncompleteResponseError(
-                        f"模型输出不完整，后续重试失败：{exc}。已保留部分输出，可重试该检查项。",
+                        f"模型输出不完整，后续重试失败：{str(exc).rstrip('。')}。已保留部分输出，可重试该检查项。",
                         last_incomplete_response.partial_content,
                         retryable=exc.retryable,
                         status_code=exc.status_code,
@@ -663,10 +752,9 @@ def _run_payload_with_retries(
             if (
                 isinstance(exc, _ReasoningOnlyResponseError)
                 and not _thinking_disabled_in_payload(active_payload)
-                and _thinking_payload_adapter(
-                    endpoint, str(active_payload.get("model") or "")
+                and _supports_thinking_retry(
+                    provider_call, endpoint, active_payload["model"]
                 )
-                in _THINKING_DISABLE_ADAPTERS
             ):
                 active_payload = dict(active_payload)
                 _disable_thinking_in_payload(
@@ -700,10 +788,25 @@ def _run_payload_with_retries(
     raise last_error or LLMError("模型服务请求失败")
 
 
+def _supports_thinking_retry(call, endpoint, model_name):
+    if call:
+        if (
+            not call.provider.supports("disable_thinking")
+            or call.capabilities.get("disable_thinking") is False
+        ):
+            return False
+        if call.ctx.provider_type != "openai" or call.capabilities.get(
+            "disable_thinking"
+        ):
+            return True
+    return _thinking_payload_adapter(endpoint, model_name) in _THINKING_DISABLE_ADAPTERS
+
+
 def test_model_connection(
     *,
     api_base: str,
     api_key: Optional[str],
+    provider_call: ProviderCall | None = None,
     proxy_mode: str = "direct",
     proxy: Optional[str] = None,
     ssl_verify: bool = False,
@@ -713,10 +816,7 @@ def test_model_connection(
     force_disable_thinking: bool = False,
 ) -> str:
     connect_timeout, read_timeout = model_request_timeout(request_timeout)
-    endpoint = _chat_completions_endpoint(api_base)
-    headers = {"Content-Type": "application/json"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
+    headers = {"Content-Type": "application/json", **openai_headers(api_key)}
     payload = {
         "model": model_name,
         "messages": [{"role": "user", "content": "请只回复 OK。"}],
@@ -727,23 +827,52 @@ def test_model_connection(
     if force_disable_thinking:
         _disable_thinking_in_payload(payload, api_base=api_base, model_name=model_name)
 
+    if provider_call and provider_call.ctx.provider_type != "openai":
+        _run_payload_with_retries(
+            endpoint=api_base,
+            headers=headers,
+            payload=payload,
+            provider_call=provider_call,
+            proxy_mode=proxy_mode,
+            proxy=proxy,
+            ssl_verify=ssl_verify,
+            request_timeout=request_timeout,
+            on_delta=None,
+            on_content=None,
+            request_id=uuid.uuid4().hex[:12],
+            task_id=None,
+            stream_trace_enabled=False,
+            cancel_event=provider_call.ctx.cancel_event,
+        )
+        return "模型连通性测试通过。"
+    endpoint = _chat_completions_endpoint(api_base)
+    cancel_event = provider_call.ctx.cancel_event if provider_call else None
+    check_endpoint(endpoint, sensitive=bool(api_key))
+    if provider_call:
+        request = provider_call.invoke(
+            "prepare_request", ModelRequest(endpoint, headers, payload, False)
+        )
+        endpoint, headers, payload = request.endpoint, request.headers, request.body
+    request_kwargs = request_options(
+        {"proxy_mode": proxy_mode, "proxy": proxy, "ssl_verify": ssl_verify},
+        request_timeout,
+        sensitive=bool(api_key),
+    )
     try:
         with pooled_http_session(
-            endpoint, proxy_mode, proxy, ssl_verify, timeout=connect_timeout
+            endpoint,
+            proxy_mode,
+            proxy,
+            request_kwargs["verify"],
+            timeout=connect_timeout,
+            cancel_event=cancel_event,
         ) as session:
-            request_kwargs = {
-                "headers": headers,
-                "timeout": (connect_timeout, read_timeout),
-                "verify": ssl_verify,
-            }
-            if proxy_mode == "custom":
-                if not proxy:
-                    raise LLMError("自定义代理模式需要填写代理地址", retryable=False)
-                request_kwargs["proxies"] = {"http": proxy, "https": proxy}
-
-            with watch_transfer(read_timeout):
-                response = session.post(endpoint, json=payload, **request_kwargs)
+            with watch_transfer(read_timeout, cancel_event):
+                response = session.post(
+                    endpoint, json=payload, headers=headers, **request_kwargs
+                )
             try:
+                raise_if_request_canceled(cancel_event, None)
                 force_utf8_response(response)
                 _raise_for_http_error(response)
                 try:
@@ -753,21 +882,16 @@ def test_model_connection(
                         "模型服务响应无法解析，请核对 API 地址和返回格式。",
                         retryable=False,
                     ) from exc
-                service_error = _extract_service_error(data)
-                if service_error:
-                    raise LLMError(
-                        f"模型服务返回错误：{service_error}",
-                        retryable=_is_retryable_service_error(data, service_error),
-                        authentication_failed=_is_authentication_error(
-                            data, service_error
-                        ),
-                    )
-                if not isinstance(data, dict) or not isinstance(
-                    data.get("choices"), list
-                ):
-                    raise LLMError(
-                        "模型服务未返回有效的对话响应，请核对 API 地址和模型 ID。",
-                        retryable=False,
+                if _extract_service_error(data):
+                    raise upstream_failure(None, data)
+                choices = data.get("choices") if isinstance(data, dict) else None
+                first = choices[0] if isinstance(choices, list) and choices else None
+                message = first.get("message") if isinstance(first, dict) else None
+                text = message.get("content") if isinstance(message, dict) else None
+                if not isinstance(text, str) or not text.strip():
+                    raise ProviderError(
+                        ErrorCode.PROTOCOL,
+                        "模型服务未返回有效正文，请核对 API 地址和模型 ID。",
                     )
                 return "模型连通性测试通过。"
             finally:
@@ -780,13 +904,15 @@ def test_model_connection(
         ) from exc
     except requests.RequestException as exc:
         raise LLMError(
-            f"模型服务测试失败：{exc}", retryable=_is_retryable_request_error(exc)
+            "模型服务测试失败，请检查地址、网络和证书。",
+            retryable=_is_retryable_request_error(exc),
         ) from exc
 
 
 def _run_check_attempt(
     *,
     endpoint: str,
+    classify=None,
     headers: dict,
     payload: dict,
     proxy_mode: str,
@@ -815,19 +941,13 @@ def _run_check_attempt(
             cancel_event=cancel_event,
             check_canceled=check_canceled,
         ) as session:
-            request_kwargs = {
-                "headers": headers,
-                "timeout": (connect_timeout, read_timeout),
-                "verify": ssl_verify,
-            }
-            if proxy_mode == "custom":
-                if not proxy:
-                    raise LLMError("自定义代理模式需要填写代理地址", retryable=False)
-                request_kwargs["proxies"] = {"http": proxy, "https": proxy}
-
-            stream_payload = dict(payload)
-            stream_payload["stream"] = True
-            stream_payload["stream_options"] = {"include_usage": True}
+            request_kwargs = request_options(
+                {"proxy_mode": proxy_mode, "proxy": proxy, "ssl_verify": ssl_verify},
+                request_timeout,
+                sensitive=False,
+            )
+            request_kwargs["headers"] = headers
+            stream_payload = payload
             response = None
             try:
                 if stream_trace_enabled:
@@ -836,7 +956,7 @@ def _run_check_attempt(
                         request_id,
                         task_id or "-",
                         attempt,
-                        endpoint,
+                        urlsplit(endpoint).hostname,
                         connect_timeout,
                         read_timeout,
                         proxy_mode,
@@ -870,6 +990,7 @@ def _run_check_attempt(
                         task_id=task_id,
                         attempt=attempt,
                         stream_trace_enabled=stream_trace_enabled,
+                        classify=classify,
                         thinking_disabled=_thinking_disabled_in_payload(stream_payload),
                         cancel_event=cancel_event,
                         check_canceled=check_canceled,
@@ -915,11 +1036,11 @@ def _run_check_attempt(
             request_id,
             task_id or "-",
             attempt,
-            exc,
+            type(exc).__name__,
         )
-        raise LLMError(
-            f"模型服务请求失败：{exc}", retryable=_is_retryable_request_error(exc)
-        ) from exc
+        raise ProviderError(
+            ErrorCode.NETWORK, retryable=_is_retryable_request_error(exc)
+        ) from None
     except Exception:
         raise_if_request_canceled(cancel_event, check_canceled, poll=True)
         raise
