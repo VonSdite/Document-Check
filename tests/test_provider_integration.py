@@ -432,6 +432,64 @@ class PluginTest(unittest.TestCase):
                     self.model(target)["credential_id"],
                 )
 
+    def test_sensitive_calls_require_trusted_certificate_when_default_verification_is_off(
+        self,
+    ):
+        network = {"proxy_mode": "direct", "proxy": "", "ssl_verify": False}
+        origin = os.environ["DOCUMENTCHECK_DEMO_ORIGIN"]
+        with patch("app.web.models.outbound_network_config", return_value=network):
+            for action, data in (
+                ("verify", account_data()),
+                ("fetch", account_data()),
+                (
+                    "test",
+                    {
+                        "provider_type": "openai",
+                        "api_base": origin,
+                        "api_key": PASSWORD,
+                        "model_name": "compatible",
+                    },
+                ),
+            ):
+                with self.subTest(action=action):
+                    response = self.client.post(f"/models/{action}", json=data)
+                    self.assertEqual(
+                        response.json["code"], "network_error", response.json
+                    )
+                    self.assertNotIn(PASSWORD, response.text)
+        self.save()
+        with (
+            patch.dict(self.app.config, NETWORK=network),
+            self.assertRaises(ProviderError) as error,
+        ):
+            self.invoke(self.model())
+        self.assertEqual(error.exception.code, "network_error")
+        self.assertFalse(self.server.calls)
+
+    def test_wrong_deployment_key_and_mismatched_record_stop_before_network(self):
+        self.save()
+        original = self.model()
+        self.save(account_data(config={"account": "bob", "region": "west"}))
+        with patch.dict(
+            self.app.config,
+            MODEL_CREDENTIAL_KEY=base64.urlsafe_b64encode(os.urandom(32)).decode(),
+        ):
+            with self.assertRaisesRegex(ProviderError, "原部署主密钥") as error:
+                self.invoke(original)
+            self.assertEqual(error.exception.code, "binding_invalid")
+        with self.app.app_context(), get_db() as db:
+            db.execute(
+                """UPDATE model_credentials SET ciphertext=(
+                   SELECT ciphertext FROM model_credentials WHERE id<>? LIMIT 1)
+                   WHERE id=?""",
+                (original["credential_id"], original["credential_id"]),
+            )
+        with self.assertRaises(ProviderError) as error:
+            self.invoke(original)
+        self.assertEqual(error.exception.code, "binding_invalid")
+        self.assertNotIn(PASSWORD, str(error.exception))
+        self.assertFalse(self.server.calls)
+
     def test_isolation_parallel_refresh_and_cancellation(self):
         self.save()
         self.save(account_data(config={"account": "bob", "region": "west"}))
