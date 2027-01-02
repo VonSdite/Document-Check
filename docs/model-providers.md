@@ -215,7 +215,7 @@ class Provider(BaseProvider):
 | `/models/warmup` | 传入目标 `model_name` 和选中项信息，按清单校验能力并执行预热。 |
 | `/models/cancel` | 提交 `draft_id`，撤销当前用户的草稿。 |
 
-选中扩展目录项时，使用 `id` 作为 `model_name`，将 `catalog_proof` 原样带回，其余能力字段组成 `capabilities`。测试、预热和表单中的模型行都使用该结构。手工行只需 `model_name`。探测可返回 `elapsed_ms`。失败响应含 `ok: false`、`error`、`code`，可附 `field`。探测名额耗尽返回 HTTP 429。
+选中扩展目录项时，使用 `id` 作为 `model_name`，将 `catalog_proof` 原样带回，其余能力字段组成 `capabilities`。测试、预热和表单中的模型行都使用该结构。目录证明绑定当前用户、连接和模型能力。修改连接或更换应用 `secret_key` 后，未保存的目录项需重新拉取。已保存记录可按原绑定继续使用。手工行只需 `model_name`。探测可返回 `elapsed_ms`。失败响应含 `ok: false`、`error`、`code`，可附 `field`。探测名额耗尽返回 HTTP 429。
 
 草稿 ID 使用 16 至 96 位字母、数字、下划线或短横线，页面生成 128 位随机值。首次请求起有效期 5 分钟，绑定当前用户、原记录版本、类型和连接内容。SQLite 仅共享带密钥的指纹、期限、归属及验证和撤销状态，草稿认证缓存留在 Web 进程内存。切换连接或关闭表单时撤销请求，过期后按当前输入重新认证。保存只写入本次提交的配置与凭据。
 
@@ -238,7 +238,12 @@ try {
 }
 ```
 
-完成后进入安装目录，执行 `uv sync --locked`，再执行 `uv run python run.py`。扩展由管理员单独升级。
+更新成功后进入安装目录，根据虚拟环境选择一种同步方式。
+
+- 已另装扩展依赖时，用 `uv sync --locked --inexact` 保留与锁定依赖兼容的额外包，再用 `uv pip check` 核对依赖。
+- 只使用项目依赖时，执行 `uv sync --locked`。两个演示包只使用标准库和项目锁定依赖。
+
+同步完成后执行 `uv run python run.py`。扩展由管理员单独升级。
 
 ## 离线验收
 
@@ -250,6 +255,9 @@ $work = Join-Path (Get-Location) 'tmp/provider-tests'
 $env:TEMP = $env:TMP = $env:TMPDIR = $env:DOCUMENTCHECK_TEST_DIR = $work
 $env:UV_NO_SYNC = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
+uv lock --check
+uv run --no-sync ruff format --check .
+uv run --no-sync ruff check .
 uv run --no-sync python -m unittest tests.test_provider_registry tests.test_provider_integration tests.test_rule_analysis
 uv run --no-sync python -m unittest tests.test_download
 uv run --no-sync python -m unittest discover -s tests
@@ -259,6 +267,21 @@ npm.cmd --prefix frontend run test:unit
 npm.cmd --prefix frontend run build
 npm.cmd --prefix frontend run test:e2e
 ```
+
+### 本机离线验收结果
+
+2027 年 1 月 2 日在 Windows、PowerShell 7.6.3、Python 3.12.2、Node.js 24.14.0 和本机 Chrome 环境完成以下验证。账号、目录、预热和流式推理使用本地 HTTPS 模拟服务。升级使用本地 ZIP 和独立安装目录。
+
+| 范围 | 结果 |
+| --- | --- |
+| Python 回归 | 1,344 项全部通过，含 5 项注册表、26 项提供商集成、7 项规则分析和 8 项 Windows 升级测试。 |
+| 安装和恢复 | 从仅启用内置类型开始，依次复制两个包、启用、移除和恢复。三条已存模型记录恢复可用。每一步核对 350 个主程序及前端文件的哈希和 84 个 SQLite 结构对象，均保持一致。 |
+| 执行与隔离 | 五类检查、图文输入、视频抽帧、规则分析、取消、跨进程刷新和任务重试通过。同账号更新凭据后旧任务沿用原绑定，换账号后系统拒绝旧任务调用新账号。 |
+| Windows 升级 | 隐藏项、空目录、内容哈希、目录标识和写入时间保持一致。损坏包、路径冲突、链接、复制中断及重试均按预期处理。升级后使用原记录和用户修改的插件完成流式测试。 |
+| 前端 | 静态检查、类型检查、34 项单元测试和生产构建通过。63 项浏览器测试在默认追踪配置下全部通过，包含 5 项模型管理用例、1024 和 1440 像素宽度下的模型表单及侧栏版本校验。 |
+| 交付检查 | Ruff 格式化与检查、`uv lock`、`uv lock --check` 和构建资源清单核对通过。 |
+
+默认追踪配置下的全套浏览器测试用时 7.7 分钟。机器负载较高时，可用 `npm.cmd --prefix frontend run test:e2e -- --trace=off --reporter=list` 关闭追踪录制。本机在相同断言和超时配置下用时 6.1 分钟，63 项全部通过。
 
 ### 独立扩展交接
 
